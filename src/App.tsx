@@ -1,0 +1,1785 @@
+import { useEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react';
+import {
+  ArrowRight,
+  Award,
+  Bird,
+  Eye,
+  Flame,
+  Gift,
+  Home as HomeIcon,
+  Lock,
+  Plus,
+  Coins,
+  FastForward,
+  Tv,
+  MapPin,
+  Pause,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Star,
+  Tractor,
+  Wrench,
+  X,
+} from 'lucide-react';
+import {
+  activeLevel,
+  canPickUpSlot,
+  CHAPTERS,
+  createGame,
+  dailyChallengeLevel,
+  gameReducer,
+  isComplete,
+  isJam,
+  levelHasDualBarns,
+  LEVELS,
+  MAX_SLOTS,
+  REVIVE_COIN_COST,
+  scoreLevelClear,
+  totalRemainingTiles,
+  type Level,
+  type ScoreBreakdown,
+} from './game';
+import { Cube, cubeVars, GameBoard, HitchLinks, type Sprite } from './BoardRenderer';
+import { PixelPostcard, PostcardPhoto, photoUrl } from './Postcard';
+import { HomeScreen } from './Home';
+import { DieselCan, DieselSheet, dieselStatus } from './diesel';
+import { cachedFeatured, featuredKey, featuredLevel, loadFeatured, type FeaturedPuzzle } from './featured';
+import { leaderboardService } from './leaderboard';
+import { PopCan, PopCanRewardPill } from './PopCan';
+import { OfficialRulesModal } from './RanksTab';
+import { buildReplayProof } from './replayProof';
+import { submissionService } from './submissions';
+import {
+  chapterOf,
+  clearProgress,
+  countiesCompleted,
+  COUNTY_BONUS_COINS,
+  COUNTY_BONUS_DIESEL,
+  currentLevelId,
+  DAILY_BONUS_COINS,
+  defaultProgress,
+  levelStars,
+  loadProgress,
+  nextLevelId,
+  photoSubmissionReward,
+  POSTCARD_LEVELS,
+  postcardsCollected,
+  previewAdWatchXp,
+  previewCampaignWinXp,
+  previewDailyWinXp,
+  previewNeighborWinXp,
+  reconcilePhotoSubmissionXp,
+  recordAdWatchXp,
+  recordDailyWin,
+  recordNeighborPostcard,
+  addDiesel,
+  canStartWithDiesel,
+  DIESEL_TANK_COST,
+  formatCountdown,
+  hasUnlimitedDiesel,
+  MAX_DIESEL,
+  rollCleanBoosterDrop,
+  settleDiesel,
+  spendDiesel,
+  recordPhotoSubmission,
+  recordWin,
+  saveProgress,
+  todayDateKey,
+  TOTAL_IOWA_COUNTIES,
+  willCompleteChapter,
+  type LeaderboardProfile,
+  type Progress,
+  type Settings,
+  type XpGrantSummary,
+} from './progress';
+import { sfx } from './sfx';
+import { registerAdPresenter, showRewarded, type AdPlacement, type RewardedResult } from './ads';
+import { BOOSTER_ICONS, BOOSTER_UNLOCK_GRANT, BOOSTERS, boosterById, type BoosterDef, type BoosterId } from './boosters';
+import { SponsorLockup, useLiveSponsors } from './SponsorLockup';
+import {
+  resolveCountyPostageSponsor,
+  resolvePrizePresenter,
+  resolveSponsoredPuzzleFlight,
+  shouldShowVictorySponsor,
+  type SponsorshipFlight,
+} from './sponsors';
+
+// Dev Tools (level picker, overlays) only exist in `npm run dev`; release builds play strictly in order.
+const DEV_TOOLS = import.meta.env.DEV;
+
+function SadTillyTractor() {
+  return (
+    <svg className="sad-tilly" viewBox="0 0 220 155" role="img" aria-label="Tilly the tractor stalled out">
+      <ellipse cx="110" cy="144" rx="86" ry="8" fill="rgba(0,0,0,.35)" />
+      {/* puffs of steam from exhaust */}
+      <circle cx="136" cy="20" r="8" fill="#dfe6ee" opacity=".75" />
+      <circle cx="148" cy="11" r="11" fill="#dfe6ee" opacity=".55" />
+      <rect x="128" y="30" width="8" height="36" rx="3" fill="#4a4e54" />
+      <g transform="rotate(3 110 105)">
+        <rect x="42" y="66" width="132" height="46" rx="13" fill="#2e8b3e" />
+        <rect x="94" y="72" width="84" height="36" rx="11" fill="#3fa34a" />
+        <rect x="98" y="92" width="76" height="5" rx="2.5" fill="#ffd23f" />
+        <rect x="38" y="20" width="58" height="58" rx="9" fill="#287a33" />
+        <rect x="33" y="13" width="68" height="11" rx="5" fill="#ffd23f" />
+        <rect x="47" y="29" width="40" height="30" rx="5" fill="#9fcbe8" />
+        {/* sad eyes + frown */}
+        <circle cx="154" cy="83" r="7.5" fill="#fff" />
+        <circle cx="175" cy="83" r="7.5" fill="#fff" />
+        <circle cx="154" cy="85" r="3.8" fill="#26323a" />
+        <circle cx="175" cy="85" r="3.8" fill="#26323a" />
+        <path d="M146 75 l12 4 M183 75 l-12 4" stroke="#1e5e28" strokeWidth="3" strokeLinecap="round" />
+        <path d="M156 103 q9 -7 18 0" stroke="#1e5e28" strokeWidth="3.2" fill="none" strokeLinecap="round" />
+      </g>
+      <circle cx="70" cy="116" r="32" fill="#26282c" />
+      <circle cx="70" cy="116" r="15" fill="#ffd23f" />
+      <ellipse cx="166" cy="131" rx="21" ry="15" fill="#26282c" />
+      <ellipse cx="166" cy="131" rx="10" ry="7" fill="#ffd23f" />
+    </svg>
+  );
+}
+
+/* ---------- postcard photo ---------- */
+
+/* ---------- test ads & win summary ---------- */
+
+const TEST_AD_SECONDS = 5;
+
+// Stand-in for a real rewarded video so the reward flow can be built and tested before AdMob is wired up.
+function TestRewardedAd({ onDone }: { onDone: (result: RewardedResult) => void }) {
+  const [left, setLeft] = useState(TEST_AD_SECONDS);
+  useEffect(() => {
+    if (left <= 0) return undefined;
+    const timer = window.setTimeout(() => setLeft(left - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [left]);
+  return (
+    <div className="overlay test-ad" role="dialog" aria-modal="true" aria-label="Test advertisement">
+      <div className="test-ad-card">
+        <span className="test-ad-tag">TEST AD</span>
+        <Tv size={46} />
+        <p>A real video ad from Google AdMob will play here in the Android app.</p>
+        {left > 0 ? (
+          <span className="test-ad-count">Reward in {left}s</span>
+        ) : (
+          <button className="chunky chunky-green" onClick={() => onDone('rewarded')}>
+            Claim reward
+          </button>
+        )}
+        <button className="link-button" onClick={() => onDone(left > 0 ? 'dismissed' : 'rewarded')}>
+          {left > 0 ? 'Close (no reward)' : 'Close'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+interface WinSummary {
+  breakdown: ScoreBreakdown;
+  /** True on the first clear that finishes every level in a county chapter. */
+  countyJustCompleted?: boolean;
+  /** Free booster found on a clean 3-star first-time clear. */
+  bonusBooster?: BoosterId | null;
+  /** Pop Cans (XP) earned on this clear (itemized lines + Prize Board daily cap state). */
+  xpSummary?: XpGrantSummary;
+}
+
+function PostmarkStamp({ town, countyNumber }: { town: string; countyNumber?: number }) {
+  const shortTown = town.length > 15 ? `${town.slice(0, 14).trim()}…` : town;
+  return (
+    <svg className="postmark-stamp" viewBox="0 0 132 92" aria-hidden="true">
+      <g transform="translate(45, 46)">
+        <circle r="38" fill="rgba(255, 251, 242, 0.86)" stroke="#c9362b" strokeWidth="2.8" />
+        <circle r="32.5" fill="none" stroke="#c9362b" strokeWidth="1.35" strokeDasharray="3.5 2.5" />
+        <text y="-12" textAnchor="middle" fill="#b42920" fontSize="8.2" fontWeight="800" letterSpacing="0.9">
+          {shortTown.toUpperCase()}
+        </text>
+        <line x1="-24" y1="-6" x2="24" y2="-6" stroke="#c9362b" strokeWidth="1.25" />
+        <text y="5.5" textAnchor="middle" fill="#b42920" fontSize="10.2" fontWeight="900" letterSpacing="1.3">
+          IOWA ★ USA
+        </text>
+        <line x1="-24" y1="11" x2="24" y2="11" stroke="#c9362b" strokeWidth="1.25" />
+        <text y="21.5" textAnchor="middle" fill="#b42920" fontSize="7.6" fontWeight="800" letterSpacing="0.8">
+          {countyNumber ? `COUNTY ${countyNumber}/99` : 'POSTCARD'}
+        </text>
+      </g>
+      <g stroke="#c9362b" strokeWidth="2.1" strokeLinecap="round" fill="none" opacity="0.88">
+        <path d="M 86 31 Q 97 27, 108 31 T 128 31" />
+        <path d="M 88 44 Q 99 40, 110 44 T 128 44" />
+        <path d="M 86 57 Q 97 53, 108 57 T 128 57" />
+      </g>
+    </svg>
+  );
+}
+
+// `paid` is false for free replays: stars show cleanly without implying extra coins.
+function ClearStars({ summary, light = false, paid = true }: { summary: WinSummary; light?: boolean; paid?: boolean }) {
+  const { breakdown, bonusBooster } = summary;
+  const clean = breakdown.stars === 3;
+  return (
+    <div className={`clear-stats ${light ? 'clear-stats-light' : ''}`} aria-label={`${breakdown.stars} of 3 stars`}>
+      <span className="star-row" role="img" aria-label={`${breakdown.stars} stars`}>
+        {[1, 2, 3].map((n) => (
+          <Star
+            key={n}
+            size={24}
+            className={`clear-star ${n <= breakdown.stars ? 'is-earned' : 'is-empty'}`}
+            fill={n <= breakdown.stars ? 'currentColor' : 'none'}
+            strokeWidth={2.4}
+          />
+        ))}
+      </span>
+      <span className={`stat-pill ${clean ? 'stat-ribbon-gold' : ''}`}>
+        <Sparkles size={13} />
+        {clean ? <b>Clean Harvest{paid ? ' · +8 bonus' : ''}</b> : <span>Booster used · 2★</span>}
+      </span>
+      {bonusBooster && (
+        <span className="stat-pill stat-booster-drop">
+          <Gift size={13} />
+          <b>+1 {boosterById(bonusBooster).name}!</b>
+        </span>
+      )}
+    </div>
+  );
+}
+
+/* ---------- app ---------- */
+
+function App() {
+  const [progress, setProgress] = useState<Progress>(loadProgress);
+  const [screen, setScreen] = useState<'home' | 'game'>('home');
+  // Featured Daily Puzzles (player photos), newest first. Cached copies show instantly; the network refreshes them.
+  const [featured, setFeatured] = useState<FeaturedPuzzle[]>(() => cachedFeatured(todayDateKey()));
+  const [attempt, setAttempt] = useState(0);
+  const [reward, setReward] = useState(0);
+  const [winSummary, setWinSummary] = useState<WinSummary | null>(null);
+  const rewardedAttempt = useRef(-1);
+  // Diesel (lives): the attempt that already burned a can, so it's never charged twice.
+  const dieselChargedAttempt = useRef(-1);
+  const [dieselSheet, setDieselSheet] = useState<'info' | 'out' | null>(null);
+  const [leaveIntent, setLeaveIntent] = useState<'restart' | 'home' | null>(null);
+  const [game, dispatch] = useReducer(gameReducer, undefined, () => createGame(currentLevelId(loadProgress())));
+  const [speed, setSpeed] = useState<1 | 2>(1);
+  const [adRequest, setAdRequest] = useState<{ placement: AdPlacement; resolve: (result: RewardedResult) => void } | null>(null);
+  const [paused, setPaused] = useState(false);
+  const [showAccessible, setShowAccessible] = useState(false);
+  const [sprite, setSprite] = useState<Sprite>('tractor');
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [dismissedPostcard, setDismissedPostcard] = useState(false);
+  // Boosters: an armed booster waits for the player to tap a box; the offer sheet sells more.
+  const [armed, setArmed] = useState<BoosterId | null>(null);
+  const [boosterOffer, setBoosterOffer] = useState<BoosterId | null>(null);
+  const [usedBooster, setUsedBooster] = useState(false);
+  const [failStep, setFailStep] = useState<'rescue' | 'failed'>('rescue');
+  const [peekingBoard, setPeekingBoard] = useState(false);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [popCanHelpOpen, setPopCanHelpOpen] = useState(false);
+  const sessionWinsRef = useRef(0);
+  const [victoryWinCount, setVictoryWinCount] = useState(0);
+  const sponsorBundle = useLiveSponsors();
+  const slotsRef = useRef<HTMLElement | null>(null);
+  const trayRef = useRef<HTMLElement | null>(null);
+  const level = useMemo(() => activeLevel(game), [game.levelId, game.customLevel]);
+  // Custom levels (Daily Puzzle, Neighbors' Postcards) are outside the campaign's booster unlock order.
+  const isCustom = Boolean(game.customLevel);
+  const todayKey = todayDateKey();
+  const isFeatured = Boolean(game.customLevel?.key.startsWith('featured-'));
+  // A featured puzzle from an earlier day, replayed from the Neighbors' Postcards album (free, no coins).
+  const isAlbum = isFeatured && game.customLevel?.key !== featuredKey(todayKey);
+  const isDaily = isCustom && !isAlbum;
+  const activeFeaturedDay = isFeatured ? game.customLevel?.key.replace(/^featured-/, '') ?? '' : todayKey;
+  const activeFeaturedItem = isFeatured ? featured.find((f) => f.day === activeFeaturedDay) ?? null : null;
+  const isSponsoredPuzzle = Boolean(
+    activeFeaturedItem &&
+      (activeFeaturedItem.sponsorName || activeFeaturedItem.sponsorshipId || activeFeaturedItem.sponsorId),
+  );
+  const remaining = totalRemainingTiles(game.board);
+  const reachable = useMemo(() => {
+    const colors = new Set<number>();
+    game.board.forEach((row) =>
+      row.forEach((tile) => {
+        if (tile.state === 'SOLID' && tile.isAccessible && !tile.isHidden) colors.add(tile.colorId);
+      }),
+    );
+    return colors;
+  }, [game.board]);
+  const complete = isComplete(game);
+  const gameOver = isJam(game);
+  const queueEmpty = game.columns.every((column) => column.length === 0);
+  const slotsFull = game.slots.length >= game.slotCapacity;
+  const tierClass = level.difficulty.tier.toLowerCase().replace(' ', '-');
+  const [introLevel, setIntroLevel] = useState<number | null>(null);
+  // Anything covering the board (pause menu, feature card, an ad) freezes the level.
+  const showHiddenBoxIntro =
+    screen === 'game' &&
+    !progress.seenFeatures.includes('hidden-box') &&
+    game.columns.some((column) => column.slice(0, 3).some((block) => block.isMystery));
+  const showLockedIntro =
+    screen === 'game' &&
+    !progress.seenFeatures.includes('locked-crate') &&
+    game.columns.some((column) => column.slice(0, 3).some((block) => Boolean(block.isLocked)));
+  const showHitchedIntro =
+    screen === 'game' &&
+    !progress.seenFeatures.includes('hitched-box') &&
+    game.columns.some((column) => column.slice(0, 3).some((block) => Boolean(block.linkId)));
+  const showDualBarnsIntro =
+    screen === 'game' &&
+    !isCustom &&
+    !progress.seenFeatures.includes('dual-barns') &&
+    levelHasDualBarns(level);
+  const showHiddenTileIntro =
+    screen === 'game' &&
+    !progress.seenFeatures.includes('hidden-tile') &&
+    game.board.some((row) => row.some((tile) => Boolean(tile.isHidden)));
+  // Each booster unlocks once with a "Booster Unlock" pop-up and comes with two free uses (spec §3.6).
+  const boosterIntro: BoosterDef | null =
+    screen === 'game' && !isCustom
+      ? BOOSTERS.find((booster) => level.id >= booster.unlockLevel && !progress.seenFeatures.includes(`booster-${booster.id}`)) ?? null
+      : null;
+  const activeFeatureIntro = boosterIntro
+    ? null
+    : showHiddenBoxIntro
+      ? 'hidden-box'
+      : showLockedIntro
+        ? 'locked-crate'
+        : showHitchedIntro
+          ? 'hitched-box'
+          : showDualBarnsIntro
+            ? 'dual-barns'
+            : showHiddenTileIntro
+              ? 'hidden-tile'
+              : null;
+  const frozen =
+    paused ||
+    adRequest !== null ||
+    activeFeatureIntro !== null ||
+    boosterIntro !== null ||
+    boosterOffer !== null ||
+    armed !== null ||
+    dieselSheet !== null ||
+    leaveIntent !== null;
+
+  useEffect(() => {
+    if (frozen || gameOver || screen !== 'game') return undefined;
+    // Fallback deterministic stepping only while the browser tab is hidden and requestAnimationFrame pauses.
+    const timer = window.setInterval(() => {
+      if (document.hidden) dispatch({ type: 'STEP', steps: speed === 1 ? 7 : 14 });
+    }, 140);
+    return () => window.clearInterval(timer);
+  }, [speed, frozen, gameOver, screen]);
+
+  useEffect(() => {
+    registerAdPresenter((placement) => new Promise((resolve) => setAdRequest({ placement, resolve })));
+    return () => registerAdPresenter(null);
+  }, []);
+
+  const freshStart = game.undoStack.length === 0 && game.slots.length === 0 && game.collectors.length === 0;
+  useEffect(() => {
+    if (!freshStart || level.difficulty.tier === 'Easy') return undefined;
+    setIntroLevel(level.id);
+    const timer = window.setTimeout(() => setIntroLevel(null), 1700);
+    return () => {
+      window.clearTimeout(timer);
+      setIntroLevel(null);
+    };
+  }, [level, freshStart]);
+
+  const flashToast = (message: string) => {
+    setToastMsg(message);
+    window.setTimeout(() => setToastMsg((current) => (current === message ? null : current)), 1900);
+  };
+
+  const restart = (levelId = game.levelId, customLevel?: Level) => {
+    setArmed(null);
+    setBoosterOffer(null);
+    setUsedBooster(false);
+    setFailStep('rescue');
+    setPeekingBoard(false);
+    setToastMsg(null);
+    setWinSummary(null);
+    setDismissedPostcard(false);
+    setPaused(false);
+    // Speed toggle resets to 1x on entering each level (spec §3.3).
+    setSpeed(1);
+    setAttempt((value) => value + 1);
+    dispatch({ type: 'RESTART', levelId, customLevel });
+  };
+
+  // Fetch the reveal photo while the level is being played, so it shows instantly on the postcard.
+  useEffect(() => {
+    const src = photoUrl(level);
+    if (!src) return;
+    const image = new Image();
+    image.src = src;
+    void image.decode?.().catch(() => undefined);
+  }, [level]);
+
+  const upcomingLevel = nextLevelId(game.levelId);
+  const nextChapter = upcomingLevel !== null ? chapterOf(upcomingLevel) : null;
+  const chapter = CHAPTERS[level.chapter];
+  const chapterStep = level.chapterStep;
+  const chapterDone = chapterStep === chapter.levelIds.length;
+  const enteringNewCounty = Boolean(!isCustom && nextChapter && nextChapter.index !== chapter.index);
+  const upcomingIsPostcard = upcomingLevel !== null && LEVELS.some((item) => item.id === upcomingLevel && item.postcard);
+  const completedCounties = countiesCompleted(progress);
+  const collectedPostcards = postcardsCollected(progress);
+
+  const updateProgress = (updater: (current: Progress) => Progress) => {
+    setProgress((current) => {
+      const updated = updater(current);
+      saveProgress(updated);
+      return updated;
+    });
+  };
+
+  // Each win pays coins once per attempt, records 3★/2★ stars, adds the postcard, and unlocks the next level.
+  useEffect(() => {
+    if (!complete || screen !== 'game' || rewardedAttempt.current === attempt) return;
+    rewardedAttempt.current = attempt;
+    const breakdown = scoreLevelClear(level, game.elapsedSeconds, usedBooster);
+    const proof = buildReplayProof(game);
+    const devFinished = Boolean(game.devFinished);
+    sessionWinsRef.current += 1;
+    setVictoryWinCount(sessionWinsRef.current);
+    if (isAlbum) {
+      const day = level.key.replace(/^featured-/, '');
+      const xpSummary = devFinished ? undefined : previewNeighborWinXp(progress, day);
+      setReward(0);
+      setWinSummary({ breakdown, xpSummary });
+      updateProgress((current) =>
+        recordNeighborPostcard(current, day, breakdown.clearSeconds, breakdown.totalPoints, {
+          stars: breakdown.stars,
+          usedBooster,
+          proof,
+          devFinished,
+        }),
+      );
+    } else if (isDaily) {
+      const today = todayDateKey();
+      const alreadyDoneToday = progress.lastDailyDate === today;
+      const dailyCoins = alreadyDoneToday ? 0 : DAILY_BONUS_COINS;
+      const xpSummary = devFinished ? undefined : previewDailyWinXp(progress, today);
+      setReward(dailyCoins);
+      setWinSummary({ breakdown, xpSummary });
+      updateProgress((current) =>
+        recordDailyWin(current, today, dailyCoins, breakdown.clearSeconds, breakdown.totalPoints, isFeatured, {
+          stars: breakdown.stars,
+          usedBooster,
+          proof,
+          devFinished,
+        }),
+      );
+    } else {
+      const alreadyCleared = progress.cleared.includes(game.levelId);
+      const prevStars = levelStars(progress, level);
+      // First clear pays full formula; replaying a 2★ clear cleanly pays the +8 clean-harvest bonus.
+      const earnedCoins = !alreadyCleared ? breakdown.totalCoins : prevStars === 2 && breakdown.stars === 3 ? 8 : 0;
+      const countyJustCompleted = willCompleteChapter(progress, game.levelId);
+      const bonusBooster = rollCleanBoosterDrop(progress, game.levelId, usedBooster);
+      const xpSummary = devFinished ? undefined : previewCampaignWinXp(progress, level, breakdown.stars, usedBooster);
+      setReward(earnedCoins);
+      setWinSummary({ breakdown, countyJustCompleted, bonusBooster, xpSummary });
+      updateProgress((current) =>
+        recordWin(
+          current,
+          game.levelId,
+          earnedCoins,
+          breakdown.clearSeconds,
+          breakdown.totalPoints,
+          breakdown.stars,
+          bonusBooster,
+          { usedBooster, proof, devFinished },
+        ),
+      );
+    }
+    if (level.postcard) {
+      sfx.celebrate(progress.settings);
+    } else {
+      sfx.win(progress.settings);
+    }
+  }, [complete, attempt, screen, isDaily, isAlbum, isFeatured, level, game.levelId, game.elapsedSeconds, progress, usedBooster]);
+
+  useEffect(() => {
+    if (gameOver && screen === 'game') {
+      setFailStep('rescue');
+      setPeekingBoard(false);
+      sfx.fail(progress.settings);
+    }
+  }, [gameOver, screen, progress.settings]);
+
+  const boosterUnlocked = (booster: BoosterDef) => isCustom || level.id >= booster.unlockLevel;
+  const visibleRows = 3;
+  const hasPitchableSlot = game.slots.some((_, idx) => canPickUpSlot(game, idx));
+
+  const spendBooster = (id: BoosterId) => {
+    updateProgress((current) => ({ ...current, boosters: { ...current.boosters, [id]: Math.max(0, current.boosters[id] - 1) } }));
+    setUsedBooster(true);
+    sfx.pick(progress.settings);
+  };
+
+  const tapBooster = (booster: BoosterDef) => {
+    if (!boosterUnlocked(booster) || complete || gameOver) return;
+    sfx.tap(progress.settings);
+    if (armed === booster.id) {
+      setArmed(null);
+      return;
+    }
+    if (progress.boosters[booster.id] <= 0) {
+      setBoosterOffer(booster.id);
+      return;
+    }
+    if (booster.id === 'extraSlot') {
+      if (game.slotCapacity >= MAX_SLOTS) return;
+      dispatch({ type: 'ADD_SLOT' });
+      spendBooster('extraSlot');
+    } else if (booster.id === 'shuffle') {
+      dispatch({ type: 'SHUFFLE', seed: Math.floor(Math.random() * 1e9) });
+      spendBooster('shuffle');
+    } else if (booster.id === 'pickUp') {
+      if (!hasPitchableSlot) {
+        flashToast('Put a box into a holding slot first to pitch it back!');
+        return;
+      }
+      setArmed('pickUp');
+    } else {
+      setArmed(booster.id);
+    }
+  };
+
+  // Called when the player taps a slot or revealed box while an armed booster (Pitchfork / Combine) is waiting.
+  const applySlotBooster = (slotIndex: number, colorId: number) => {
+    if (armed === 'pickUp') {
+      if (!canPickUpSlot(game, slotIndex)) return;
+      dispatch({ type: 'PICK_UP_SLOT', slotIndex });
+      spendBooster('pickUp');
+      setArmed(null);
+    } else if (armed === 'combine') {
+      dispatch({ type: 'CLEAR_COLOR', colorId });
+      spendBooster('combine');
+      setArmed(null);
+    }
+  };
+
+  const applyTrayCombine = (colorId: number) => {
+    if (armed !== 'combine') return;
+    dispatch({ type: 'CLEAR_COLOR', colorId });
+    spendBooster('combine');
+    setArmed(null);
+  };
+
+  const grantBooster = (id: BoosterId) => {
+    updateProgress((current) => ({ ...current, boosters: { ...current.boosters, [id]: current.boosters[id] + 1 } }));
+    setBoosterOffer(null);
+    sfx.win(progress.settings);
+  };
+
+  const creditRewardedAdXp = () => {
+    const nonce =
+      typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `ad-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+    let gained = 0;
+    updateProgress((current) => {
+      const res = recordAdWatchXp(current, nonce);
+      gained = res.earnedXp;
+      return res.progress;
+    });
+    if (gained > 0) flashToast(`+${gained} Pop Cans!`);
+  };
+
+  const buyBoosterWithAd = async (id: BoosterId) => {
+    if ((await showRewarded('booster')) === 'rewarded') {
+      creditRewardedAdXp();
+      grantBooster(id);
+    }
+  };
+
+  const buyBoosterWithCoins = (id: BoosterId) => {
+    const cost = boosterById(id).coinCost;
+    if (progress.coins < cost) return;
+    updateProgress((current) => ({ ...current, coins: current.coins - cost }));
+    grantBooster(id);
+  };
+
+  const claimBoosterIntro = (booster: BoosterDef) => {
+    sfx.tap(progress.settings);
+    updateProgress((current) => ({
+      ...current,
+      seenFeatures: [...current.seenFeatures, `booster-${booster.id}`],
+      boosters: { ...current.boosters, [booster.id]: current.boosters[booster.id] + BOOSTER_UNLOCK_GRANT },
+    }));
+  };
+
+  // Out of Slots rescue: clear 2 jammed slots back to the queue (via ad or coins), Pitchfork 1 box, or Hitch a Hay Wagon.
+  const extraSlotDef = boosterById('extraSlot');
+  const pickUpDef = boosterById('pickUp');
+  const canExtraSlotRescue = gameOver && boosterUnlocked(extraSlotDef) && game.slotCapacity < MAX_SLOTS && progress.boosters.extraSlot > 0;
+  const canPickUpRescue = gameOver && boosterUnlocked(pickUpDef) && hasPitchableSlot && progress.boosters.pickUp > 0;
+
+  const reviveWithAd = async () => {
+    if ((await showRewarded('continue')) === 'rewarded') {
+      creditRewardedAdXp();
+      dispatch({ type: 'REVIVE_CLEAR_SLOTS', count: 2 });
+      setUsedBooster(true);
+      sfx.win(progress.settings);
+    }
+  };
+
+  const reviveWithCoins = () => {
+    if (progress.coins < REVIVE_COIN_COST) return;
+    updateProgress((current) => ({ ...current, coins: current.coins - REVIVE_COIN_COST }));
+    dispatch({ type: 'REVIVE_CLEAR_SLOTS', count: 2 });
+    setUsedBooster(true);
+    sfx.win(progress.settings);
+  };
+
+  const rescueWithExtraSlot = () => {
+    if (!canExtraSlotRescue) return;
+    dispatch({ type: 'ADD_SLOT' });
+    spendBooster('extraSlot');
+  };
+
+  const rescueWithPickUp = () => {
+    if (!canPickUpRescue) return;
+    const idx = game.slots.length - 1;
+    dispatch({ type: 'PICK_UP_SLOT', slotIndex: idx });
+    spendBooster('pickUp');
+  };
+
+  /* ---------- Diesel (lives) ---------- */
+  // Only road-trip levels use diesel; the Daily Puzzle, Neighbors' Postcards and Studio playtests are free.
+  const ensureDiesel = (tank: Progress = progress) => {
+    if (canStartWithDiesel(tank)) return true;
+    sfx.tap(progress.settings);
+    setDieselSheet('out');
+    return false;
+  };
+
+  // Refills that land while the app is open (the pill shows the countdown; this banks the can).
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setProgress((current) => {
+        const settled = settleDiesel(current);
+        if (settled === current) return current;
+        saveProgress(settled);
+        return settled;
+      });
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const burnDiesel = () => {
+    if (isCustom || dieselChargedAttempt.current === attempt) return;
+    dieselChargedAttempt.current = attempt;
+    updateProgress((current) => spendDiesel(current));
+  };
+
+  // A lost level (the player declined the rescue) burns one can.
+  useEffect(() => {
+    if (gameOver && failStep === 'failed' && screen === 'game') burnDiesel();
+  }, [gameOver, failStep, screen, attempt]);
+
+  // Quitting a road-trip level after the first move also burns a can, so ask first.
+  const levelInProgress = !isCustom && game.clockStarted && !complete && dieselChargedAttempt.current !== attempt;
+  /** `tank` is the progress to check, e.g. right after burning a can for quitting. */
+  const doLeave = (kind: 'restart' | 'home', tank: Progress = progress) => {
+    setLeaveIntent(null);
+    if (kind === 'home') goHome();
+    else if (isCustom || ensureDiesel(tank)) restart(game.levelId, game.customLevel);
+    // Empty tank: back to the farm, where the Fuel Stop is already open.
+    else goHome();
+  };
+  const requestLeave = (kind: 'restart' | 'home') => {
+    if (levelInProgress && !hasUnlimitedDiesel(progress)) {
+      sfx.tap(progress.settings);
+      setLeaveIntent(kind);
+    } else {
+      doLeave(kind);
+    }
+  };
+
+  const dieselWithAd = async () => {
+    if ((await showRewarded('diesel')) !== 'rewarded') return;
+    creditRewardedAdXp();
+    updateProgress((current) => addDiesel(current, 1));
+    sfx.win(progress.settings);
+  };
+
+  const fillTankWithCoins = () => {
+    if (progress.coins < DIESEL_TANK_COST) return;
+    updateProgress((current) => addDiesel({ ...current, coins: current.coins - DIESEL_TANK_COST }, MAX_DIESEL));
+    sfx.win(progress.settings);
+  };
+
+  const dieselNow = dieselStatus(progress, Date.now());
+
+  const startNext = () => {
+    if (isCustom) goHome();
+    else if (ensureDiesel()) restart(upcomingLevel ?? LEVELS[0].id);
+  };
+
+  const play = () => {
+    sfx.tap(progress.settings);
+    if (!ensureDiesel()) return;
+    restart(currentLevelId(progress));
+    setScreen('game');
+  };
+
+  const playCampaignLevel = (levelId: number) => {
+    sfx.tap(progress.settings);
+    if (levelId > progress.unlockedLevel) return;
+    if (!ensureDiesel()) return;
+    restart(levelId);
+    setScreen('game');
+  };
+
+  const featuredToday = featured.find((item) => item.day === todayKey) ?? null;
+
+  // Today's Daily Puzzle: the featured player photo when one is scheduled, otherwise a picture puzzle.
+  const playDaily = () => {
+    sfx.tap(progress.settings);
+    const daily = featuredToday ? featuredLevel(featuredToday) : dailyChallengeLevel(todayKey);
+    restart(daily.id, daily);
+    setScreen('game');
+  };
+
+  const playNeighbor = (puzzle: FeaturedPuzzle) => {
+    sfx.tap(progress.settings);
+    const custom = featuredLevel(puzzle);
+    restart(custom.id, custom);
+    setScreen('game');
+  };
+
+  const goHome = () => {
+    sfx.tap(progress.settings);
+    setPaused(false);
+    setScreen('home');
+  };
+
+  const photoReward = photoSubmissionReward(progress, todayDateKey());
+  const payPhotoSubmission = () => {
+    const today = todayDateKey();
+    const coins = photoSubmissionReward(progress, today);
+    updateProgress((current) => recordPhotoSubmission(current, today));
+    if (coins > 0) sfx.win(progress.settings);
+    return coins;
+  };
+
+  const saveLeaderboardProfile = (profile: LeaderboardProfile) => {
+    updateProgress((current) => ({ ...current, leaderboardProfile: profile }));
+    sfx.win(progress.settings);
+  };
+
+  // Refresh featured puzzles and check approved/featured photo Pop Cans whenever the player is back on the farm.
+  useEffect(() => {
+    if (screen !== 'home') return undefined;
+    let cancelled = false;
+    void loadFeatured(todayDateKey()).then((items) => {
+      if (!cancelled) setFeatured(items);
+    });
+    void submissionService()
+      .list()
+      .then((items) => {
+        if (cancelled || items.length === 0) return;
+        let photoToast: string | null = null;
+        updateProgress((current) => {
+          const res = reconcilePhotoSubmissionXp(current, items);
+          if (res.notices.length > 0) {
+            const first = res.notices[0];
+            photoToast =
+              first.kind === 'featured'
+                ? `"${first.title}" featured! +${first.xp} Pop Cans`
+                : `"${first.title}" approved! +${first.xp} Pop Cans`;
+          }
+          return res.progress;
+        });
+        if (photoToast) flashToast(photoToast);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [screen]);
+
+  // Flush queued Pop Cans to Supabase whenever online with an active Leaderboard profile.
+  useEffect(() => {
+    if (!progress.leaderboardProfile || progress.pendingXpQueue.length === 0) return undefined;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void leaderboardService()
+        .syncPendingXp(progress)
+        .then((synced) => {
+          if (!cancelled && synced !== progress) {
+            setProgress(synced);
+            saveProgress(synced);
+          }
+        });
+    }, 400);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [progress.leaderboardProfile, progress.pendingXpQueue.length]);
+
+  // Free quality-of-life 1x / 2x toggle; resets to 1x per level (spec §3.3, §3.9).
+  const toggleSpeed = () => {
+    sfx.tap(progress.settings);
+    setSpeed((current) => (current === 2 ? 1 : 2));
+  };
+
+  const changeSettings = (settings: Settings) => {
+    updateProgress((current) => ({ ...current, settings }));
+    sfx.tap(settings);
+  };
+
+  const resetProgress = () => {
+    clearProgress();
+    const fresh = defaultProgress();
+    setProgress({ ...fresh, settings: progress.settings });
+    saveProgress({ ...fresh, settings: progress.settings });
+    restart(LEVELS[0].id);
+  };
+
+  const adView = adRequest ? (
+    <TestRewardedAd
+      onDone={(result) => {
+        adRequest.resolve(result);
+        setAdRequest(null);
+      }}
+    />
+  ) : null;
+
+  const dieselSheetView = dieselSheet ? (
+    <DieselSheet
+      progress={progress}
+      outOfDiesel={dieselSheet === 'out'}
+      onWatchAd={() => void dieselWithAd()}
+      onFillTank={fillTankWithCoins}
+      onPlayDaily={
+        dieselSheet === 'out'
+          ? () => {
+              setDieselSheet(null);
+              playDaily();
+            }
+          : undefined
+      }
+      onClose={() => setDieselSheet(null)}
+    />
+  ) : null;
+
+  if (screen === 'home') {
+    return (
+      <div className="stage">
+        <main className="phone phone-home">
+          <HomeScreen
+            progress={progress}
+            onPlay={play}
+            onPlayLevel={playCampaignLevel}
+            onPlayDaily={playDaily}
+            onSettingsChange={changeSettings}
+            onReset={resetProgress}
+            onTap={() => sfx.tap(progress.settings)}
+            onBuyBooster={buyBoosterWithCoins}
+            photoReward={photoReward}
+            onPhotoSubmitted={payPhotoSubmission}
+            featured={featured}
+            featuredToday={featuredToday}
+            onPlayNeighbor={playNeighbor}
+            onOpenDiesel={() => {
+              sfx.tap(progress.settings);
+              setDieselSheet('info');
+            }}
+            onProfileSaved={saveLeaderboardProfile}
+          />
+          {toastMsg && (
+            <div className="toast" role="status">
+              {toastMsg}
+            </div>
+          )}
+          {dieselSheetView}
+          {adView}
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="stage">
+      <main className="phone">
+        <header className="hud">
+          <button className="hud-button hud-pause" onClick={() => setPaused(true)} aria-label="Pause">
+            <Pause size={20} fill="currentColor" />
+          </button>
+          <div className="hud-title">
+            <h1>
+              {isSponsoredPuzzle
+                ? 'Sponsored Puzzle'
+                : isAlbum
+                  ? "Neighbor's Postcard"
+                  : isDaily
+                    ? 'Daily Puzzle'
+                    : `Level ${game.levelId}`}
+            </h1>
+            <div className="hud-meta">
+              <span className={`tier-badge tier-${tierClass}`}>{level.difficulty.tier}</span>
+              <span className="hud-county">
+                <MapPin size={11} />{' '}
+                {isFeatured ? level.county : isDaily ? todayKey : `${chapter.county} · ${chapterStep}/${chapter.levelIds.length}`}
+              </span>
+              <span className="hud-tiles" aria-label={`${remaining} tiles remaining`}>
+                {remaining} left
+              </span>
+            </div>
+          </div>
+          <div className="speed-box">
+            <button
+              className={`hud-speed ${speed === 2 ? 'is-fast' : ''}`}
+              onClick={toggleSpeed}
+              aria-label={`Speed ${speed}x. Tap to switch to ${speed === 2 ? '1x' : '2x'}.`}
+            >
+              <FastForward size={15} fill="currentColor" />
+              <span>{speed === 2 ? '2x' : '1x'}</span>
+            </button>
+          </div>
+        </header>
+
+        <section className="board-zone">
+          <GameBoard
+            game={game}
+            showAccessible={showAccessible}
+            sprite={sprite}
+            speed={speed}
+            paused={frozen}
+            dispatch={dispatch}
+          />
+        </section>
+
+        <section
+          ref={slotsRef}
+          data-slots={game.slotCapacity}
+          className={`slots ${armed === 'combine' || armed === 'pickUp' ? 'slots-armed' : ''}`}
+          style={{ '--slots': game.slotCapacity } as CSSProperties}
+          aria-label="Holding slots"
+        >
+          <HitchLinks rootRef={slotsRef} watch={game.slots} palette={level.palette} />
+          {Array.from({ length: game.slotCapacity }, (_, index) => {
+            const slot = game.slots[index];
+            const hasSlotPartner =
+              Boolean(slot?.linkId) && game.slots.some((other) => other.linkId === slot?.linkId && other.id !== slot?.id);
+            const canTargetSlot =
+              Boolean(slot) &&
+              (armed === 'combine' || (armed === 'pickUp' && canPickUpSlot(game, index)));
+            return (
+              <div className={`slot-well ${index >= 5 ? 'slot-extra' : ''}`} key={index}>
+                {slot && (
+                  <button
+                    type="button"
+                    data-link-id={hasSlotPartner ? slot.linkId : undefined}
+                    data-link-color={hasSlotPartner ? level.palette[slot.colorId] : undefined}
+                    className={`slot-button ${hasSlotPartner ? 'is-hitched' : ''}`}
+                    disabled={!canTargetSlot}
+                    onClick={() => applySlotBooster(index, slot.colorId)}
+                    aria-label={
+                      armed === 'pickUp'
+                        ? `Pitch ${slot.remainingCount} box back to queue`
+                        : armed === 'combine'
+                          ? 'Harvest this color'
+                          : `${slot.remainingCount} left`
+                    }
+                  >
+                    <Cube
+                      key={slot.id}
+                      color={level.palette[slot.colorId]}
+                      count={slot.remainingCount}
+                      status={slot.status}
+                    />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </section>
+
+        <section
+          ref={trayRef}
+          className={`tray ${slotsFull && armed !== 'combine' ? 'tray-blocked' : ''} ${armed === 'combine' ? 'tray-armed armed-combine' : ''}`}
+          style={{ '--cols': game.columns.length } as CSSProperties}
+          aria-label="Supply queue"
+        >
+          <HitchLinks rootRef={trayRef} watch={game.columns} palette={level.palette} />
+          {game.columns.map((column, columnIndex) => (
+            <div className="tray-column" key={columnIndex}>
+              {column.slice(0, visibleRows).map((block, rowIndex) => {
+                const hasPartner =
+                  Boolean(block.linkId) &&
+                  game.columns.some((col) => col.some((item) => item.linkId === block.linkId && item.id !== block.id));
+                const hidden = block.isMystery;
+                const locked = Boolean(block.isLocked);
+                // Combine cannot target unrevealed "?" or padlocked crates (spec §3.10).
+                const selectable =
+                  armed === 'combine'
+                    ? !hidden && !locked
+                    : armed === 'pickUp'
+                      ? false
+                      : rowIndex === 0 && !locked && !slotsFull;
+                return (
+                  <button
+                    type="button"
+                    key={block.id}
+                    data-link-id={hasPartner ? block.linkId : undefined}
+                    data-link-color={hasPartner ? (hidden || locked ? '#7d8796' : level.palette[block.colorId]) : undefined}
+                    disabled={!selectable && !(rowIndex === 0 && locked && !armed)}
+                    className={`tray-block row-${rowIndex} ${hasPartner ? 'is-hitched' : ''} ${locked ? 'is-locked' : ''}`}
+                    onClick={() => {
+                      if (armed === 'combine') {
+                        if (!hidden && !locked) applyTrayCombine(block.colorId);
+                        return;
+                      }
+                      if (locked) {
+                        sfx.fail(progress.settings);
+                        flashToast('Padlocked! Dispatch a box from another column (or Shuffle) to pop it open.');
+                        return;
+                      }
+                      if (hasPartner && game.slots.length + 2 > game.slotCapacity) {
+                        sfx.fail(progress.settings);
+                        flashToast('Hitched pair needs 2 open holding slots!');
+                        return;
+                      }
+                      sfx.pick(progress.settings);
+                      dispatch({ type: 'SELECT', column: columnIndex });
+                    }}
+                    aria-label={
+                      locked
+                        ? 'Padlocked crate: play another column or use Weather Vane to unlock'
+                        : hidden
+                          ? `Mystery box${selectable ? ', tap to reveal in a slot' : ''}`
+                          : selectable
+                            ? `Send ${block.count} collectors${hasPartner ? ' (hitched pair, uses 2 slots)' : ''}`
+                            : `Queued box with ${block.count} tiles`
+                    }
+                  >
+                    <Cube
+                      color={level.palette[block.colorId]}
+                      count={block.count}
+                      mystery={hidden}
+                      locked={locked}
+                      reachable={reachable.has(block.colorId)}
+                    />
+                  </button>
+                );
+              })}
+              {column.length === 0 && <span className="tray-empty" />}
+              {column.length > visibleRows && <span className="tray-more">+{column.length - visibleRows}</span>}
+            </div>
+          ))}
+        </section>
+
+        <nav className="booster-bar" aria-label="Boosters">
+          {BOOSTERS.map((booster) => {
+            const unlocked = boosterUnlocked(booster);
+            const count = progress.boosters[booster.id];
+            const Icon = BOOSTER_ICONS[booster.id];
+            const maxed = booster.id === 'extraSlot' && game.slotCapacity >= MAX_SLOTS;
+            return (
+              <button
+                key={booster.id}
+                type="button"
+                className={`booster ${unlocked ? '' : 'booster-locked'} ${armed === booster.id ? 'booster-armed' : ''} ${maxed ? 'booster-used' : ''}`}
+                onClick={() => tapBooster(booster)}
+                disabled={!unlocked}
+                aria-label={unlocked ? `${booster.name}: ${booster.description} You have ${count}.` : `${booster.name} unlocks at level ${booster.unlockLevel}`}
+              >
+                {unlocked ? (
+                  <>
+                    <span className="booster-icon">
+                      <Icon />
+                    </span>
+                    {count > 0 ? (
+                      <span className="booster-count">{count}</span>
+                    ) : (
+                      <span className="booster-count booster-plus">
+                        <Plus size={14} strokeWidth={4} />
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <Lock size={26} strokeWidth={2.6} />
+                    <span className="booster-lv">Lv.{booster.unlockLevel}</span>
+                  </>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {armed && (
+          <div className="armed-hint" role="status">
+            <span>{boosterById(armed).armedHint}</span>
+            <button onClick={() => setArmed(null)} aria-label="Cancel booster">
+              <X size={16} />
+            </button>
+          </div>
+        )}
+
+        {DEV_TOOLS && (
+        <footer className={`devtools ${toolsOpen ? 'is-open' : ''}`}>
+          <button className="devtools-tab" onClick={() => setToolsOpen(!toolsOpen)} aria-expanded={toolsOpen}>
+            <Wrench size={13} /> Dev Tools
+          </button>
+          {toolsOpen && (
+            <div className="devtools-panel">
+              <label className="dev-row">
+                <span>
+                  <Eye size={14} /> Accessible tiles
+                </span>
+                <input
+                  type="checkbox"
+                  className="toggle"
+                  checked={showAccessible}
+                  onChange={(event) => setShowAccessible(event.target.checked)}
+                />
+              </label>
+              <div className="dev-row">
+                <span>Collector</span>
+                <div className="segmented">
+                  <button className={sprite === 'tractor' ? 'on' : ''} onClick={() => setSprite('tractor')}>
+                    <Tractor size={13} /> Tractor
+                  </button>
+                  <button className={sprite === 'goldfinch' ? 'on' : ''} onClick={() => setSprite('goldfinch')}>
+                    <Bird size={13} /> Goldfinch
+                  </button>
+                </div>
+              </div>
+              <label className="dev-row">
+                <span>Level</span>
+                <select value={game.levelId} onChange={(event) => restart(Number(event.target.value))}>
+                  {LEVELS.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.id}. {item.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="dev-row">
+                <span>Preview postcard reveal</span>
+                <button className="dev-reset dev-finish" onClick={() => dispatch({ type: 'DEV_FINISH' })}>
+                  Finish level
+                </button>
+              </div>
+              <div className="dev-row">
+                <span>Diesel: {dieselNow.cans}/{MAX_DIESEL}</span>
+                <span className="segmented">
+                  <button onClick={() => updateProgress((current) => ({ ...current, diesel: 0, dieselRefillAt: Date.now() + 60_000 }))}>Empty</button>
+                  <button onClick={() => updateProgress((current) => spendDiesel(current))}>−1</button>
+                  <button onClick={() => updateProgress((current) => addDiesel(current, MAX_DIESEL))}>Fill</button>
+                </span>
+              </div>
+              <div className="dev-row">
+                <span>Progress: level {progress.unlockedLevel} unlocked</span>
+                <button className="dev-reset" onClick={resetProgress}>
+                  Reset
+                </button>
+              </div>
+            </div>
+          )}
+        </footer>
+        )}
+
+
+        {introLevel === level.id && (
+          <div className={`tier-intro tier-${tierClass}`} aria-live="polite">
+            <span className="tier-intro-label">{level.difficulty.tier} Level</span>
+            <span className="tier-intro-name">{level.name}</span>
+          </div>
+        )}
+
+        {boosterIntro && (
+          <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="booster-unlock-title">
+            <div className="feature-sheet">
+              <h2 id="booster-unlock-title" className="feature-head">
+                Booster Unlock
+              </h2>
+              <div className="feature-art">
+                <span className="booster-hero">{(() => { const Icon = BOOSTER_ICONS[boosterIntro.id]; return <Icon />; })()}</span>
+                <b>{boosterIntro.name}</b>
+              </div>
+              <p className="feature-text">{boosterIntro.description}</p>
+              <button className="chunky chunky-green feature-claim" onClick={() => claimBoosterIntro(boosterIntro)}>
+                Claim ×{BOOSTER_UNLOCK_GRANT}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {boosterOffer && (
+          <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="booster-offer-title">
+            <div className="sheet">
+              <button className="sheet-close" onClick={() => setBoosterOffer(null)} aria-label="Close">
+                <X size={18} />
+              </button>
+              <span className="booster-hero booster-hero-small">
+                {(() => { const Icon = BOOSTER_ICONS[boosterOffer]; return <Icon />; })()}
+              </span>
+              <h2 id="booster-offer-title">{boosterById(boosterOffer).name}</h2>
+              <p className="sheet-sub">{boosterById(boosterOffer).description}</p>
+              <div className="sheet-actions">
+                <button className="chunky chunky-green" onClick={() => buyBoosterWithAd(boosterOffer)}>
+                  <Tv size={18} /> Watch ad · +1{previewAdWatchXp(progress) > 0 ? ` · +${previewAdWatchXp(progress)} Pop Cans` : ''}
+                </button>
+                <button
+                  className="chunky chunky-orange"
+                  onClick={() => buyBoosterWithCoins(boosterOffer)}
+                  disabled={progress.coins < boosterById(boosterOffer).coinCost}
+                >
+                  <Coins size={18} /> {boosterById(boosterOffer).coinCost} coins · +1
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeFeatureIntro && (
+          <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="feature-title">
+            <div className="feature-sheet">
+              <h2 id="feature-title" className="feature-head">
+                Feature Unlock
+              </h2>
+              {activeFeatureIntro === 'hidden-box' && (
+                <>
+                  <div className="feature-art">
+                    <span className="cube cube-mystery feature-cube" style={cubeVars('#7d8796')}>
+                      <span className="cube-question">?</span>
+                    </span>
+                    <b>Mystery Box</b>
+                  </div>
+                  <p className="feature-text">
+                    Color and count stay secret until you tap it into a holding slot! Keep at least 2 slots open before
+                    taking a chance.
+                  </p>
+                </>
+              )}
+              {activeFeatureIntro === 'locked-crate' && (
+                <>
+                  <div className="feature-art">
+                    <span className="feature-cube">
+                      <Cube color="#4b5262" count={0} locked />
+                    </span>
+                    <b>Padlocked Crate</b>
+                  </div>
+                  <p className="feature-text">
+                    Locked tight! Once it reaches the top row, dispatch a box from another column (or spin the Weather
+                    Vane) to pop the padlock.
+                  </p>
+                </>
+              )}
+              {activeFeatureIntro === 'hitched-box' && (
+                <>
+                  <div className="feature-art">
+                    <div className="hitch-demo" aria-hidden="true">
+                      <span className="cube" style={cubeVars('#43a94f')}>
+                        <span className="cube-number">12</span>
+                      </span>
+                      <i className="hitch-demo-bar" />
+                      <span className="cube" style={cubeVars('#e5483d')}>
+                        <span className="cube-number">15</span>
+                      </span>
+                    </div>
+                    <b>Hitched Pair</b>
+                  </div>
+                  <p className="feature-text">
+                    Tied together with baling twine — side-by-side or stacked! Tapping sends both boxes into 2 holding
+                    slots at once.
+                  </p>
+                </>
+              )}
+              {activeFeatureIntro === 'dual-barns' && (
+                <>
+                  <div className="feature-art">
+                    <span className="dual-barns-demo" aria-hidden="true">
+                      <Tractor size={40} />
+                      <Tractor size={40} />
+                    </span>
+                    <b>Twin Barn Doors</b>
+                  </div>
+                  <p className="feature-text">
+                    Bigger pastures get two red barns along the bottom! Tractors roll out from whichever barn door is
+                    closer to their tiles.
+                  </p>
+                </>
+              )}
+              {activeFeatureIntro === 'hidden-tile' && (
+                <>
+                  <div className="feature-art">
+                    <span className="cube cube-mystery feature-cube" style={cubeVars('#7d8796')}>
+                      <span className="cube-question">?</span>
+                    </span>
+                    <b>Foggy ? Pixels</b>
+                  </div>
+                  <p className="feature-text">
+                    Some pixels on the picture start hidden under &ldquo;?&rdquo; and reveal their true color as soon as
+                    a neighboring tile is harvested!
+                  </p>
+                </>
+              )}
+              <button
+                className="chunky chunky-green feature-claim"
+                onClick={() => {
+                  sfx.tap(progress.settings);
+                  updateProgress((current) => ({
+                    ...current,
+                    seenFeatures: [...current.seenFeatures, activeFeatureIntro],
+                  }));
+                }}
+              >
+                Got it!
+              </button>
+            </div>
+          </div>
+        )}
+
+        {leaveIntent && (
+          <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="leave-title">
+            <div className="sheet">
+              <h2 id="leave-title">{leaveIntent === 'home' ? 'Leave this level?' : 'Restart this level?'}</h2>
+              <p className="sheet-sub leave-sub">
+                <DieselCan count={dieselNow.cans} size={30} />
+                <span>
+                  This uses 1 diesel. You have {dieselNow.cans} of {MAX_DIESEL}.
+                </span>
+              </p>
+              <div className="sheet-actions">
+                <button className="chunky chunky-green" onClick={() => setLeaveIntent(null)}>
+                  <Play size={18} fill="currentColor" /> Keep playing
+                </button>
+                <button
+                  className="chunky chunky-orange"
+                  onClick={() => {
+                    const tankAfter = spendDiesel(progress);
+                    burnDiesel();
+                    setPaused(false);
+                    doLeave(leaveIntent, tankAfter);
+                  }}
+                >
+                  {leaveIntent === 'home' ? <HomeIcon size={18} /> : <RotateCcw size={18} />}{' '}
+                  {leaveIntent === 'home' ? 'Leave' : 'Restart'} · −1 diesel
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {dieselSheetView}
+        {adView}
+
+        {paused && (
+          <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+            <div className="sheet">
+              <h2 id="pause-title">Paused</h2>
+              <p className="sheet-sub">{level.name}</p>
+              <div className="sheet-actions">
+                <button className="chunky chunky-green" onClick={() => setPaused(false)}>
+                  <Play size={18} fill="currentColor" /> Resume
+                </button>
+                <button className="chunky chunky-orange" onClick={() => requestLeave('restart')}>
+                  <RotateCcw size={18} /> Restart
+                </button>
+                <button className="chunky chunky-blue" onClick={() => requestLeave('home')}>
+                  <HomeIcon size={18} /> Home
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {gameOver && failStep === 'rescue' && (
+          <div
+            className={`overlay overlay-rescue ${peekingBoard ? 'is-peeking' : ''}`}
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="jam-title"
+          >
+            <div className="rescue-top">
+              <span className="rescue-coins">
+                <Coins size={16} /> <b>{progress.coins.toLocaleString()}</b>
+              </span>
+              {!isCustom && (
+                <span className="rescue-coins rescue-diesel" aria-label={`${dieselNow.cans} diesel. Giving up uses 1.`}>
+                  <DieselCan count={dieselNow.unlimited ? '∞' : dieselNow.cans} size={20} />
+                  <b>{dieselNow.unlimited ? 'Unlimited' : dieselNow.full ? 'FULL' : `${dieselNow.cans}/${MAX_DIESEL}`}</b>
+                </span>
+              )}
+            </div>
+            <div className="feature-sheet rescue-sheet">
+              <button className="sheet-close" onClick={() => setFailStep('failed')} aria-label="Decline rescue">
+                <X size={18} />
+              </button>
+              <h2 id="jam-title" className="feature-head">
+                Out of Slots
+              </h2>
+              <div className="rescue-diagram" aria-hidden="true">
+                <span className="rescue-slot is-freed" />
+                <span className="rescue-slot is-freed" />
+                {game.slots.slice(0, 3).map((slot) => (
+                  <span
+                    key={slot.id}
+                    className="rescue-slot is-filled"
+                    style={{ background: level.palette[slot.colorId] }}
+                  >
+                    {slot.remainingCount}
+                  </span>
+                ))}
+              </div>
+              <p className="feature-text">Clear out 2 jammed slots back to the queue to keep harvesting!</p>
+              <div className="sheet-actions">
+                <button className="chunky chunky-green" onClick={reviveWithAd}>
+                  <Tv size={18} /> Watch ad · Clear 2 Slots{previewAdWatchXp(progress) > 0 ? ` · +${previewAdWatchXp(progress)} Pop Cans` : ''}
+                </button>
+                <button
+                  className="chunky chunky-orange"
+                  onClick={reviveWithCoins}
+                  disabled={progress.coins < REVIVE_COIN_COST}
+                >
+                  <Coins size={18} /> {REVIVE_COIN_COST} coins · Clear 2 Slots
+                </button>
+                {canPickUpRescue && (
+                  <button className="chunky chunky-blue" onClick={rescueWithPickUp}>
+                    Pitchfork 1 Box ({progress.boosters.pickUp})
+                  </button>
+                )}
+                {canExtraSlotRescue && (
+                  <button className="chunky chunky-blue" onClick={rescueWithExtraSlot}>
+                    <Plus size={18} strokeWidth={3} /> Hitch Hay Wagon ({progress.boosters.extraSlot})
+                  </button>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="peek-board-btn"
+              onPointerDown={() => setPeekingBoard(true)}
+              onPointerUp={() => setPeekingBoard(false)}
+              onPointerCancel={() => setPeekingBoard(false)}
+              onPointerLeave={() => setPeekingBoard(false)}
+            >
+              <Eye size={16} /> Hold to view board
+            </button>
+          </div>
+        )}
+
+        {gameOver && failStep === 'failed' && (
+          <div className="overlay overlay-failed" role="alertdialog" aria-modal="true" aria-labelledby="failed-title">
+            <div className="failed-card">
+              <h2 id="failed-title" className="failed-title">
+                Level Failed
+              </h2>
+              <SadTillyTractor />
+              <p className="failed-sub">Tilly got boxed in — give it another spin!</p>
+              {!isCustom && (
+                <p className={`failed-diesel ${dieselNow.cans === 0 && !dieselNow.unlimited ? 'is-empty' : ''}`}>
+                  <DieselCan count={dieselNow.unlimited ? '∞' : dieselNow.cans} size={26} />
+                  {dieselNow.unlimited
+                    ? 'Unlimited diesel: none used'
+                    : dieselNow.cans === 0
+                      ? `Out of diesel · next refill in ${formatCountdown(dieselNow.nextMs)}`
+                      : `−1 diesel · ${dieselNow.cans} left`}
+                </p>
+              )}
+              <div className="failed-actions">
+                <button className="chunky chunky-blue" onClick={goHome}>
+                  <HomeIcon size={18} /> Home
+                </button>
+                <button className="chunky chunky-green" onClick={() => doLeave('restart')}>
+                  <RotateCcw size={18} /> Try Again
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {toastMsg && (
+          <div className="toast" role="status">
+            {toastMsg}
+          </div>
+        )}
+
+        {queueEmpty && remaining > 0 && game.collectors.length === 0 && !gameOver && game.slots.length === 0 && (
+          <div className="toast" role="status">
+            No blocks left for these tiles — tap restart to try again.
+          </div>
+        )}
+
+        {complete && dismissedPostcard && (
+          <button className="postcard-reopen" onClick={() => setDismissedPostcard(false)}>
+            <Sparkles size={15} /> {level.postcard ? 'View postcard' : 'Show victory'}
+          </button>
+        )}
+
+        {complete && !dismissedPostcard && !level.postcard && (
+          <div className="overlay overlay-victory" role="dialog" aria-modal="true" aria-labelledby="victory-title">
+            <div className="confetti" aria-hidden="true">
+              {Array.from({ length: 22 }, (_, index) => (
+                <i key={index} style={{ '--i': index } as CSSProperties} />
+              ))}
+            </div>
+            <div className="victory">
+              <p className="victory-level">
+                {isSponsoredPuzzle ? 'Sponsored Daily Puzzle' : isDaily ? 'Daily Puzzle' : `Level ${level.id}`}
+              </p>
+              <h2 id="victory-title" className="victory-title">
+                Victory!
+              </h2>
+              <div className="victory-picture victory-photo victory-photo-compact">
+                <PostcardPhoto key={level.key} level={level} />
+                <span className="victory-pixel" aria-hidden="true">
+                  <PixelPostcard level={level} />
+                </span>
+              </div>
+              <p className="victory-name">{level.name}</p>
+              <div className="victory-fact">
+                <b>Did you know?</b>
+                <span>{level.history}</span>
+              </div>
+              <p className="victory-chapter">
+                {isDaily ? (
+                  <>
+                    <Flame size={13} style={{ display: 'inline', verticalAlign: '-2px' }} /> {progress.dailyStreak} day
+                    harvest streak!
+                  </>
+                ) : (
+                  <>
+                    <span>
+                      {chapter.county}: {chapterStep} of {chapter.levelIds.length}
+                    </span>
+                    {upcomingIsPostcard && (
+                      <span className="victory-postcard-next">
+                        <Sparkles size={12} /> County Postcard Next!
+                      </span>
+                    )}
+                  </>
+                )}
+              </p>
+              {winSummary && <ClearStars summary={winSummary} light paid={reward > 0} />}
+              {winSummary?.xpSummary && (
+                <PopCanRewardPill summary={winSummary.xpSummary} light onHelp={() => setPopCanHelpOpen(true)} />
+              )}
+              <button className="victory-coins chunky chunky-green" onClick={startNext}>
+                {reward > 0 && <span className="coin-dot" />}
+                {reward > 0 ? `+${reward} · ` : ''}
+                {isDaily ? 'Back to the farm' : upcomingIsPostcard ? 'Play Postcard Level' : 'Next'} <ArrowRight size={18} />
+              </button>
+              {!isDaily && (
+                <button className="link-button link-light" onClick={goHome}>
+                  <HomeIcon size={15} /> Back to the farm
+                </button>
+              )}
+              {shouldShowVictorySponsor(victoryWinCount) && (
+                <SponsorLockup
+                  flight={resolvePrizePresenter(sponsorBundle, 'week')}
+                  surface="victory_footer"
+                  variant="quiet-line"
+                />
+              )}
+            </div>
+          </div>
+        )}
+
+        {complete && !dismissedPostcard && level.postcard && (
+          <div className="overlay overlay-celebrate" role="dialog" aria-modal="true" aria-labelledby="celebrate-heading">
+            <div className="celebrate-rays" aria-hidden="true" />
+            <div className="confetti confetti-grand" aria-hidden="true">
+              {Array.from({ length: 42 }, (_, index) => (
+                <i key={index} style={{ '--i': index } as CSSProperties} />
+              ))}
+            </div>
+            <div className="celebrate-stage">
+              <div className="celebrate-banner">
+                <span className="celebrate-eyebrow">
+                  {!isCustom && chapterDone ? (
+                    <>
+                      <Award size={13} /> County #{chapter.index + 1} of {TOTAL_IOWA_COUNTIES} Explored
+                    </>
+                  ) : isFeatured ? (
+                    <>
+                      <Sparkles size={13} /> Neighbor&apos;s Postcard
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles size={13} /> {chapter.county} Landmark
+                    </>
+                  )}
+                </span>
+                <h2 id="celebrate-heading" className="celebrate-title">
+                  {!isCustom && chapterDone
+                    ? `${chapter.county} Complete!`
+                    : isDaily && isFeatured
+                      ? 'Daily Postcard Stamped!'
+                      : 'New Postcard Collected!'}
+                </h2>
+                <p className="celebrate-sub">
+                  {!isCustom && chapterDone
+                    ? 'Postcard stamped & added to your Iowa Road Trip map'
+                    : isFeatured
+                      ? 'Stamped & saved to Neighbors’ Postcards'
+                      : 'Landmark postcard stamped & added to your album'}
+                </p>
+              </div>
+
+              <div className="postcard">
+                <div className="postcard-airmail" aria-hidden="true" />
+                <button className="sheet-close" onClick={() => setDismissedPostcard(true)} aria-label="Close postcard">
+                  <X size={18} />
+                </button>
+                <div className="postcard-photo">
+                  <PostcardPhoto key={level.id} level={level} />
+                  <PostmarkStamp town={level.location} countyNumber={!isCustom ? chapter.index + 1 : undefined} />
+                </div>
+                <div className="postcard-body">
+                  <h3 className="postcard-landmark-title">{level.name}</h3>
+                  <p className="postcard-place">
+                    <MapPin size={14} /> {level.location} · {level.county}
+                  </p>
+                  <p className="postcard-history">{level.history}</p>
+                  {winSummary && <ClearStars summary={winSummary} paid={reward > 0} />}
+                  {winSummary?.xpSummary && (
+                    <PopCanRewardPill summary={winSummary.xpSummary} onHelp={() => setPopCanHelpOpen(true)} />
+                  )}
+                  {!isCustom && (
+                    <div className="celebrate-milestones" aria-label="Road trip progress">
+                      <span className="milestone-chip">
+                        <MapPin size={13} />
+                        <b>
+                          {completedCounties}/{TOTAL_IOWA_COUNTIES}
+                        </b>{' '}
+                        Counties
+                      </span>
+                      <span className="milestone-chip">
+                        <Sparkles size={13} />
+                        <b>
+                          {collectedPostcards}/{POSTCARD_LEVELS.length}
+                        </b>{' '}
+                        Postcards
+                      </span>
+                    </div>
+                  )}
+                  {winSummary?.countyJustCompleted ? (
+                    <div className="county-bonus-card" aria-label="County completion bonus">
+                      <span className="county-bonus-label">County Complete Bonus</span>
+                      <div className="county-bonus-items">
+                        <span className="county-bonus-pill">
+                          <span className="coin-dot" /> +{COUNTY_BONUS_COINS} bonus
+                          {reward > 0 ? ` (+${reward} level)` : ''}
+                        </span>
+                        <span className="county-bonus-pill county-bonus-diesel">
+                          <DieselCan count={`+${COUNTY_BONUS_DIESEL}`} size={18} /> +{COUNTY_BONUS_DIESEL} Diesel
+                        </span>
+                        <span className="county-bonus-pill">
+                          <PopCan size={15} /> +300 Pop Cans
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    reward > 0 && (
+                      <p className="coin-reward">
+                        <span className="coin-dot" /> +{reward} coins
+                      </p>
+                    )
+                  )}
+                  {isDaily && isFeatured && (
+                    <p className="victory-chapter postcard-streak">
+                      <Flame size={13} style={{ display: 'inline', verticalAlign: '-2px' }} /> {progress.dailyStreak} day streak · saved to
+                      Neighbors&apos; Postcards
+                    </p>
+                  )}
+                  {!isCustom && chapterDone && (
+                    <SponsorLockup
+                      flight={resolveCountyPostageSponsor(sponsorBundle, chapter.county)}
+                      surface="county_postage"
+                      variant="postage"
+                    />
+                  )}
+                  {isFeatured &&
+                    (() => {
+                      const puzzleDay = level.key.replace(/^featured-/, '');
+                      const matchedPuzzle = featured.find((f) => f.day === puzzleDay);
+                      const hasAttribution = Boolean(
+                        matchedPuzzle &&
+                          (matchedPuzzle.sponsorName || matchedPuzzle.sponsorshipId || matchedPuzzle.sponsorId),
+                      );
+                      if (!hasAttribution) return null;
+                      const liveFlight = resolveSponsoredPuzzleFlight(sponsorBundle, puzzleDay);
+                      const flight: SponsorshipFlight | null =
+                        liveFlight ??
+                        (matchedPuzzle?.sponsorName
+                          ? {
+                              id: matchedPuzzle.sponsorshipId ?? `sp-puz-${puzzleDay}`,
+                              sponsorId: matchedPuzzle.sponsorId ?? `sp-puz-${puzzleDay}`,
+                              sponsorName: matchedPuzzle.sponsorName,
+                              sponsorTagline: matchedPuzzle.sponsorTagline ?? '',
+                              sponsorLogoUrl: matchedPuzzle.sponsorLogoUrl,
+                              sponsorUrl: matchedPuzzle.sponsorUrl,
+                              category: 'other_local',
+                              brandColor: '#b85a1a',
+                              homeTown: matchedPuzzle.town,
+                              homeCounty: matchedPuzzle.county,
+                              placement: 'sponsored_puzzle',
+                              startsOn: puzzleDay,
+                              endsOn: puzzleDay,
+                              status: 'live',
+                              creative: { headline: matchedPuzzle.sponsorTagline },
+                            }
+                          : null);
+                      const hasRealFlightId = Boolean(liveFlight || matchedPuzzle?.sponsorshipId);
+                      return flight ? (
+                        <SponsorLockup
+                          flight={flight}
+                          surface="sponsored_puzzle"
+                          variant="postage"
+                          previewMode={!hasRealFlightId}
+                          prefixLabel="Sponsored Puzzle by"
+                        />
+                      ) : null;
+                    })()}
+                  {isCustom ? (
+                    <button className="chunky chunky-green" onClick={goHome}>
+                      <HomeIcon size={18} /> Back to the farm
+                    </button>
+                  ) : enteringNewCounty && nextChapter ? (
+                    <button className="chunky chunky-green celebrate-drive-btn" onClick={startNext}>
+                      <Tractor size={19} /> Drive to {nextChapter.county} <ArrowRight size={18} />
+                    </button>
+                  ) : upcomingLevel ? (
+                    <button className="chunky chunky-green" onClick={startNext}>
+                      Continue {chapter.county} <ArrowRight size={18} />
+                    </button>
+                  ) : (
+                    <>
+                      <p className="postcard-soon">You&apos;ve collected every postcard so far. More Iowa counties are coming soon!</p>
+                      <button className="chunky chunky-green" onClick={startNext}>
+                        Play From Level 1 <RotateCcw size={18} />
+                      </button>
+                    </>
+                  )}
+                  {!isCustom && (
+                    <button className="link-button" onClick={goHome}>
+                      <HomeIcon size={15} /> Back to the farm
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+        {popCanHelpOpen && (
+          <OfficialRulesModal
+            currentPopCans={progress.popCans}
+            initialTab="guide"
+            onClose={() => setPopCanHelpOpen(false)}
+          />
+        )}
+      </main>
+    </div>
+  );
+}
+
+export default App;

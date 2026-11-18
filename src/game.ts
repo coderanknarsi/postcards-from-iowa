@@ -1,0 +1,1397 @@
+import { CHAPTERS, dailyChallengeLevel, LEVELS, withBackground } from './levels';
+
+export { CHAPTERS, dailyChallengeLevel, LEVELS, withBackground };
+
+export type TileState = 'SOLID' | 'RESERVED' | 'EMPTY';
+export type SlotStatus = 'SPAWNING' | 'PARKED';
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface Tile {
+  colorId: number;
+  state: TileState;
+  isAccessible: boolean;
+  /** Hidden "?" pixel on the board (from Lv.29); reveals its true color as soon as an adjacent tile clears. */
+  isHidden?: boolean;
+}
+
+export interface SupplyBlock {
+  id: string;
+  colorId: number;
+  count: number;
+  isMystery: boolean;
+  /** Padlocked crate (from Lv.12): dark with a padlock & hidden count; unlocks when another column is played at the top row or shuffled. */
+  isLocked?: boolean;
+  /** Shared id when two adjacent boxes are hitched together with twine and move into slots as a pair. */
+  linkId?: string;
+}
+
+export interface HoldingSlot extends SupplyBlock {
+  remainingCount: number;
+  status: SlotStatus;
+}
+
+export interface Collector {
+  id: number;
+  slotId: string;
+  colorId: number;
+  target: Point;
+  path: Point[];
+  progress: number;
+  phase: 'outbound' | 'returning';
+}
+
+export interface Level {
+  id: number;
+  /** Stable identifier (e.g. 'madison-3') used for difficulty tuning; unaffected by level reordering. */
+  key: string;
+  name: string;
+  location: string;
+  county: string;
+  /** Postcard history for landmark levels; a short Iowa fact for everyday picture levels. */
+  history: string;
+  palette: Record<number, string>;
+  board: number[][];
+  /** 0-based index into CHAPTERS (one Iowa county per chapter). */
+  chapter: number;
+  /** 1-based position of this level inside its chapter. */
+  chapterStep: number;
+  /** Landmark levels award a postcard with a real photo; everyday levels show a Victory screen. */
+  postcard: boolean;
+  /** Fallback drawn postcard when no photo is available. */
+  landmark?: 'bridge' | 'lake' | 'goldfinch';
+  difficulty: Difficulty;
+  /** Optional real photo for the postcard reveal, relative to the `public/` folder (e.g. 'postcards/roseman-bridge.jpg'). */
+  photo?: string;
+  /** Required attribution when the photo is Creative Commons, e.g. 'Photo: Jane Doe / CC BY-SA 4.0'. */
+  photoCredit?: string;
+}
+
+export interface Chapter {
+  index: number;
+  county: string;
+  seat: string;
+  /** Level ids in this chapter, in play order. */
+  levelIds: number[];
+  /** Level ids that award a postcard (the county's landmarks). */
+  postcardIds: number[];
+}
+
+export type Tier = 'Easy' | 'Normal' | 'Hard' | 'Super Hard';
+
+export interface Difficulty {
+  tier: Tier;
+  /** How many positions a block may jump ahead of the solve order in the tray. */
+  scramble: number;
+  /** Chance that any given block jumps ahead. */
+  scrambleRate: number;
+  /** Deep-layer blocks pulled several rows forward. They park in a slot for a long time if picked early. */
+  traps: number;
+  minBlock: number;
+  maxBlock: number;
+  /** How many board layers a color can accumulate before its block is dealt. Bigger = blocks that wait longer in slots. */
+  layerSpan: number;
+  /** Chance that a non-top tray block is a hidden "?" mystery block. */
+  mysteryRate: number;
+  /** Number of tray columns (3-5). Small early boards use 3 so the first levels stay simple. */
+  columns: number;
+  /** Number of padlocked crates in the tray (introduced from Level 12). */
+  lockedCount?: number;
+  /** Number of twine-hitched box pairs in the tray (introduced from Level 14). */
+  hitchPairs?: number;
+  /** Share of buried interior pixels that start as hidden "?" board tiles (introduced from Level 29). */
+  hiddenTileRate?: number;
+  seed: number;
+}
+
+interface Snapshot {
+  board: Tile[][];
+  columns: SupplyBlock[][];
+  slots: HoldingSlot[];
+  collectors: Collector[];
+  nextCollectorId: number;
+}
+
+export type LoggedAction =
+  | { step: number; t: 'S'; c: number }
+  | { step: number; t: 'P'; i: number }
+  | { step: number; t: 'A' }
+  | { step: number; t: 'H'; s: number }
+  | { step: number; t: 'C'; k: number }
+  | { step: number; t: 'R'; n: number };
+
+export interface GameState extends Snapshot {
+  levelId: number;
+  /** Present when playing a dynamically generated Daily Iowa Challenge level. */
+  customLevel?: Level;
+  undoStack: Snapshot[];
+  /** Holding slots this level (5, or up to 7 after Extra Slot boosters). Not part of undo snapshots. */
+  slotCapacity: number;
+  /** Elapsed simulation seconds since the player's first move (scales with 1x/2x so speed boost stays fair). */
+  elapsedSeconds: number;
+  /** Becomes true once the player makes their first move on the level. */
+  clockStarted: boolean;
+  /** Deterministic 50 Hz fixed-step counter since clockStarted (used for anti-cheat replay proofs). */
+  simSteps: number;
+  /** Compact log of player taps and boosters for deterministic replay verification. */
+  actionLog: LoggedAction[];
+  /** Set when cleared via Dev Tools so dev shortcuts never submit prize-board XP. */
+  devFinished?: boolean;
+}
+
+export const MAX_SLOTS = 7;
+export const DUAL_BARN_UNLOCK_LEVEL = 18;
+export const SPEED_BONUS_COINS = 0;
+export const REVIVE_COIN_COST = 120;
+export const SIM_STEP_SECONDS = 0.02;
+export const SIM_STEPS_PER_SPAWN = 10;
+
+export interface ScoreBreakdown {
+  /** 3 stars for a clean booster-free clear, 2 stars if any booster/rescue was used. */
+  stars: 2 | 3;
+  clearSeconds: number;
+  parSeconds: number;
+  beatPar: boolean;
+  basePoints: number;
+  speedPoints: number;
+  cleanPoints: number;
+  totalPoints: number;
+  baseCoins: number;
+  speedCoins: number;
+  totalCoins: number;
+}
+
+export type GameAction =
+  | { type: 'SELECT'; column: number }
+  /** Pitchfork (Pick Up) booster: recall a staged holding-slot box and return it to the supply grid. */
+  | { type: 'PICK_UP_SLOT'; slotIndex: number }
+  /** Extra Slot booster (usable up to MAX_SLOTS = 7). */
+  | { type: 'ADD_SLOT' }
+  /** Shuffle booster: deal the remaining queue boxes into new positions and uncover top-row locks. */
+  | { type: 'SHUFFLE'; seed: number }
+  /** Combine booster: harvest every tile of one color and drop that color's boxes. */
+  | { type: 'CLEAR_COLOR'; colorId: number }
+  /** Out of Slots rescue: return up to 2 parked slots back to the bottom of the queue. */
+  | { type: 'REVIVE_CLEAR_SLOTS'; count?: number }
+  | { type: 'STEP'; steps?: number }
+  | { type: 'TICK' }
+  | { type: 'ADVANCE'; deltaSeconds: number }
+  | { type: 'UNDO' }
+  | { type: 'RESTART'; levelId: number; customLevel?: Level }
+  /** Dev Tools only: clears the board instantly to preview the postcard reveal. */
+  | { type: 'DEV_FINISH' };
+
+export const SLOT_COUNT = 5;
+export const COLLECTOR_SPEED = 5.4;
+
+const DIRECTIONS = [
+  [0, 1],
+  [1, 0],
+  [-1, 0],
+  [0, -1],
+] as const;
+
+export function levelHasDualBarns(level: Pick<Level, 'id' | 'board'>): boolean {
+  if (level.id >= 9000 || level.id < 0) return level.board.length >= 20;
+  return level.id >= DUAL_BARN_UNLOCK_LEVEL && level.board.length >= 16;
+}
+
+export function homePoints(size: number, dual = false): Point[] {
+  if (!dual) return [{ x: Math.floor(size / 2), y: size }];
+  const inset = Math.max(2, Math.floor(size * 0.25));
+  return [
+    { x: inset, y: size },
+    { x: Math.max(inset + 1, size - 1 - inset), y: size },
+  ];
+}
+
+export function levelHomePoints(level: Pick<Level, 'id' | 'board'>): Point[] {
+  return homePoints(level.board.length, levelHasDualBarns(level));
+}
+
+export function homePoint(size: number): Point {
+  return homePoints(size, false)[0];
+}
+
+interface Reach {
+  size: number;
+  homes: Point[];
+  /** Shortest total steps (barn -> perimeter gravel road -> straight orthogonal path -> tile), or -1 if blocked. */
+  dist: Int32Array;
+  /** Winning perimeter road side: 0 = bottom, 1 = left, 2 = right, 3 = top (-1 if unreachable). */
+  bestSide: Int8Array;
+  /** Winning barn index in `homes`. */
+  bestHome: Int8Array;
+}
+
+function roadStepsFromHome(size: number, hx: number, side: 0 | 1 | 2 | 3, tx: number, ty: number): number {
+  if (side === 0) return Math.abs(tx - hx);
+  if (side === 1) return hx + 1 + (size - ty);
+  if (side === 2) return size - hx + (size - ty);
+  const viaLeft = hx + 1 + (size + 1) + (tx + 1);
+  const viaRight = size - hx + (size + 1) + (size - tx);
+  return Math.min(viaLeft, viaRight);
+}
+
+// Tractors travel around the 4-sided perimeter gravel road (bottom, left/right vertical, and top)
+// and turn straight in along a cleared row or column to collect the outermost SOLID tile on that line.
+function computeReach(board: Tile[][], dual = false): Reach {
+  const size = board.length;
+  const homes = homePoints(size, dual);
+  const total = size * size;
+  const dist = new Int32Array(total).fill(-1);
+  const bestSide = new Int8Array(total).fill(-1);
+  const bestHome = new Int8Array(total).fill(0);
+
+  const consider = (tx: number, ty: number, side: 0 | 1 | 2 | 3, straightSteps: number) => {
+    const idx = ty * size + tx;
+    for (let h = 0; h < homes.length; h += 1) {
+      const d = roadStepsFromHome(size, homes[h].x, side, tx, ty) + straightSteps;
+      if (dist[idx] < 0 || d < dist[idx]) {
+        dist[idx] = d;
+        bestSide[idx] = side;
+        bestHome[idx] = h;
+      }
+    }
+  };
+
+  for (let c = 0; c < size; c += 1) {
+    // Bottom gravel road (y = size) looking straight UP column c
+    for (let r = size - 1; r >= 0; r -= 1) {
+      const state = board[r][c].state;
+      if (state === 'EMPTY') continue;
+      if (state === 'SOLID') consider(c, r, 0, size - r);
+      break;
+    }
+    // Top gravel road (y = -1) looking straight DOWN column c
+    for (let r = 0; r < size; r += 1) {
+      const state = board[r][c].state;
+      if (state === 'EMPTY') continue;
+      if (state === 'SOLID') consider(c, r, 3, r + 1);
+      break;
+    }
+  }
+
+  for (let r = 0; r < size; r += 1) {
+    // Left vertical gravel road (x = -1) looking straight RIGHT across row r
+    for (let c = 0; c < size; c += 1) {
+      const state = board[r][c].state;
+      if (state === 'EMPTY') continue;
+      if (state === 'SOLID') consider(c, r, 1, c + 1);
+      break;
+    }
+    // Right vertical gravel road (x = size) looking straight LEFT across row r
+    for (let c = size - 1; c >= 0; c -= 1) {
+      const state = board[r][c].state;
+      if (state === 'EMPTY') continue;
+      if (state === 'SOLID') consider(c, r, 2, size - c);
+      break;
+    }
+  }
+
+  return { size, homes, dist, bestSide, bestHome };
+}
+
+function bestApproach(reach: Reach, target: Point): number {
+  if (target.x < 0 || target.y < 0 || target.x >= reach.size || target.y >= reach.size) return -1;
+  const idx = target.y * reach.size + target.x;
+  return reach.dist[idx] >= 0 ? idx : -1;
+}
+
+function pushStraightSegment(path: Point[], toX: number, toY: number): void {
+  let { x, y } = path[path.length - 1];
+  while (x !== toX || y !== toY) {
+    if (x !== toX) x += toX > x ? 1 : -1;
+    else y += toY > y ? 1 : -1;
+    path.push({ x, y });
+  }
+}
+
+function pathTo(reach: Reach, target: Point): Point[] | null {
+  const idx = bestApproach(reach, target);
+  if (idx < 0) return null;
+  const { size, homes } = reach;
+  const home = homes[reach.bestHome[idx]] ?? homes[0];
+  const side = reach.bestSide[idx];
+  const { x: tx, y: ty } = target;
+  const path: Point[] = [{ x: home.x, y: size }];
+
+  if (side === 0) {
+    // Bottom gravel road -> straight up to piece
+    pushStraightSegment(path, tx, size);
+    pushStraightSegment(path, tx, ty);
+  } else if (side === 1) {
+    // Bottom road -> up left vertical gravel road -> straight right to piece
+    pushStraightSegment(path, -1, size);
+    pushStraightSegment(path, -1, ty);
+    pushStraightSegment(path, tx, ty);
+  } else if (side === 2) {
+    // Bottom road -> up right vertical gravel road -> straight left to piece
+    pushStraightSegment(path, size, size);
+    pushStraightSegment(path, size, ty);
+    pushStraightSegment(path, tx, ty);
+  } else {
+    // Bottom road -> up nearer vertical road -> across top gravel road -> straight down to piece
+    const viaLeft = home.x + 1 + (size + 1) + (tx + 1);
+    const viaRight = size - home.x + (size + 1) + (size - tx);
+    if (viaLeft <= viaRight) {
+      pushStraightSegment(path, -1, size);
+      pushStraightSegment(path, -1, -1);
+      pushStraightSegment(path, tx, -1);
+    } else {
+      pushStraightSegment(path, size, size);
+      pushStraightSegment(path, size, -1);
+      pushStraightSegment(path, tx, -1);
+    }
+    pushStraightSegment(path, tx, ty);
+  }
+
+  return path;
+}
+
+function hasClearedNeighbor(board: Tile[][], x: number, y: number): boolean {
+  const size = board.length;
+  for (const [dx, dy] of DIRECTIONS) {
+    const nx = x + dx;
+    const ny = y + dy;
+    if (nx >= 0 && nx < size && ny >= 0 && ny < size && board[ny][nx].state === 'EMPTY') return true;
+  }
+  return false;
+}
+
+function refreshAccessibility(board: Tile[][], dual = false): Tile[][] {
+  const reach = computeReach(board, dual);
+  return board.map((row, r) =>
+    row.map((tile, c) => {
+      const isAccessible = tile.state === 'SOLID' && bestApproach(reach, { x: c, y: r }) >= 0;
+      const shouldReveal =
+        Boolean(tile.isHidden) && (tile.state !== 'SOLID' || isAccessible || hasClearedNeighbor(board, c, r));
+      const nextHidden = shouldReveal ? false : tile.isHidden;
+      if (tile.isAccessible === isAccessible && tile.isHidden === nextHidden) return tile;
+      return { ...tile, isAccessible, isHidden: nextHidden };
+    }),
+  );
+}
+
+function seedHiddenBoardTiles(board: Tile[][], rate: number, seed: number): Tile[][] {
+  if (rate <= 0) return board;
+  const size = board.length;
+  const eligible: Point[] = [];
+  for (let r = 0; r < size - 1; r += 1) {
+    for (let c = 0; c < size; c += 1) {
+      const tile = board[r][c];
+      if (tile.state !== 'SOLID' || tile.isAccessible) continue;
+      if (hasClearedNeighbor(board, c, r)) continue;
+      eligible.push({ x: c, y: r });
+    }
+  }
+  const targetCount = Math.min(eligible.length, Math.max(2, Math.round(eligible.length * rate)));
+  if (targetCount < 2) return board;
+  const eligibleSet = new Set(eligible.map((p) => p.y * size + p.x));
+  const hiddenSet = new Set<number>();
+  const random = seededRandom(seed ^ 0x27d4eb2d);
+  // Stamp small 2x2 / cross clusters so "?" pixels read as cohesive mystery patches on the picture.
+  for (let guard = 0; guard < eligible.length * 3 && hiddenSet.size < targetCount; guard += 1) {
+    const anchor = eligible[Math.floor(random() * eligible.length)];
+    for (const [dx, dy] of [
+      [0, 0],
+      [1, 0],
+      [0, 1],
+      [1, 1],
+    ]) {
+      if (hiddenSet.size >= targetCount) break;
+      const key = (anchor.y + dy) * size + (anchor.x + dx);
+      if (eligibleSet.has(key)) hiddenSet.add(key);
+    }
+  }
+  if (hiddenSet.size === 0) return board;
+  return board.map((row, r) =>
+    row.map((tile, c) => (hiddenSet.has(r * size + c) ? { ...tile, isHidden: true } : tile)),
+  );
+}
+
+function freshBoard(level: Level, withHidden = true): Tile[][] {
+  const dual = levelHasDualBarns(level);
+  const base = refreshAccessibility(
+    level.board.map((row) =>
+      row.map((colorId) => ({
+        colorId,
+        state: colorId === 0 ? ('EMPTY' as const) : ('SOLID' as const),
+        isAccessible: false,
+      })),
+    ),
+    dual,
+  );
+  if (!withHidden || !(level.difficulty.hiddenTileRate && level.difficulty.hiddenTileRate > 0)) return base;
+  return seedHiddenBoardTiles(base, level.difficulty.hiddenTileRate, level.difficulty.seed);
+}
+
+function countColors(board: number[][]): Map<number, number> {
+  const counts = new Map<number, number>();
+  board.flat().forEach((colorId) => {
+    if (colorId > 0) counts.set(colorId, (counts.get(colorId) ?? 0) + 1);
+  });
+  return counts;
+}
+
+function emitBlocks(level: Level, difficulty: Difficulty): SupplyBlock[] {
+  const { minBlock, maxBlock, layerSpan } = difficulty;
+  const dual = levelHasDualBarns(level);
+  let board = freshBoard(level, false);
+  const ordered: SupplyBlock[] = [];
+  const pending = new Map<number, { count: number; age: number }>();
+  let serial = 0;
+
+  const emit = (colorId: number, total: number) => {
+    const chunks = Math.ceil(total / maxBlock);
+    for (let chunk = 0; chunk < chunks; chunk += 1) {
+      const count = Math.floor(total / chunks) + (chunk < total % chunks ? 1 : 0);
+      serial += 1;
+      ordered.push({ id: `level-${level.id}-block-${serial}`, colorId, count, isMystery: false });
+    }
+  };
+
+  while (board.some((row) => row.some((tile) => tile.state === 'SOLID'))) {
+    const frontier: Point[] = [];
+    board.forEach((row, r) =>
+      row.forEach((tile, c) => {
+        if (tile.state === 'SOLID' && tile.isAccessible) frontier.push({ x: c, y: r });
+      }),
+    );
+    if (frontier.length === 0) throw new Error(`Reverse-peel builder stalled on level ${level.id}.`);
+
+    frontier.forEach(({ x, y }) => {
+      const colorId = board[y][x].colorId;
+      const entry = pending.get(colorId) ?? { count: 0, age: 0 };
+      entry.count += 1;
+      pending.set(colorId, entry);
+    });
+
+    // A color accumulates across up to `layerSpan` layers before being dealt. Wider spans make
+    // blocks that include buried tiles, so they park in a slot longer and squeeze the player.
+    const entries = [...pending.entries()].sort((a, b) => b[1].age - a[1].age);
+    for (const [colorId, entry] of entries) {
+      if ((entry.count >= minBlock && entry.age >= layerSpan - 1) || entry.age >= layerSpan || entry.count >= maxBlock) {
+        emit(colorId, entry.count);
+        pending.delete(colorId);
+      } else {
+        entry.age += 1;
+      }
+    }
+
+    const peeled = new Set(frontier.map(({ x, y }) => y * board.length + x));
+    board = refreshAccessibility(
+      board.map((row, r) =>
+        row.map((tile, c) =>
+          peeled.has(r * board.length + c) ? { ...tile, state: 'EMPTY' as const, isAccessible: false } : tile,
+        ),
+      ),
+      dual,
+    );
+  }
+  for (const [colorId, entry] of pending) emit(colorId, entry.count);
+
+  const expected = countColors(level.board);
+  const actual = new Map<number, number>();
+  ordered.forEach((block) => actual.set(block.colorId, (actual.get(block.colorId) ?? 0) + block.count));
+  for (const [colorId, count] of expected) {
+    if (actual.get(colorId) !== count) {
+      throw new Error(`Reverse-peel count mismatch for color ${colorId} on level ${level.id}.`);
+    }
+  }
+  return ordered;
+}
+
+export function seededRandom(seed: number): () => number {
+  let t = seed >>> 0;
+  return () => {
+    t = (t + 0x6d2b79f5) | 0;
+    let v = Math.imul(t ^ (t >>> 15), 1 | t);
+    v = (v + Math.imul(v ^ (v >>> 7), 61 | v)) ^ v;
+    return ((v ^ (v >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Pulls some blocks ahead of solve order so the reachable colors are no longer always on top.
+function scrambleOrder(order: SupplyBlock[], difficulty: Difficulty, random: () => number): SupplyBlock[] {
+  const result = order.slice();
+  for (let i = 1; i < result.length; i += 1) {
+    if (random() >= difficulty.scrambleRate) continue;
+    const target = Math.max(0, i - 1 - Math.floor(random() * difficulty.scramble));
+    const [block] = result.splice(i, 1);
+    result.splice(target, 0, block);
+  }
+  // Traps: a deep-layer box pulled far forward. It parks in a slot until its color surfaces, so it only
+  // hurts players who send it early. Scales to small trays so early boards get real decisions too.
+  const minTrayForTraps = 5;
+  for (let trap = 0; trap < difficulty.traps && result.length >= minTrayForTraps; trap += 1) {
+    const deepest = Math.max(2, Math.floor(result.length * 0.4));
+    const from = deepest + Math.floor(random() * (result.length - deepest));
+    const reach = Math.max(2, Math.min(16, Math.floor(result.length / 2)));
+    const to = Math.max(0, from - Math.max(2, Math.floor(reach / 2)) - Math.floor(random() * reach));
+    const [block] = result.splice(from, 1);
+    result.splice(to, 0, block);
+  }
+  return result;
+}
+
+function deal(order: SupplyBlock[], count: number): SupplyBlock[][] {
+  const columns = Array.from({ length: Math.max(3, Math.min(5, count)) }, () => [] as SupplyBlock[]);
+  order.forEach((block, index) => columns[index % columns.length].push(block));
+  return columns;
+}
+
+/* ---------- abstract model: used to prove solvability and to measure difficulty ---------- */
+
+interface PlanSlot {
+  colorId: number;
+  remaining: number;
+}
+
+function boardCleared(board: Tile[][]): boolean {
+  return board.every((row) => row.every((tile) => tile.state === 'EMPTY'));
+}
+
+function reachableColors(board: Tile[][]): Set<number> {
+  const colors = new Set<number>();
+  board.forEach((row) => row.forEach((tile) => tile.state === 'SOLID' && tile.isAccessible && colors.add(tile.colorId)));
+  return colors;
+}
+
+// Runs every holding slot to a standstill: the result of placing a block and waiting for the crews.
+function settle(board: Tile[][], slots: PlanSlot[], dual = false): { board: Tile[][]; slots: PlanSlot[] } {
+  let current = board;
+  let active = slots.map((slot) => ({ ...slot }));
+  for (;;) {
+    const reach = computeReach(current, dual);
+    let next: Tile[][] | null = null;
+    for (const slot of active) {
+      const candidates: { x: number; y: number; d: number }[] = [];
+      current.forEach((row, r) =>
+        row.forEach((tile, c) => {
+          if (tile.colorId !== slot.colorId || tile.state !== 'SOLID' || !tile.isAccessible) return;
+          if (next && next[r][c].state === 'EMPTY') return;
+          const approach = bestApproach(reach, { x: c, y: r });
+          if (approach >= 0) candidates.push({ x: c, y: r, d: reach.dist[approach] });
+        }),
+      );
+      if (candidates.length === 0) continue;
+      candidates.sort((a, b) => a.d - b.d);
+      const take = candidates.slice(0, slot.remaining);
+      const grid: Tile[][] = next ?? current.map((row) => row.slice());
+      next = grid;
+      take.forEach(({ x, y }) => {
+        grid[y][x] = { ...grid[y][x], state: 'EMPTY', isAccessible: false, isHidden: false };
+      });
+      slot.remaining -= take.length;
+    }
+    active = active.filter((slot) => slot.remaining > 0);
+    if (!next) return { board: current, slots: active };
+    current = refreshAccessibility(next, dual);
+  }
+}
+
+/** Shifts non-empty columns left so empty columns collect on the right near the end of a level. */
+function repackColumns(columns: SupplyBlock[][]): SupplyBlock[][] {
+  const nonEmpty = columns.filter((col) => col.length > 0);
+  if (nonEmpty.length === columns.length) return columns;
+  if (columns.slice(0, nonEmpty.length).every((col) => col.length > 0)) return columns;
+  const emptyCount = columns.length - nonEmpty.length;
+  return [...nonEmpty, ...Array.from({ length: emptyCount }, () => [] as SupplyBlock[])];
+}
+
+/** Prevents soft-locks when only locked top-row crates remain across non-empty columns. */
+function ensurePlayableLocks(columns: SupplyBlock[][]): SupplyBlock[][] {
+  const nonEmpty = columns.filter((col) => col.length > 0);
+  if (nonEmpty.length === 0 || nonEmpty.some((col) => !col[0].isLocked)) return columns;
+  return columns.map((col) => (col[0]?.isLocked ? [{ ...col[0], isLocked: false }, ...col.slice(1)] : col));
+}
+
+/** Strips linkId from any box whose hitched partner is no longer in the queue. */
+function stripOrphanHitches(columns: SupplyBlock[][]): SupplyBlock[][] {
+  const counts = new Map<string, number>();
+  columns.forEach((column) =>
+    column.forEach((block) => {
+      if (block.linkId) counts.set(block.linkId, (counts.get(block.linkId) ?? 0) + 1);
+    }),
+  );
+  let changed = false;
+  const cleaned = columns.map((column) =>
+    column.map((block) => {
+      if (!block.linkId || (counts.get(block.linkId) ?? 0) >= 2) return block;
+      changed = true;
+      return { ...block, linkId: undefined };
+    }),
+  );
+  return changed ? cleaned : columns;
+}
+
+function normalizeColumns(columns: SupplyBlock[][], pickedColumn = -1): SupplyBlock[][] {
+  // Playing any column pops padlocks that were already sitting exposed at the top row of other columns.
+  const unlocked =
+    pickedColumn < 0
+      ? columns
+      : columns.map((col, idx) =>
+          idx !== pickedColumn && col[0]?.isLocked ? [{ ...col[0], isLocked: false }, ...col.slice(1)] : col,
+        );
+  return ensurePlayableLocks(repackColumns(stripOrphanHitches(unlocked)));
+}
+
+/**
+ * Picks the top box of `columnIndex` (plus its hitched partner if tied together).
+ * Returns null if the box is padlocked or there aren't enough free holding slots for the selection.
+ */
+function takeTopChoice(
+  columns: SupplyBlock[][],
+  columnIndex: number,
+  slotLimit: number,
+  occupiedSlots: number,
+): { columns: SupplyBlock[][]; taken: SupplyBlock[] } | null {
+  const block = columns[columnIndex]?.[0];
+  if (!block || block.isLocked) return null;
+  if (block.linkId) {
+    const partner = columns.flat().find((item) => item.linkId === block.linkId && item.id !== block.id);
+    if (partner) {
+      if (occupiedSlots + 2 > slotLimit) return null;
+      const drop = new Set([block.id, partner.id]);
+      const popped = columns.map((col, idx) =>
+        idx !== columnIndex && col[0]?.isLocked && !drop.has(col[0].id)
+          ? [{ ...col[0], isLocked: false }, ...col.slice(1)]
+          : col,
+      );
+      const filtered = popped.map((col) => col.filter((item) => !drop.has(item.id)));
+      return {
+        columns: ensurePlayableLocks(repackColumns(stripOrphanHitches(filtered))),
+        taken: [block, partner],
+      };
+    }
+  }
+  if (occupiedSlots + 1 > slotLimit) return null;
+  const popped = columns.map((col, idx) => {
+    if (idx === columnIndex) return col.slice(1);
+    return col[0]?.isLocked ? [{ ...col[0], isLocked: false }, ...col.slice(1)] : col;
+  });
+  return {
+    columns: ensurePlayableLocks(repackColumns(stripOrphanHitches(popped))),
+    taken: [block],
+  };
+}
+
+// Depth-first search for a winning pick order. Returns the column picks, or null if none was found.
+export function solveQueue(level: Level, columns: SupplyBlock[][], nodeBudget = 2500): number[] | null {
+  const dual = levelHasDualBarns(level);
+  const failed = new Set<string>();
+  const picks: number[] = [];
+  let nodes = 0;
+
+  const search = (board: Tile[][], currentCols: SupplyBlock[][], slots: PlanSlot[]): boolean => {
+    if (boardCleared(board)) return true;
+    if (slots.length >= SLOT_COUNT || nodes > nodeBudget) return false;
+    nodes += 1;
+    const colKey = currentCols
+      .map((col) => col.map((b) => (b.isLocked ? `${b.id}!` : b.id)).join('.'))
+      .join('/');
+    const key = `${colKey}|${slots.map((slot) => `${slot.colorId}:${slot.remaining}`).sort().join(',')}`;
+    if (failed.has(key)) return false;
+    const reachable = reachableColors(board);
+    const options = currentCols
+      .map((_, index) => index)
+      .filter((index) => takeTopChoice(currentCols, index, SLOT_COUNT, slots.length) !== null)
+      .sort(
+        (a, b) =>
+          Number(reachable.has(currentCols[b][0].colorId)) - Number(reachable.has(currentCols[a][0].colorId)),
+      );
+    for (const index of options) {
+      const move = takeTopChoice(currentCols, index, SLOT_COUNT, slots.length);
+      if (!move) continue;
+      picks.push(index);
+      const added = move.taken.map((item) => ({ colorId: item.colorId, remaining: item.count }));
+      const next = settle(board, [...slots, ...added], dual);
+      if (search(next.board, move.columns, next.slots)) return true;
+      picks.pop();
+      if (nodes > nodeBudget) return false;
+    }
+    failed.add(key);
+    return false;
+  };
+
+  return search(freshBoard(level), normalizeColumns(columns), []) ? picks : null;
+}
+
+// A casual player: taps a visibly reachable top block when available, probes "?" only with room to spare, or guesses.
+export function simulateCasualPlayer(
+  level: Level,
+  columns: SupplyBlock[][],
+  random: () => number,
+  carefulness = 0.75,
+): boolean {
+  const dual = levelHasDualBarns(level);
+  let board = freshBoard(level);
+  let slots: PlanSlot[] = [];
+  let currentCols = normalizeColumns(columns);
+  for (;;) {
+    if (boardCleared(board)) return true;
+    if (slots.length >= SLOT_COUNT) return false;
+    const options = currentCols
+      .map((_, index) => index)
+      .filter((index) => takeTopChoice(currentCols, index, SLOT_COUNT, slots.length) !== null);
+    if (options.length === 0) return false;
+    const reachable = reachableColors(board);
+    // Visible white-ring choices (for hitched pairs, a careful player prefers pairs where at least one box can start working).
+    const good = options.filter((index) => {
+      const top = currentCols[index][0];
+      if (top.isMystery) return false;
+      if (reachable.has(top.colorId)) return true;
+      if (top.linkId) {
+        const partner = currentCols.flat().find((b) => b.linkId === top.linkId && b.id !== top.id);
+        if (partner && !partner.isMystery && reachable.has(partner.colorId)) return true;
+      }
+      return false;
+    });
+    const safeMystery =
+      SLOT_COUNT - slots.length >= 2 ? options.filter((index) => currentCols[index][0].isMystery) : [];
+    const carefulPool = good.length > 0 ? good : safeMystery.length > 0 ? safeMystery : options;
+    const pool = random() < carefulness ? carefulPool : options;
+    const index = pool[Math.floor(random() * pool.length)];
+    const move = takeTopChoice(currentCols, index, SLOT_COUNT, slots.length);
+    if (!move) return false;
+    currentCols = move.columns;
+    const added = move.taken.map((item) => ({ colorId: item.colorId, remaining: item.count }));
+    ({ board, slots } = settle(board, [...slots, ...added], dual));
+  }
+}
+
+function addHitchPairs(
+  level: Level,
+  columns: SupplyBlock[][],
+  pairCount: number,
+  random: () => number,
+): SupplyBlock[][] {
+  if (pairCount <= 0 || columns.length === 0) return columns;
+  let current = columns.map((col) => col.map((block) => ({ ...block })));
+  let placed = 0;
+  for (let attempt = 0; attempt < 32 && placed < pairCount; attempt += 1) {
+    const vertical = current.length < 2 || random() < 0.45;
+    let colA = 0;
+    let rowA = 0;
+    let colB = 0;
+    let rowB = 0;
+    if (vertical) {
+      colA = Math.floor(random() * current.length);
+      colB = colA;
+      const maxRow = Math.min(3, current[colA].length - 1);
+      if (maxRow <= 0) continue;
+      rowA = Math.floor(random() * maxRow);
+      rowB = rowA + 1;
+    } else {
+      colA = Math.floor(random() * (current.length - 1));
+      colB = colA + 1;
+      const maxRowA = Math.min(4, current[colA].length);
+      if (maxRowA === 0 || current[colB].length === 0) continue;
+      rowA = Math.floor(random() * maxRowA);
+      const offsets = random() < 0.7 ? [0, 1, -1] : [1, 0, -1];
+      const match = offsets.map((d) => rowA + d).find((r) => r >= 0 && r < Math.min(4, current[colB].length));
+      if (match === undefined) continue;
+      rowB = match;
+    }
+    const blockA = current[colA][rowA];
+    const blockB = current[colB][rowB];
+    if (!blockA || !blockB || blockA.linkId || blockB.linkId || blockA.isLocked || blockB.isLocked) continue;
+    const linkId = `${level.key}-hitch-${placed + 1}`;
+    const candidate = current.map((col, c) =>
+      col.map((block, r) =>
+        (c === colA && r === rowA) || (c === colB && r === rowB) ? { ...block, linkId } : block,
+      ),
+    );
+    if (solveQueue(level, candidate)) {
+      current = candidate;
+      placed += 1;
+    }
+  }
+  return current;
+}
+
+function addLockedCrates(
+  level: Level,
+  columns: SupplyBlock[][],
+  lockCount: number,
+  random: () => number,
+): SupplyBlock[][] {
+  if (lockCount <= 0) return columns;
+  let current = columns.map((col) => col.map((block) => ({ ...block })));
+  let placed = 0;
+  for (let attempt = 0; attempt < 28 && placed < lockCount; attempt += 1) {
+    const colIdx = Math.floor(random() * current.length);
+    const col = current[colIdx];
+    // Place in rows 1..3 so the player sees the padlocked crate below the top cube before uncovering it.
+    const maxRow = Math.min(4, col.length);
+    if (maxRow <= 1) continue;
+    const rowIdx = 1 + Math.floor(random() * (maxRow - 1));
+    const target = col[rowIdx];
+    if (!target || target.isLocked || target.linkId || target.isMystery) continue;
+    const candidate = current.map((items, c) =>
+      items.map((block, r) => (c === colIdx && r === rowIdx ? { ...block, isLocked: true } : block)),
+    );
+    if (solveQueue(level, candidate)) {
+      current = candidate;
+      placed += 1;
+    }
+  }
+  return ensurePlayableLocks(current);
+}
+
+const queueCache = new Map<string, SupplyBlock[][]>();
+
+export function buildReversePeelQueue(level: Level): SupplyBlock[][] {
+  const cached = queueCache.get(level.key);
+  if (cached) return cached;
+  const difficulty = level.difficulty;
+  const solveOrder = emitBlocks(level, difficulty);
+  const random = seededRandom(difficulty.seed);
+  let columns: SupplyBlock[][] | null = null;
+  for (let attempt = 0; attempt < 40 && !columns; attempt += 1) {
+    const candidate = deal(attempt === 0 ? solveOrder : scrambleOrder(solveOrder, difficulty, random), difficulty.columns);
+    if ((difficulty.scrambleRate > 0 || difficulty.traps > 0) && attempt === 0) continue;
+    if (solveQueue(level, candidate)) columns = candidate;
+  }
+  if (!columns && solveQueue(level, deal(solveOrder, difficulty.columns))) columns = deal(solveOrder, difficulty.columns);
+  // Last resort: the gentlest layout, which mirrors the peel order exactly and is always winnable.
+  columns ??= deal(emitBlocks(level, { ...difficulty, layerSpan: 1, minBlock: 6 }), difficulty.columns);
+  columns = repackColumns(columns);
+
+  if (difficulty.hitchPairs && difficulty.hitchPairs > 0) {
+    const hitchRandom = seededRandom(difficulty.seed ^ 0x9e3779b9);
+    columns = addHitchPairs(level, columns, difficulty.hitchPairs, hitchRandom);
+  }
+
+  if (difficulty.lockedCount && difficulty.lockedCount > 0) {
+    const lockRandom = seededRandom(difficulty.seed ^ 0x85ebca6b);
+    columns = addLockedCrates(level, columns, difficulty.lockedCount, lockRandom);
+  }
+
+  const mysteryRandom = seededRandom(difficulty.seed ^ 0x5bd1e995);
+  const finalColumns = columns.map((column) =>
+    column.map((block, row) => ({
+      ...block,
+      // Hitched and padlocked boxes stay distinct from "?" mystery cubes. Mystery cubes stay hidden until tapped!
+      isMystery: row > 0 && !block.linkId && !block.isLocked && mysteryRandom() < difficulty.mysteryRate,
+    })),
+  );
+  queueCache.set(level.key, finalColumns);
+  return finalColumns;
+}
+
+export function hasHiddenBoxes(level: Level): boolean {
+  return buildReversePeelQueue(level).some((column) => column.some((block) => block.isMystery));
+}
+
+export function hasLockedCrates(level: Level): boolean {
+  return buildReversePeelQueue(level).some((column) => column.some((block) => Boolean(block.isLocked)));
+}
+
+export function hasHiddenBoardTiles(level: Level): boolean {
+  return freshBoard(level).some((row) => row.some((tile) => Boolean(tile.isHidden)));
+}
+
+export function activeLevel(state: GameState): Level {
+  return state.customLevel ?? LEVELS.find((item) => item.id === state.levelId) ?? LEVELS[0];
+}
+
+export function createGame(levelOrId: number | Level = 1): GameState {
+  const customLevel = typeof levelOrId === 'object' ? levelOrId : undefined;
+  const level = customLevel ?? LEVELS.find((item) => item.id === levelOrId) ?? LEVELS[0];
+  const board = freshBoard(level);
+  return {
+    board,
+    columns: normalizeColumns(buildReversePeelQueue(level)),
+    slots: [],
+    collectors: [],
+    nextCollectorId: 1,
+    levelId: level.id,
+    customLevel,
+    undoStack: [],
+    slotCapacity: SLOT_COUNT,
+    elapsedSeconds: 0,
+    clockStarted: false,
+    simSteps: 0,
+    actionLog: [],
+  };
+}
+
+function snapshot(state: GameState): Snapshot {
+  return {
+    board: state.board,
+    columns: state.columns,
+    slots: state.slots,
+    collectors: state.collectors,
+    nextCollectorId: state.nextCollectorId,
+  };
+}
+
+function selectBlock(state: GameState, column: number): GameState {
+  const move = takeTopChoice(state.columns, column, state.slotCapacity, state.slots.length);
+  if (!move) return state;
+  const undoStack = [...state.undoStack, snapshot(state)].slice(-12);
+  const keepLink = move.taken.length === 2 && Boolean(move.taken[0].linkId);
+  const added: HoldingSlot[] = move.taken.map((item) => ({
+    ...item,
+    isMystery: false,
+    isLocked: false,
+    linkId: keepLink ? item.linkId : undefined,
+    remainingCount: item.count,
+    status: 'SPAWNING' as const,
+  }));
+  return {
+    ...state,
+    columns: move.columns,
+    slots: [...state.slots, ...added],
+    undoStack,
+    clockStarted: true,
+  };
+}
+
+/** True when `slotIndex` still has undelivered tiles that aren't already riding home on returning tractors. */
+export function canPickUpSlot(state: GameState, slotIndex: number): boolean {
+  const slot = state.slots[slotIndex];
+  if (!slot) return false;
+  const returning = state.collectors.filter((c) => c.slotId === slot.id && c.phase === 'returning').length;
+  return slot.remainingCount - returning > 0;
+}
+
+/** Returns one staged slot back to the supply grid, recalling any outbound tractors and banking returning ones. */
+function recallSlotToColumns(
+  board: Tile[][],
+  columns: SupplyBlock[][],
+  collectors: Collector[],
+  slot: HoldingSlot,
+  dual: boolean,
+): { board: Tile[][]; columns: SupplyBlock[][]; collectors: Collector[] } {
+  let nextBoard = board;
+  let boardCopied = false;
+  let returningCount = 0;
+  const keptCollectors: Collector[] = [];
+
+  for (const collector of collectors) {
+    if (collector.slotId !== slot.id) {
+      keptCollectors.push(collector);
+      continue;
+    }
+    if (collector.phase === 'outbound') {
+      const { x, y } = collector.target;
+      if (nextBoard[y]?.[x]?.state === 'RESERVED') {
+        if (!boardCopied) {
+          nextBoard = nextBoard.map((row) => row.slice());
+          boardCopied = true;
+        }
+        nextBoard[y][x] = { ...nextBoard[y][x], state: 'SOLID' };
+      }
+    } else {
+      returningCount += 1;
+    }
+  }
+
+  if (boardCopied) nextBoard = refreshAccessibility(nextBoard, dual);
+  const returnedCount = slot.remainingCount - returningCount;
+  if (returnedCount <= 0) {
+    return { board: nextBoard, columns, collectors: keptCollectors };
+  }
+
+  const nextCols = columns.map((col) => col.slice());
+  // Append to the shortest active column (or column 0) so current top-row choices stay visible, then repack.
+  let targetCol = 0;
+  const nonEmptyIndices = nextCols.map((col, idx) => (col.length > 0 ? idx : -1)).filter((idx) => idx >= 0);
+  if (nonEmptyIndices.length > 0) {
+    targetCol = nonEmptyIndices[0];
+    for (const idx of nonEmptyIndices) {
+      if (nextCols[idx].length < nextCols[targetCol].length) targetCol = idx;
+    }
+  }
+  nextCols[targetCol].push({
+    id: slot.id,
+    colorId: slot.colorId,
+    count: returnedCount,
+    isMystery: false,
+    isLocked: false,
+  });
+
+  return {
+    board: nextBoard,
+    columns: normalizeColumns(nextCols),
+    collectors: keptCollectors,
+  };
+}
+
+function stripOrphanSlotHitches(slots: HoldingSlot[]): HoldingSlot[] {
+  const counts = new Map<string, number>();
+  slots.forEach((slot) => {
+    if (slot.linkId) counts.set(slot.linkId, (counts.get(slot.linkId) ?? 0) + 1);
+  });
+  return slots.map((slot) =>
+    slot.linkId && (counts.get(slot.linkId) ?? 0) < 2 ? { ...slot, linkId: undefined } : slot,
+  );
+}
+
+function pickUpSlot(state: GameState, slotIndex: number): GameState {
+  if (!canPickUpSlot(state, slotIndex)) return state;
+  const slot = state.slots[slotIndex];
+  const dual = levelHasDualBarns(activeLevel(state));
+  const recalled = recallSlotToColumns(state.board, state.columns, state.collectors, slot, dual);
+  const slots = stripOrphanSlotHitches(state.slots.filter((_, idx) => idx !== slotIndex));
+  return {
+    ...state,
+    board: recalled.board,
+    columns: recalled.columns,
+    collectors: recalled.collectors,
+    slots,
+    undoStack: [],
+    clockStarted: true,
+  };
+}
+
+function shuffleQueue(state: GameState, seed: number): GameState {
+  const random = seededRandom(seed);
+  const blocks = state.columns.flat().map((block) => ({ ...block, linkId: undefined }));
+  if (blocks.length < 2) {
+    // Even with 1 box left, Shuffle uncovers a padlock if needed.
+    const unlocked = state.columns.map((col) =>
+      col[0]?.isLocked ? [{ ...col[0], isLocked: false }, ...col.slice(1)] : col,
+    );
+    return { ...state, columns: unlocked, undoStack: [] };
+  }
+  for (let i = blocks.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(random() * (i + 1));
+    [blocks[i], blocks[j]] = [blocks[j], blocks[i]];
+  }
+  const activeCount = Math.max(1, state.columns.filter((col) => col.length > 0).length);
+  const columns = state.columns.map(() => [] as SupplyBlock[]);
+  blocks.forEach((block, index) => columns[index % activeCount].push(block));
+  // Shuffle uncovers any locked crate that lands on the top row for free (spec §3.10).
+  const uncovered = columns.map((col) =>
+    col[0]?.isLocked ? [{ ...col[0], isLocked: false }, ...col.slice(1)] : col,
+  );
+  return { ...state, columns: normalizeColumns(uncovered), undoStack: [] };
+}
+
+function clearColor(state: GameState, colorId: number): GameState {
+  const dual = levelHasDualBarns(activeLevel(state));
+  const board = refreshAccessibility(
+    state.board.map((row) =>
+      row.map((tile) =>
+        tile.colorId === colorId && tile.state !== 'EMPTY'
+          ? { ...tile, state: 'EMPTY' as const, isAccessible: false, isHidden: false }
+          : tile,
+      ),
+    ),
+    dual,
+  );
+  const columns = normalizeColumns(state.columns.map((column) => column.filter((block) => block.colorId !== colorId)));
+  const slots = stripOrphanSlotHitches(state.slots.filter((slot) => slot.colorId !== colorId));
+  return {
+    ...state,
+    board,
+    columns,
+    slots,
+    collectors: state.collectors.filter((collector) => collector.colorId !== colorId),
+    undoStack: [],
+    clockStarted: true,
+  };
+}
+
+function reviveClearSlots(state: GameState, count = 2): GameState {
+  if (state.slots.length === 0) return state;
+  const dual = levelHasDualBarns(activeLevel(state));
+  const takeCount = Math.min(count, state.slots.length);
+  const returning = state.slots.slice(-takeCount);
+  let board = state.board;
+  let columns = state.columns;
+  let collectors = state.collectors;
+  for (const slot of returning) {
+    ({ board, columns, collectors } = recallSlotToColumns(board, columns, collectors, slot, dual));
+  }
+  const slots = stripOrphanSlotHitches(state.slots.slice(0, state.slots.length - takeCount));
+  return { ...state, board, slots, columns, collectors, undoStack: [] };
+}
+
+function spawnTick(state: GameState): GameState {
+  if (state.slots.length === 0) return state;
+  const dual = levelHasDualBarns(activeLevel(state));
+  // Reserving tiles never changes the EMPTY set, so one BFS serves the whole tick.
+  const reach = computeReach(state.board, dual);
+  const board = state.board.map((row) => row.slice());
+  const collectors = [...state.collectors];
+  const slots: HoldingSlot[] = [];
+  let nextCollectorId = state.nextCollectorId;
+  let changed = false;
+
+  const inFlightBySlot = new Map<string, number>();
+  for (const collector of state.collectors) {
+    inFlightBySlot.set(collector.slotId, (inFlightBySlot.get(collector.slotId) ?? 0) + 1);
+  }
+
+  for (const slot of state.slots) {
+    const inFlight = inFlightBySlot.get(slot.id) ?? 0;
+    const unassigned = slot.remainingCount - inFlight;
+    if (unassigned <= 0) {
+      // All remaining tiles for this slot are already on outbound/returning tractors.
+      const nextStatus: SlotStatus = 'SPAWNING';
+      if (slot.status !== nextStatus) changed = true;
+      slots.push(slot.status === nextStatus ? slot : { ...slot, status: nextStatus });
+      continue;
+    }
+
+    let best: Point | null = null;
+    let bestDistance = Number.POSITIVE_INFINITY;
+    board.forEach((row, r) =>
+      row.forEach((tile, c) => {
+        if (tile.colorId !== slot.colorId || tile.state !== 'SOLID' || !tile.isAccessible) return;
+        const approach = bestApproach(reach, { x: c, y: r });
+        if (approach >= 0 && reach.dist[approach] < bestDistance) {
+          bestDistance = reach.dist[approach];
+          best = { x: c, y: r };
+        }
+      }),
+    );
+
+    const target = best as Point | null;
+    const path = target ? pathTo(reach, target) : null;
+    if (!target || !path) {
+      const nextStatus: SlotStatus = inFlight > 0 ? 'SPAWNING' : 'PARKED';
+      if (slot.status !== nextStatus) changed = true;
+      slots.push(slot.status === nextStatus ? slot : { ...slot, status: nextStatus });
+      continue;
+    }
+
+    changed = true;
+    board[target.y][target.x] = { ...board[target.y][target.x], state: 'RESERVED', isAccessible: false, isHidden: false };
+    collectors.push({
+      id: nextCollectorId++,
+      slotId: slot.id,
+      colorId: slot.colorId,
+      target,
+      path,
+      progress: 0,
+      phase: 'outbound',
+    });
+    inFlightBySlot.set(slot.id, inFlight + 1);
+    slots.push(slot.status === 'SPAWNING' ? slot : { ...slot, status: 'SPAWNING' });
+  }
+
+  if (!changed) return state;
+  return { ...state, board, slots, collectors, nextCollectorId };
+}
+
+function advanceCollectors(state: GameState, deltaSeconds: number): GameState {
+  if (deltaSeconds <= 0) return state;
+  const clockActive = state.clockStarted && !isComplete(state) && !isJam(state);
+  const elapsedSeconds = clockActive ? state.elapsedSeconds + deltaSeconds : state.elapsedSeconds;
+  if (state.collectors.length === 0) {
+    return clockActive ? { ...state, elapsedSeconds } : state;
+  }
+  const dual = levelHasDualBarns(activeLevel(state));
+  let board = state.board;
+  let pickedUp = false;
+  const deliveredBySlot = new Map<string, number>();
+  const collectors: Collector[] = [];
+
+  for (const collector of state.collectors) {
+    let progress = collector.progress + deltaSeconds * COLLECTOR_SPEED;
+    const pathLength = collector.path.length - 1;
+    if (progress < pathLength) {
+      collectors.push({ ...collector, progress });
+      continue;
+    }
+    if (collector.phase === 'returning') {
+      deliveredBySlot.set(collector.slotId, (deliveredBySlot.get(collector.slotId) ?? 0) + 1);
+      continue;
+    }
+
+    const target = collector.target;
+    if (!pickedUp) board = board.map((row) => row.slice());
+    board[target.y][target.x] = { ...board[target.y][target.x], state: 'EMPTY', isAccessible: false, isHidden: false };
+    pickedUp = true;
+    progress -= pathLength;
+    if (progress < pathLength) {
+      collectors.push({ ...collector, path: [...collector.path].reverse(), progress, phase: 'returning' });
+    } else {
+      deliveredBySlot.set(collector.slotId, (deliveredBySlot.get(collector.slotId) ?? 0) + 1);
+    }
+  }
+
+  if (pickedUp) {
+    board = refreshAccessibility(board, dual);
+  }
+
+  let slots = state.slots;
+  if (deliveredBySlot.size > 0 || pickedUp) {
+    const open = pickedUp ? reachableColors(board) : null;
+    const inFlightAfter = new Map<string, number>();
+    for (const c of collectors) {
+      inFlightAfter.set(c.slotId, (inFlightAfter.get(c.slotId) ?? 0) + 1);
+    }
+    const updatedSlots: HoldingSlot[] = [];
+    for (const slot of state.slots) {
+      const delivered = deliveredBySlot.get(slot.id) ?? 0;
+      const remainingCount = slot.remainingCount - delivered;
+      if (remainingCount <= 0) continue;
+      const inFlight = inFlightAfter.get(slot.id) ?? 0;
+      const wokeUp = open !== null && slot.status === 'PARKED' && remainingCount - inFlight > 0 && open.has(slot.colorId);
+      const nextStatus: SlotStatus = wokeUp ? 'SPAWNING' : inFlight === 0 && open !== null && !open.has(slot.colorId) ? 'PARKED' : slot.status;
+      if (delivered > 0 || nextStatus !== slot.status) {
+        updatedSlots.push({ ...slot, remainingCount, status: nextStatus });
+      } else {
+        updatedSlots.push(slot);
+      }
+    }
+    slots = stripOrphanSlotHitches(updatedSlots);
+  }
+
+  return { ...state, board, slots, collectors, elapsedSeconds };
+}
+
+function stepSimulation(state: GameState, steps = 1): GameState {
+  const count = Math.min(25, Math.max(1, Math.floor(steps)));
+  let curr = state;
+  for (let i = 0; i < count; i += 1) {
+    if (!curr.clockStarted && curr.slots.length === 0 && curr.collectors.length === 0) break;
+    if (isComplete(curr) || isJam(curr)) break;
+    if (curr.simSteps % SIM_STEPS_PER_SPAWN === 0) {
+      curr = spawnTick(curr);
+    }
+    curr = advanceCollectors(curr, SIM_STEP_SECONDS);
+    curr = { ...curr, simSteps: curr.simSteps + 1 };
+  }
+  return curr;
+}
+
+export function gameReducer(state: GameState, action: GameAction): GameState {
+  switch (action.type) {
+    case 'SELECT': {
+      const next = selectBlock(state, action.column);
+      if (next === state) return state;
+      return { ...next, actionLog: [...state.actionLog, { step: state.simSteps, t: 'S', c: action.column }] };
+    }
+    case 'PICK_UP_SLOT': {
+      const next = pickUpSlot(state, action.slotIndex);
+      if (next === state) return state;
+      return { ...next, actionLog: [...state.actionLog, { step: state.simSteps, t: 'P', i: action.slotIndex }] };
+    }
+    case 'ADD_SLOT':
+      return state.slotCapacity >= MAX_SLOTS
+        ? state
+        : {
+            ...state,
+            slotCapacity: state.slotCapacity + 1,
+            actionLog: [...state.actionLog, { step: state.simSteps, t: 'A' }],
+          };
+    case 'SHUFFLE': {
+      const next = shuffleQueue(state, action.seed);
+      return { ...next, actionLog: [...state.actionLog, { step: state.simSteps, t: 'H', s: action.seed }] };
+    }
+    case 'CLEAR_COLOR': {
+      const next = clearColor(state, action.colorId);
+      return { ...next, actionLog: [...state.actionLog, { step: state.simSteps, t: 'C', k: action.colorId }] };
+    }
+    case 'REVIVE_CLEAR_SLOTS': {
+      const count = action.count ?? 2;
+      const next = reviveClearSlots(state, count);
+      if (next === state) return state;
+      return { ...next, actionLog: [...state.actionLog, { step: state.simSteps, t: 'R', n: count }] };
+    }
+    case 'STEP':
+      return stepSimulation(state, action.steps);
+    case 'TICK':
+      return spawnTick(state);
+    case 'ADVANCE':
+      return advanceCollectors(state, action.deltaSeconds);
+    case 'UNDO': {
+      const previous = state.undoStack[state.undoStack.length - 1];
+      if (!previous) return state;
+      return { ...state, ...previous, undoStack: state.undoStack.slice(0, -1) };
+    }
+    case 'DEV_FINISH': {
+      const level = activeLevel(state);
+      return {
+        ...state,
+        board: state.board.map((row) =>
+          row.map((tile) => ({ ...tile, state: 'EMPTY' as const, isAccessible: false, isHidden: false })),
+        ),
+        columns: state.columns.map(() => []),
+        slots: [],
+        collectors: [],
+        clockStarted: true,
+        devFinished: true,
+        elapsedSeconds: state.clockStarted && state.elapsedSeconds >= 1 ? state.elapsedSeconds : Math.round(parSeconds(level) * 0.72),
+      };
+    }
+    case 'RESTART': {
+      const nextCustom = action.customLevel ?? (state.customLevel?.id === action.levelId ? state.customLevel : undefined);
+      return createGame(nextCustom ?? action.levelId);
+    }
+    default:
+      return state;
+  }
+}
+
+/** Cozy target time (in simulation seconds, rounded to 5s) kept for Level Studio heuristics. */
+export function parSeconds(level: Level): number {
+  const tiles = level.board.reduce((sum, row) => sum + row.filter((colorId) => colorId > 0).length, 0);
+  const blocks = buildReversePeelQueue(level).reduce((sum, column) => sum + column.length, 0);
+  const tierAllowance =
+    level.difficulty.tier === 'Easy' ? 0 : level.difficulty.tier === 'Normal' ? 10 : level.difficulty.tier === 'Hard' ? 20 : 25;
+  const raw = tiles * 0.22 + blocks * 1.2 + tierAllowance;
+  return Math.max(35, Math.round(raw / 5) * 5);
+}
+
+/** Computes stars (3 clean / 2 booster), points, and exact Colony Flow coin payout: 12 + floor(level/5) + 8 clean. */
+export function scoreLevelClear(level: Level, elapsedSeconds: number, usedBooster = false): ScoreBreakdown {
+  const stars: 2 | 3 = usedBooster ? 2 : 3;
+  const clearSeconds = Math.max(1, Math.round(elapsedSeconds));
+  const par = parSeconds(level);
+  const beatPar = clearSeconds <= par;
+  const tiles = level.board.reduce((sum, row) => sum + row.filter((colorId) => colorId > 0).length, 0);
+  const basePoints = tiles * 10;
+  const speedPoints = 0;
+  const cleanPoints = usedBooster ? 0 : 300;
+  const totalPoints = basePoints + cleanPoints;
+  const baseCoins = 12 + Math.floor(level.id / 5) + (usedBooster ? 0 : 8);
+  const speedCoins = 0;
+  return {
+    stars,
+    clearSeconds,
+    parSeconds: par,
+    beatPar,
+    basePoints,
+    speedPoints,
+    cleanPoints,
+    totalPoints,
+    baseCoins,
+    speedCoins,
+    totalCoins: baseCoins,
+  };
+}
+
+export function collectorPosition(collector: Collector, progressOffset = 0): Point {
+  const progress = Math.max(0, Math.min(collector.path.length - 1, collector.progress + progressOffset));
+  const segment = Math.min(Math.floor(progress), collector.path.length - 2);
+  const fraction = Math.max(0, Math.min(1, progress - segment));
+  const start = collector.path[Math.max(0, segment)];
+  const end = collector.path[segment + 1] ?? start;
+  return { x: start.x + (end.x - start.x) * fraction, y: start.y + (end.y - start.y) * fraction };
+}
+
+export function totalRemainingTiles(board: Tile[][]): number {
+  return board.reduce((total, row) => total + row.filter((tile) => tile.state !== 'EMPTY').length, 0);
+}
+
+export function isJam(state: GameState): boolean {
+  if (state.slots.length < state.slotCapacity || state.collectors.length > 0) return false;
+  const open = reachableColors(state.board);
+  return !state.slots.some((slot) => open.has(slot.colorId));
+}
+
+export function isComplete(state: GameState): boolean {
+  return totalRemainingTiles(state.board) === 0 && state.collectors.length === 0 && state.slots.length === 0;
+}

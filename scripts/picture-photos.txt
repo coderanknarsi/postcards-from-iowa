@@ -1,0 +1,44 @@
+# HD photos for the everyday picture levels (shown on the Victory screen).
+# Re-fetch exactly with: node scripts/commons.mjs auto scripts/picture-photos.txt
+# Format: slug | Commons file or search | result number. To swap a photo, change the File: entry.
+pic-apple | File:Red Delicious Apple 2021.jpg | 1
+pic-balloon | File:Hot air balloon and moon.jpg | 1
+pic-barn | File:Red Barn and a Silo - panoramio (1).jpg | 1
+pic-baseball | File:Wilson baseball bag.jpg | 1
+pic-bicycle | File:USAF RAGBRAI cyclists.jpg | 1
+pic-corn | File:Dülmen, Hausdülmen, Maisfeld am Sythener Hellweg -- 2021 -- 1840.jpg | 1
+pic-covered-bridge | File:Hogback Bridge taken on 16 July 2011.JPG | 1
+pic-cow | File:Holstein dairy cows.jpg | 1
+pic-eagle | File:Bald eagle in Alaska 2016-3.jpg | 1
+pic-goldfinch | File:American Goldfinch on finch sock.jpg | 1
+pic-hay-bales | File:Round hay bales on a field, with hawkweed in the foreground, near Durnal, Yvoir, 2025.jpg | 1
+pic-hen | File:Hen with chicks, Raisen district, MP, India.jpg | 1
+pic-ice-cream | File:Ice cream in cones.jpg | 1
+pic-monarch | File:Danaus plexippus (7).jpg | 1
+pic-pickup | File:1939 Ford pickup truck, cream, 55th Annual All Ford Day.jpg | 1
+pic-pie | File:Cherry pie with lattice, August 2008.jpg | 1
+pic-pig | File:Saitama Domestic Pigs In Pasture 1.jpg | 1
+pic-popcorn | File:Bowl of Popcorn (Unsplash).jpg | 1
+pic-pumpkin | File:Pie Pumpkins ready for harvest near Princeville, Illinois USA.jpg | 1
+pic-ribbon | File:Bagheera, the rabbit's blue ribbons at the Crow Wing County Fair.jpg | 1
+pic-riverboat | File:Abandoned Casino Boats in Dubuque 2016.jpg | 1
+pic-rose | File:Rosa arkansana.jpg | 1
+pic-sheep | File:White sheep in Stenkyrka, Gotland.jpg | 1
+pic-snowman | File:Winter snowman in the street.jpg | 1
+pic-strawberry | File:Garden strawberry (Fragaria × ananassa) halved.jpg | 1
+pic-tenderloin | File:Pork tenderloin sandwich.JPG | 1
+pic-tractor | File:Farm tractor advertising the Open Day at Pitstone Green Museum - geograph.org.uk - 5515750.jpg | 1
+pic-train | File:20170820 18 Rock Island coach, Boone & Scenic Valley Railroad.jpg | 1
+pic-tulip | File:Pella tulip festival 2024 23.jpg | 1
+pic-wagon | File:Provo Pioneer Village wagon (42077347450).jpg | 1
+pic-walleye | File:Sander vitreus.jpg | 1
+pic-water-tower | File:Hazen Water Tower from East.JPG | 1
+pic-wind-turbine | File:Wind Turbines in Iowa.jpg | 1
+pic-windmill | File:Windmill downtown in Pella IA - panoramio.jpg | 1
+pic-morel | File:Speise Morchel Morchella esculenta.jpg | 1
+pic-breakfast-pizza | File:Breakfast pizza! (4546001628).jpg | 1
+pic-barn-quilt | File:Barn Quilt - panoramio (2).jpg | 1
+pic-corn-dog | File:Corn dog 001.jpg | 1
+pic-maid-rite | File:Maid-Rite loose meat sandwich.jpg | 1
+pic-butter-cow | File:Butter cow (4890910982).jpg | 1
+

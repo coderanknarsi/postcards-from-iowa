@@ -1,0 +1,1215 @@
+import { CHAPTERS, LEVELS, parSeconds, type Chapter, type Level } from './game';
+import { BOOSTERS, type BoosterId } from './boosters';
+import { STORAGE_PREFIX } from './brand';
+import type { ReplayProof } from './replayProof';
+import {
+  adWatchPopCans,
+  applyDailyCap,
+  campaignClearPopCans,
+  chicagoDateKey,
+  chicagoMonthKey,
+  chicagoWeekKey,
+  chicagoYearKey,
+  DAILY_COUNTED_CAP,
+  dailyPuzzlePopCans,
+  DEFAULT_XP_CONFIG,
+  isMilestoneExempt,
+  neighborPostcardPopCans,
+  rankForPopCans,
+  type LeaderboardPeriod,
+  type PuzzleTier,
+  type XpEventKind,
+} from './xp';
+
+// The Postcards from Iowa save. Bump the version (and list the old key in LEGACY_KEYS) if the format changes.
+const STORAGE_KEY = `${STORAGE_PREFIX}:progress:v1`;
+const LEGACY_KEYS: string[] = [];
+
+export interface Settings {
+  sound: boolean;
+  vibration: boolean;
+}
+
+export interface PeriodTally {
+  key: string;
+  countedXp: number;
+  threeStarClears: number;
+  playDays: string[];
+  reachedAt: string;
+}
+
+export interface PendingXpEvent {
+  id: string;
+  kind: XpEventKind;
+  ref: string;
+  rawXp: number;
+  countedXp: number;
+  createdAt: string;
+  levelKey?: string;
+  tier?: PuzzleTier;
+  stars?: 2 | 3;
+  usedBooster?: boolean;
+  clearSeconds?: number;
+  streak?: number;
+  adNonce?: string;
+  proof?: ReplayProof | null;
+}
+
+export interface LeaderboardProfile {
+  playerId?: string;
+  handle: string;
+  homeCounty: string;
+  age13Confirmed: true;
+  prizeEligibleIowa18: boolean;
+  joinedAt: string;
+}
+
+export interface XpGrantLine {
+  label: string;
+  xp: number;
+  exempt?: boolean;
+}
+
+export interface XpGrantSummary {
+  lines: XpGrantLine[];
+  rawTotal: number;
+  countedTotal: number;
+  cappedAmount: number;
+  countedTodayAfter: number;
+}
+
+export interface Progress {
+  /** Highest level the player may play. Starts at 1 and grows by one per first-time clear. */
+  unlockedLevel: number;
+  coins: number;
+  /** Level ids cleared at least once; each one is a postcard in the collection. */
+  cleared: number[];
+  settings: Settings;
+  /** Remaining 2x Speed Boost time in milliseconds. It only drains while 2x is on during a level. */
+  speedBoostMs: number;
+  /** Feature tutorials the player has already claimed (e.g. 'hidden-box'). */
+  seenFeatures: string[];
+  /** Booster inventory. */
+  boosters: Record<BoosterId, number>;
+  /** Best star rating per level key (3 = clean clear with no boosters, 2 = booster/rescue used). */
+  stars: Record<string, 2 | 3>;
+  /** Fastest clear time (in simulation seconds) per level key. */
+  bestTimes: Record<string, number>;
+  /** Highest score earned per level key. */
+  bestScores: Record<string, number>;
+  /** Consecutive days completing the Daily Iowa Harvest challenge. */
+  dailyStreak: number;
+  /** Local YYYY-MM-DD of the most recently completed Daily Iowa Harvest. */
+  lastDailyDate: string | null;
+  /** Local YYYY-MM-DD of the last photo submission that earned the thank-you coins. */
+  lastPhotoSubmitDate: string | null;
+  /** Days (YYYY-MM-DD) of featured Neighbors' Postcards the player has cleared. */
+  neighborPostcards: string[];
+  /** Diesel (lives): cans in the tank, 0..MAX_DIESEL. A lost road-trip level burns one. */
+  diesel: number;
+  /** Epoch ms when the next can refills, or null while the tank is full. */
+  dieselRefillAt: number | null;
+  /** Epoch ms until which diesel is unlimited (0 = off). */
+  unlimitedDieselUntil: number;
+  /** Lifetime uncapped Pop Cans (XP). Drives Iowa rank titles; never spent or bought. */
+  popCans: number;
+  /** America/Chicago YYYY-MM-DD for today's Pop Cans counters. */
+  xpDay: string;
+  xpRawToday: number;
+  /** Non-exempt Pop Cans earned today that count toward Prize Boards (0..DAILY_COUNTED_CAP). */
+  xpCountedToday: number;
+  /** Rewarded ads that paid Pop Cans today (0..5). */
+  adsWatchedToday: number;
+  /** Same-day campaign replay counts by level key (drives halving decay). */
+  replaysToday: Record<string, number>;
+  xpWeek: PeriodTally;
+  xpMonth: PeriodTally;
+  xpYear: PeriodTally;
+  /** One-time milestone ids already credited (first:<key>, star3:<key>, county:<idx>, photo_approved:<id>, ...). */
+  claimedMilestones: string[];
+  /** Offline-first queue of XP events awaiting server verification. */
+  pendingXpQueue: PendingXpEvent[];
+  /** Optional public Leaderboard profile created at Level 10+. */
+  leaderboardProfile: LeaderboardProfile | null;
+}
+
+export type BoosterCounts = Record<BoosterId, number>;
+const emptyBoosters = (): BoosterCounts =>
+  Object.fromEntries(BOOSTERS.map((booster) => [booster.id, 0])) as BoosterCounts;
+
+export const STARTING_COINS = 80;
+export const DAILY_BONUS_COINS = 35;
+/** One-time milestone bonus when all levels in a county chapter are cleared. */
+export const COUNTY_BONUS_COINS = 50;
+export const COUNTY_BONUS_DIESEL = 1;
+export const TOTAL_IOWA_COUNTIES = 99;
+/** Chance of finding 1 free unlocked booster on a first-time clean (3-star) campaign clear (spec §3.5, tunable). */
+export const CLEAN_BOOSTER_DROP_CHANCE = 0.25;
+/** Thank-you coins for sending a photo, paid at most once per day so uploads can't be farmed. */
+export const SUBMISSION_BONUS_COINS = 25;
+const MINUTE = 60 * 1000;
+/** Free boost time for new players. */
+export const FREE_SPEED_MS = 30 * MINUTE;
+/** Time added by one rewarded ad or one coin purchase. */
+export const SPEED_TOPUP_MS = 30 * MINUTE;
+export const SPEED_COIN_COST = 60;
+
+/* ---------- Diesel (lives) ---------- */
+/** Cans in a full tank. */
+export const MAX_DIESEL = 5;
+/** One can refills every 30 minutes, until the tank is full. */
+export const DIESEL_REFILL_MS = 30 * MINUTE;
+/** Coins to fill the tank right away. */
+export const DIESEL_TANK_COST = 100;
+
+const emptyPeriodTally = (key: string): PeriodTally => ({
+  key,
+  countedXp: 0,
+  threeStarClears: 0,
+  playDays: [],
+  reachedAt: new Date(0).toISOString(),
+});
+
+export function defaultProgress(now = Date.now()): Progress {
+  return {
+    unlockedLevel: 1,
+    coins: STARTING_COINS,
+    cleared: [],
+    settings: { sound: true, vibration: true },
+    speedBoostMs: FREE_SPEED_MS,
+    seenFeatures: [],
+    boosters: emptyBoosters(),
+    stars: {},
+    bestTimes: {},
+    bestScores: {},
+    dailyStreak: 0,
+    lastDailyDate: null,
+    lastPhotoSubmitDate: null,
+    neighborPostcards: [],
+    diesel: MAX_DIESEL,
+    dieselRefillAt: null,
+    unlimitedDieselUntil: 0,
+    popCans: 0,
+    xpDay: chicagoDateKey(now),
+    xpRawToday: 0,
+    xpCountedToday: 0,
+    adsWatchedToday: 0,
+    replaysToday: {},
+    xpWeek: emptyPeriodTally(chicagoWeekKey(now)),
+    xpMonth: emptyPeriodTally(chicagoMonthKey(now)),
+    xpYear: emptyPeriodTally(chicagoYearKey(now)),
+    claimedMilestones: [],
+    pendingXpQueue: [],
+    leaderboardProfile: null,
+  };
+}
+
+/** Coins for winning a level: base pay that grows every 5 levels, plus a bonus for a clean (booster-free) clear. */
+export function coinsForWin(levelId: number, usedBooster = false): number {
+  return 12 + Math.floor(levelId / 5) + (usedBooster ? 0 : 8);
+}
+
+const lastLevelId = () => LEVELS[LEVELS.length - 1].id;
+
+function read(key: string): Record<string, unknown> | null {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) ?? 'null');
+    return value && typeof value === 'object' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+// On disk, levels are stored by their stable key (e.g. 'polk-3'), not their number, so adding or
+// reordering county chapters in an update never scrambles a player's progress.
+interface StoredProgress {
+  cleared: string[];
+  coins: number;
+  settings: Settings;
+  speedBoostMs: number;
+  seenFeatures: string[];
+  boosters: BoosterCounts;
+  stars?: Record<string, 2 | 3>;
+  bestTimes?: Record<string, number>;
+  bestScores?: Record<string, number>;
+  dailyStreak?: number;
+  lastDailyDate?: string | null;
+  lastPhotoSubmitDate?: string | null;
+  neighborPostcards?: string[];
+  diesel?: number;
+  dieselRefillAt?: number | null;
+  unlimitedDieselUntil?: number;
+  popCans?: number;
+  xpDay?: string;
+  xpRawToday?: number;
+  xpCountedToday?: number;
+  adsWatchedToday?: number;
+  replaysToday?: Record<string, number>;
+  xpWeek?: PeriodTally;
+  xpMonth?: PeriodTally;
+  xpYear?: PeriodTally;
+  claimedMilestones?: string[];
+  pendingXpQueue?: PendingXpEvent[];
+  leaderboardProfile?: LeaderboardProfile | null;
+}
+
+const idByKey = new Map(LEVELS.map((level) => [level.key, level.id]));
+const keyById = new Map(LEVELS.map((level) => [level.id, level.key]));
+
+function sanitizeStarsMap(raw: unknown, clearedIds: number[]): Record<string, 2 | 3> {
+  const clean: Record<string, 2 | 3> = {};
+  if (raw && typeof raw === 'object') {
+    for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+      if ((idByKey.has(key) || key.startsWith('daily-') || key.startsWith('featured-')) && (value === 2 || value === 3)) {
+        clean[key] = value;
+      }
+    }
+  }
+  // Backfill 3 stars for any level cleared in an earlier save before stars were tracked.
+  for (const id of clearedIds) {
+    const key = keyById.get(id);
+    if (key && !clean[key]) clean[key] = 3;
+  }
+  return clean;
+}
+
+function sanitizeNumberMap(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== 'object') return {};
+  const clean: Record<string, number> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if ((idByKey.has(key) || key.startsWith('daily-') || key.startsWith('featured-')) && Number.isFinite(value) && (value as number) > 0) {
+      clean[key] = Math.round(value as number);
+    }
+  }
+  return clean;
+}
+
+function sanitizePeriodTally(raw: unknown, expectedKey: string): PeriodTally {
+  if (!raw || typeof raw !== 'object') return emptyPeriodTally(expectedKey);
+  const obj = raw as Partial<PeriodTally>;
+  if (obj.key !== expectedKey) return emptyPeriodTally(expectedKey);
+  return {
+    key: expectedKey,
+    countedXp: Number.isInteger(obj.countedXp) ? Math.max(0, obj.countedXp as number) : 0,
+    threeStarClears: Number.isInteger(obj.threeStarClears) ? Math.max(0, obj.threeStarClears as number) : 0,
+    playDays: Array.isArray(obj.playDays)
+      ? (obj.playDays as unknown[]).filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))
+      : [],
+    reachedAt: typeof obj.reachedAt === 'string' ? obj.reachedAt : new Date(0).toISOString(),
+  };
+}
+
+function sanitizeProfile(raw: unknown): LeaderboardProfile | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Partial<LeaderboardProfile>;
+  if (typeof obj.handle !== 'string' || !obj.handle.trim() || obj.age13Confirmed !== true) return null;
+  return {
+    playerId: typeof obj.playerId === 'string' ? obj.playerId : undefined,
+    handle: obj.handle.trim(),
+    homeCounty: typeof obj.homeCounty === 'string' && obj.homeCounty ? obj.homeCounty : 'Outside Iowa',
+    age13Confirmed: true,
+    prizeEligibleIowa18: Boolean(obj.prizeEligibleIowa18),
+    joinedAt: typeof obj.joinedAt === 'string' ? obj.joinedAt : new Date().toISOString(),
+  };
+}
+
+/** Cosmetic lifetime Pop Cans backfill for pre-XP saves (never added to period boards or server queue). */
+function computeLegacyBackfill(cleared: number[], stars: Record<string, 2 | 3>): { popCans: number; milestones: string[] } {
+  let popCans = 0;
+  const milestones: string[] = [];
+  for (const id of cleared) {
+    const key = keyById.get(id);
+    if (!key) continue;
+    popCans += DEFAULT_XP_CONFIG.firstClear;
+    milestones.push(`first:${key}`);
+    if (stars[key] === 3) {
+      popCans += DEFAULT_XP_CONFIG.threeStarBonus;
+      milestones.push(`star3:${key}`);
+    }
+  }
+  for (const chapter of CHAPTERS) {
+    if (chapter.levelIds.every((id) => cleared.includes(id))) {
+      popCans += DEFAULT_XP_CONFIG.countyComplete;
+      milestones.push(`county:${chapter.index}`);
+    }
+  }
+  return { popCans, milestones };
+}
+
+/** Rolls over Central Time daily, weekly, monthly, and yearly Pop Cans counters when the calendar advances. */
+export function settleXpPeriods(progress: Progress, now = Date.now()): Progress {
+  const day = chicagoDateKey(now);
+  const weekKey = chicagoWeekKey(now);
+  const monthKey = chicagoMonthKey(now);
+  const yearKey = chicagoYearKey(now);
+  if (
+    progress.xpDay === day &&
+    progress.xpWeek.key === weekKey &&
+    progress.xpMonth.key === monthKey &&
+    progress.xpYear.key === yearKey
+  ) {
+    return progress;
+  }
+  return {
+    ...progress,
+    xpDay: day,
+    xpRawToday: progress.xpDay === day ? progress.xpRawToday : 0,
+    xpCountedToday: progress.xpDay === day ? progress.xpCountedToday : 0,
+    adsWatchedToday: progress.xpDay === day ? progress.adsWatchedToday : 0,
+    replaysToday: progress.xpDay === day ? progress.replaysToday : {},
+    xpWeek: progress.xpWeek.key === weekKey ? progress.xpWeek : emptyPeriodTally(weekKey),
+    xpMonth: progress.xpMonth.key === monthKey ? progress.xpMonth : emptyPeriodTally(monthKey),
+    xpYear: progress.xpYear.key === yearKey ? progress.xpYear : emptyPeriodTally(yearKey),
+  };
+}
+
+/** The first level (in play order) the player hasn't cleared yet. */
+function firstUnclearedId(cleared: number[]): number {
+  return LEVELS.find((level) => !cleared.includes(level.id))?.id ?? LEVELS[LEVELS.length - 1].id;
+}
+
+export function loadProgress(now = Date.now()): Progress {
+  const base = defaultProgress(now);
+  const saved = read(STORAGE_KEY);
+  if (!saved) return base;
+  const cleared = Array.isArray(saved.cleared)
+    ? (saved.cleared as unknown[])
+        .map((key) => (typeof key === 'string' ? idByKey.get(key) : undefined))
+        .filter((id): id is number => id !== undefined)
+        .sort((a, b) => a - b)
+    : [];
+  const stars = sanitizeStarsMap(saved.stars, cleared);
+  const settings = (saved.settings ?? {}) as Partial<Settings>;
+  const hasStoredPopCans = Number.isInteger(saved.popCans);
+  const backfill = hasStoredPopCans ? null : computeLegacyBackfill(cleared, stars);
+  const xpDay = chicagoDateKey(now);
+  const sameXpDay = saved.xpDay === xpDay;
+
+  // Refills that happened while the app was closed are applied by settleDiesel below.
+  const loaded: Progress = {
+    unlockedLevel: firstUnclearedId(cleared),
+    coins: Number.isFinite(saved.coins) ? Math.max(0, Math.floor(saved.coins as number)) : base.coins,
+    cleared,
+    settings: {
+      sound: settings.sound ?? base.settings.sound,
+      vibration: settings.vibration ?? base.settings.vibration,
+    },
+    speedBoostMs: Number.isFinite(saved.speedBoostMs) ? Math.max(0, saved.speedBoostMs as number) : base.speedBoostMs,
+    seenFeatures: Array.isArray(saved.seenFeatures)
+      ? (saved.seenFeatures as unknown[]).filter((item): item is string => typeof item === 'string')
+      : [],
+    boosters: Object.fromEntries(
+      BOOSTERS.map((booster) => {
+        const value = (saved.boosters as Record<string, unknown> | undefined)?.[booster.id];
+        return [booster.id, Number.isInteger(value) ? Math.max(0, value as number) : 0];
+      }),
+    ) as BoosterCounts,
+    stars,
+    bestTimes: sanitizeNumberMap(saved.bestTimes),
+    bestScores: sanitizeNumberMap(saved.bestScores),
+    dailyStreak: Number.isInteger(saved.dailyStreak) ? Math.max(0, saved.dailyStreak as number) : 0,
+    lastDailyDate: typeof saved.lastDailyDate === 'string' ? saved.lastDailyDate : null,
+    lastPhotoSubmitDate: typeof saved.lastPhotoSubmitDate === 'string' ? saved.lastPhotoSubmitDate : null,
+    neighborPostcards: Array.isArray(saved.neighborPostcards)
+      ? (saved.neighborPostcards as unknown[]).filter((day): day is string => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day))
+      : [],
+    diesel: Number.isInteger(saved.diesel) ? Math.max(0, Math.min(MAX_DIESEL, saved.diesel as number)) : base.diesel,
+    dieselRefillAt: Number.isFinite(saved.dieselRefillAt) ? (saved.dieselRefillAt as number) : null,
+    unlimitedDieselUntil: Number.isFinite(saved.unlimitedDieselUntil) ? (saved.unlimitedDieselUntil as number) : 0,
+    popCans: hasStoredPopCans ? Math.max(0, saved.popCans as number) : backfill!.popCans,
+    xpDay,
+    xpRawToday: sameXpDay && Number.isInteger(saved.xpRawToday) ? Math.max(0, saved.xpRawToday as number) : 0,
+    xpCountedToday:
+      sameXpDay && Number.isInteger(saved.xpCountedToday)
+        ? Math.max(0, Math.min(DAILY_COUNTED_CAP, saved.xpCountedToday as number))
+        : 0,
+    adsWatchedToday: sameXpDay && Number.isInteger(saved.adsWatchedToday) ? Math.max(0, saved.adsWatchedToday as number) : 0,
+    replaysToday: sameXpDay ? sanitizeNumberMap(saved.replaysToday) : {},
+    xpWeek: sanitizePeriodTally(saved.xpWeek, chicagoWeekKey(now)),
+    xpMonth: sanitizePeriodTally(saved.xpMonth, chicagoMonthKey(now)),
+    xpYear: sanitizePeriodTally(saved.xpYear, chicagoYearKey(now)),
+    claimedMilestones: Array.isArray(saved.claimedMilestones)
+      ? (saved.claimedMilestones as unknown[]).filter((item): item is string => typeof item === 'string')
+      : backfill?.milestones ?? [],
+    pendingXpQueue: Array.isArray(saved.pendingXpQueue) ? (saved.pendingXpQueue as PendingXpEvent[]).slice(-250) : [],
+    leaderboardProfile: sanitizeProfile(saved.leaderboardProfile),
+  };
+  return settleXpPeriods(settleDiesel(loaded, now), now);
+}
+
+export function saveProgress(progress: Progress): void {
+  const stored: StoredProgress = {
+    cleared: progress.cleared.map((id) => keyById.get(id)).filter((key): key is string => key !== undefined),
+    coins: progress.coins,
+    settings: progress.settings,
+    speedBoostMs: Math.round(progress.speedBoostMs),
+    seenFeatures: progress.seenFeatures,
+    boosters: progress.boosters,
+    stars: progress.stars,
+    bestTimes: progress.bestTimes,
+    bestScores: progress.bestScores,
+    dailyStreak: progress.dailyStreak,
+    lastDailyDate: progress.lastDailyDate,
+    lastPhotoSubmitDate: progress.lastPhotoSubmitDate,
+    neighborPostcards: progress.neighborPostcards,
+    diesel: progress.diesel,
+    dieselRefillAt: progress.dieselRefillAt,
+    unlimitedDieselUntil: progress.unlimitedDieselUntil,
+    popCans: progress.popCans,
+    xpDay: progress.xpDay,
+    xpRawToday: progress.xpRawToday,
+    xpCountedToday: progress.xpCountedToday,
+    adsWatchedToday: progress.adsWatchedToday,
+    replaysToday: progress.replaysToday,
+    xpWeek: progress.xpWeek,
+    xpMonth: progress.xpMonth,
+    xpYear: progress.xpYear,
+    claimedMilestones: progress.claimedMilestones,
+    pendingXpQueue: progress.pendingXpQueue.slice(-250),
+    leaderboardProfile: progress.leaderboardProfile,
+  };
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+  } catch {
+    // Storage full or disabled; progress just won't persist.
+  }
+}
+
+export function clearProgress(): void {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+    LEGACY_KEYS.forEach((key) => localStorage.removeItem(key));
+  } catch {
+    // Ignore.
+  }
+}
+
+/** The level to open: the player's furthest unlocked level (capped at the last level that exists). */
+export function currentLevelId(progress: Progress): number {
+  return Math.min(progress.unlockedLevel, lastLevelId());
+}
+
+export function nextLevelId(levelId: number): number | null {
+  const index = LEVELS.findIndex((level) => level.id === levelId);
+  return index >= 0 && index < LEVELS.length - 1 ? LEVELS[index + 1].id : null;
+}
+
+/** Formats whole seconds as m:ss (e.g. 0:42, 2:05). */
+export function formatClock(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(whole / 60);
+  const secs = whole % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+/** True when clearing `levelId` completes its county chapter for the very first time. */
+export function willCompleteChapter(progress: Progress, levelId: number): boolean {
+  const chapter = chapterOf(levelId);
+  if (chapterComplete(progress, chapter)) return false;
+  return chapter.levelIds.every((id) => id === levelId || progress.cleared.includes(id));
+}
+
+/** Rolls for a free booster drop on a first-time clean (booster-free) campaign clear once boosters unlock. */
+export function rollCleanBoosterDrop(
+  progress: Progress,
+  levelId: number,
+  usedBooster: boolean,
+  random: () => number = Math.random,
+): BoosterId | null {
+  if (usedBooster || progress.cleared.includes(levelId)) return null;
+  const unlocked = BOOSTERS.filter((booster) => levelId >= booster.unlockLevel);
+  if (unlocked.length === 0 || random() >= CLEAN_BOOSTER_DROP_CHANCE) return null;
+  return unlocked[Math.floor(random() * unlocked.length)].id;
+}
+
+const newEventId = () =>
+  typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `xp-${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
+
+function addPeriodActivity(
+  tally: PeriodTally,
+  countedXp: number,
+  earnedThreeStar: boolean,
+  day: string,
+  isoNow: string,
+): PeriodTally {
+  const playDays = tally.playDays.includes(day) ? tally.playDays : [...tally.playDays, day];
+  return {
+    ...tally,
+    countedXp: tally.countedXp + countedXp,
+    threeStarClears: tally.threeStarClears + (earnedThreeStar ? 1 : 0),
+    playDays,
+    reachedAt: countedXp > 0 ? isoNow : tally.reachedAt,
+  };
+}
+
+interface InternalXpEventSpec {
+  kind: XpEventKind;
+  ref: string;
+  rawXp: number;
+  milestoneKey?: string;
+  earnedThreeStar?: boolean;
+  levelKey?: string;
+  tier?: PuzzleTier;
+  stars?: 2 | 3;
+  usedBooster?: boolean;
+  clearSeconds?: number;
+  streak?: number;
+  adNonce?: string;
+  proof?: ReplayProof | null;
+}
+
+/** Applies a batch of Pop Cans events atomically (cap, period tallies, milestones, and offline sync queue). */
+function applyXpBatch(
+  initial: Progress,
+  specs: InternalXpEventSpec[],
+  opts: { skipServerQueue?: boolean; now?: number } = {},
+): Progress {
+  const now = opts.now ?? Date.now();
+  const isoNow = new Date(now).toISOString();
+  let state = settleXpPeriods(initial, now);
+  const claimed = new Set(state.claimedMilestones);
+  const queued = [...state.pendingXpQueue];
+
+  for (const spec of specs) {
+    if (spec.rawXp <= 0) continue;
+    if (spec.milestoneKey && claimed.has(spec.milestoneKey)) continue;
+    if (spec.milestoneKey) claimed.add(spec.milestoneKey);
+
+    const exempt = isMilestoneExempt(spec.kind);
+    const cap = applyDailyCap(spec.rawXp, exempt, state.xpCountedToday);
+    state = {
+      ...state,
+      popCans: state.popCans + cap.rawXp,
+      xpRawToday: state.xpRawToday + cap.rawXp,
+      xpCountedToday: cap.nextCountedToday,
+      xpWeek: addPeriodActivity(state.xpWeek, cap.countedXp, Boolean(spec.earnedThreeStar), state.xpDay, isoNow),
+      xpMonth: addPeriodActivity(state.xpMonth, cap.countedXp, Boolean(spec.earnedThreeStar), state.xpDay, isoNow),
+      xpYear: addPeriodActivity(state.xpYear, cap.countedXp, Boolean(spec.earnedThreeStar), state.xpDay, isoNow),
+    };
+    if (!opts.skipServerQueue) {
+      queued.push({
+        id: newEventId(),
+        kind: spec.kind,
+        ref: spec.ref,
+        rawXp: cap.rawXp,
+        countedXp: cap.countedXp,
+        createdAt: isoNow,
+        levelKey: spec.levelKey,
+        tier: spec.tier,
+        stars: spec.stars,
+        usedBooster: spec.usedBooster,
+        clearSeconds: spec.clearSeconds,
+        streak: spec.streak,
+        adNonce: spec.adNonce,
+        proof: spec.proof ?? null,
+      });
+    }
+  }
+
+  return {
+    ...state,
+    claimedMilestones: Array.from(claimed),
+    pendingXpQueue: queued.slice(-250),
+  };
+}
+
+function summarizeGrantLines(progress: Progress, lines: XpGrantLine[], now = Date.now()): XpGrantSummary {
+  const settled = settleXpPeriods(progress, now);
+  let countedToday = settled.xpCountedToday;
+  let rawTotal = 0;
+  let countedTotal = 0;
+  let cappedAmount = 0;
+  const activeLines = lines.filter((line) => line.xp > 0);
+  for (const line of activeLines) {
+    const cap = applyDailyCap(line.xp, Boolean(line.exempt), countedToday);
+    rawTotal += cap.rawXp;
+    countedTotal += cap.countedXp;
+    cappedAmount += cap.cappedAmount;
+    countedToday = cap.nextCountedToday;
+  }
+  return {
+    lines: activeLines,
+    rawTotal,
+    countedTotal,
+    cappedAmount,
+    countedTodayAfter: countedToday,
+  };
+}
+
+export function previewCampaignWinXp(
+  progress: Progress,
+  level: Level,
+  earnedStars: 2 | 3,
+  usedBooster: boolean,
+  now = Date.now(),
+): XpGrantSummary {
+  const settled = settleXpPeriods(progress, now);
+  const alreadyCleared = settled.cleared.includes(level.id);
+  const prevStars = levelStars(settled, level);
+  const countyJustCompleted = willCompleteChapter(settled, level.id);
+  const priorReplays = settled.replaysToday[level.key] ?? 0;
+  const calc = campaignClearPopCans({
+    alreadyCleared,
+    prevStars,
+    stars: earnedStars,
+    tier: level.difficulty.tier,
+    usedBooster,
+    priorReplaysToday: priorReplays,
+    countyJustCompleted,
+  });
+  const lines: XpGrantLine[] = [];
+  if (calc.firstClearXp > 0) lines.push({ label: 'First clear', xp: calc.firstClearXp });
+  if (calc.replayXp > 0) lines.push({ label: 'Replay clear', xp: calc.replayXp });
+  if (calc.threeStarXp > 0) lines.push({ label: '3★ Clean Harvest', xp: calc.threeStarXp });
+  if (calc.countyBonusXp > 0) lines.push({ label: 'County Complete', xp: calc.countyBonusXp, exempt: true });
+  return summarizeGrantLines(settled, lines, now);
+}
+
+export function previewDailyWinXp(
+  progress: Progress,
+  dateKey: string,
+  now = Date.now(),
+): XpGrantSummary {
+  const settled = settleXpPeriods(progress, now);
+  const alreadyDone = settled.lastDailyDate === dateKey;
+  const continuesStreak = settled.lastDailyDate === previousDateKey(dateKey);
+  const nextStreak = continuesStreak ? settled.dailyStreak + 1 : 1;
+  const calc = dailyPuzzlePopCans(nextStreak, alreadyDone);
+  const lines: XpGrantLine[] = [];
+  if (calc.baseXp > 0) lines.push({ label: 'Daily Puzzle', xp: calc.baseXp });
+  if (calc.streakXp > 0) lines.push({ label: `${nextStreak}-day streak`, xp: calc.streakXp });
+  return summarizeGrantLines(settled, lines, now);
+}
+
+export function previewNeighborWinXp(
+  progress: Progress,
+  day: string,
+  now = Date.now(),
+): XpGrantSummary {
+  const settled = settleXpPeriods(progress, now);
+  const already = settled.neighborPostcards.includes(day) || settled.claimedMilestones.includes(`neighbor:${day}`);
+  const xp = neighborPostcardPopCans(already);
+  return summarizeGrantLines(settled, xp > 0 ? [{ label: "Neighbor's Postcard", xp }] : [], now);
+}
+
+export function previewAdWatchXp(progress: Progress, now = Date.now()): number {
+  const settled = settleXpPeriods(progress, now);
+  return adWatchPopCans(settled.adsWatchedToday);
+}
+
+/** Records a win: coins (plus county milestone bonus), Pop Cans XP, stars, best time/score, optional booster drop, and next unlock. */
+export function recordWin(
+  progress: Progress,
+  levelId: number,
+  reward: number,
+  clearSeconds?: number,
+  score?: number,
+  earnedStars: 2 | 3 = 3,
+  bonusBooster: BoosterId | null = null,
+  opts: { usedBooster?: boolean; proof?: ReplayProof | null; devFinished?: boolean; now?: number } = {},
+): Progress {
+  const now = opts.now ?? Date.now();
+  const settled = settleXpPeriods(progress, now);
+  const level = levelById(levelId);
+  const next = nextLevelId(levelId);
+  const key = keyById.get(levelId);
+  const alreadyCleared = settled.cleared.includes(levelId);
+  const prevStars = levelStars(settled, level);
+  const countyJustCompleted = willCompleteChapter(settled, levelId);
+  const usedBooster = opts.usedBooster ?? earnedStars < 3;
+  const priorReplays = key ? (settled.replaysToday[key] ?? 0) : 0;
+
+  const stars = { ...settled.stars };
+  const bestTimes = { ...settled.bestTimes };
+  const bestScores = { ...settled.bestScores };
+  if (key) {
+    stars[key] = (Math.max(stars[key] ?? 0, earnedStars) as 2 | 3);
+  }
+  if (key && clearSeconds !== undefined && clearSeconds > 0) {
+    const prev = bestTimes[key];
+    if (prev === undefined || clearSeconds < prev) bestTimes[key] = Math.round(clearSeconds);
+  }
+  if (key && score !== undefined && score > prevOrZero(bestScores[key])) {
+    bestScores[key] = Math.round(score);
+  }
+  const boosters = bonusBooster
+    ? { ...settled.boosters, [bonusBooster]: settled.boosters[bonusBooster] + 1 }
+    : settled.boosters;
+
+  const replaysToday =
+    alreadyCleared && key ? { ...settled.replaysToday, [key]: priorReplays + 1 } : settled.replaysToday;
+
+  let updated: Progress = {
+    ...settled,
+    coins: settled.coins + reward + (countyJustCompleted ? COUNTY_BONUS_COINS : 0),
+    cleared: alreadyCleared ? settled.cleared : [...settled.cleared, levelId].sort((a, b) => a - b),
+    unlockedLevel: next && next > settled.unlockedLevel ? next : settled.unlockedLevel,
+    boosters,
+    stars,
+    bestTimes,
+    bestScores,
+    replaysToday,
+  };
+
+  if (key && !opts.devFinished) {
+    const xpCalc = campaignClearPopCans({
+      alreadyCleared,
+      prevStars,
+      stars: earnedStars,
+      tier: level.difficulty.tier,
+      usedBooster,
+      priorReplaysToday: priorReplays,
+      countyJustCompleted,
+    });
+    const specs: InternalXpEventSpec[] = [];
+    if (xpCalc.firstClearXp > 0) {
+      specs.push({
+        kind: 'first_clear',
+        ref: key,
+        rawXp: xpCalc.firstClearXp,
+        milestoneKey: `first:${key}`,
+        earnedThreeStar: xpCalc.threeStarXp === 0 && earnedStars === 3,
+        levelKey: key,
+        tier: level.difficulty.tier,
+        stars: earnedStars,
+        usedBooster,
+        clearSeconds,
+        proof: opts.proof,
+      });
+    }
+    if (xpCalc.replayXp > 0) {
+      specs.push({
+        kind: 'replay_clear',
+        ref: `${key}:${settled.xpDay}:${priorReplays}`,
+        rawXp: xpCalc.replayXp,
+        levelKey: key,
+        tier: level.difficulty.tier,
+        stars: earnedStars,
+        usedBooster,
+        clearSeconds,
+        proof: opts.proof,
+      });
+    }
+    if (xpCalc.threeStarXp > 0) {
+      specs.push({
+        kind: 'three_star_bonus',
+        ref: key,
+        rawXp: xpCalc.threeStarXp,
+        milestoneKey: `star3:${key}`,
+        earnedThreeStar: true,
+        levelKey: key,
+        tier: level.difficulty.tier,
+        stars: 3,
+        usedBooster: false,
+        clearSeconds,
+        proof: opts.proof,
+      });
+    }
+    if (xpCalc.countyBonusXp > 0) {
+      specs.push({
+        kind: 'county_complete',
+        ref: `county-${level.chapter}`,
+        rawXp: xpCalc.countyBonusXp,
+        milestoneKey: `county:${level.chapter}`,
+        levelKey: key,
+      });
+    }
+    updated = applyXpBatch(updated, specs, { now });
+  }
+
+  return countyJustCompleted ? addDiesel(updated, COUNTY_BONUS_DIESEL, now) : updated;
+}
+
+function prevOrZero(value: number | undefined): number {
+  return value ?? 0;
+}
+
+export function levelStars(progress: Progress, level: Pick<Level, 'id' | 'key'>): 0 | 2 | 3 {
+  if (progress.stars[level.key]) return progress.stars[level.key];
+  return progress.cleared.includes(level.id) ? 3 : 0;
+}
+
+export function totalStars(progress: Progress): number {
+  return LEVELS.reduce((sum, level) => sum + levelStars(progress, level), 0);
+}
+
+export function chapterStars(progress: Progress, chapter: Chapter): number {
+  return chapter.levelIds.reduce((sum, id) => sum + levelStars(progress, levelById(id)), 0);
+}
+
+export function hasGoldRibbon(progress: Progress, level: Level): boolean {
+  const best = progress.bestTimes[level.key];
+  return best !== undefined && best <= parSeconds(level);
+}
+
+export function goldRibbonCount(progress: Progress): number {
+  return LEVELS.filter((level) => hasGoldRibbon(progress, level)).length;
+}
+
+export function chapterRibbons(progress: Progress, chapter: Chapter): number {
+  return chapter.levelIds.filter((id) => hasGoldRibbon(progress, levelById(id))).length;
+}
+
+export function totalScore(progress: Progress): number {
+  return Object.values(progress.bestScores).reduce((sum, pts) => sum + pts, 0);
+}
+
+/** Local calendar date as YYYY-MM-DD. */
+export function todayDateKey(now = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function previousDateKey(dateKey: string): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const utc = new Date(Date.UTC(y, m - 1, d - 1));
+  return utc.toISOString().slice(0, 10);
+}
+
+export function recordDailyWin(
+  progress: Progress,
+  dateKey: string,
+  reward: number,
+  clearSeconds: number,
+  score: number,
+  /** Set when today's Daily Puzzle was a featured player photo. */
+  featured = false,
+  opts: { stars?: 2 | 3; usedBooster?: boolean; proof?: ReplayProof | null; devFinished?: boolean; now?: number } = {},
+): Progress {
+  const now = opts.now ?? Date.now();
+  let settled = settleXpPeriods(progress, now);
+  const key = featured ? `featured-${dateKey}` : `daily-${dateKey}`;
+  if (featured) settled = recordNeighborPostcard(settled, dateKey, 0, 0, { awardXp: false, now });
+  const bestTimes = { ...settled.bestTimes };
+  const bestScores = { ...settled.bestScores };
+  if (clearSeconds > 0 && (bestTimes[key] === undefined || clearSeconds < bestTimes[key])) {
+    bestTimes[key] = Math.round(clearSeconds);
+  }
+  if (score > 0 && (bestScores[key] === undefined || score > bestScores[key])) {
+    bestScores[key] = Math.round(score);
+  }
+  if (settled.lastDailyDate === dateKey) {
+    return { ...settled, bestTimes, bestScores };
+  }
+  const continuesStreak = settled.lastDailyDate === previousDateKey(dateKey);
+  const nextStreak = continuesStreak ? settled.dailyStreak + 1 : 1;
+  let updated: Progress = {
+    ...settled,
+    coins: settled.coins + reward,
+    dailyStreak: nextStreak,
+    lastDailyDate: dateKey,
+    bestTimes,
+    bestScores,
+  };
+  if (!opts.devFinished) {
+    const calc = dailyPuzzlePopCans(nextStreak, false);
+    const earnedStars = opts.stars ?? 3;
+    updated = applyXpBatch(
+      updated,
+      [
+        {
+          kind: 'daily_clear',
+          ref: dateKey,
+          rawXp: calc.totalRawXp,
+          milestoneKey: `daily:${dateKey}`,
+          earnedThreeStar: earnedStars === 3,
+          levelKey: key,
+          stars: earnedStars,
+          usedBooster: opts.usedBooster ?? earnedStars < 3,
+          clearSeconds,
+          streak: nextStreak,
+          proof: opts.proof,
+        },
+      ],
+      { now },
+    );
+  }
+  return updated;
+}
+
+export function countiesCompleted(progress: Progress): number {
+  return CHAPTERS.filter((chapter) => chapterComplete(progress, chapter)).length;
+}
+
+export function iowaRankTitle(progress: Progress): string {
+  return rankForPopCans(progress.popCans).title;
+}
+
+export function periodTally(progress: Progress, period: LeaderboardPeriod, now = Date.now()): PeriodTally {
+  const settled = settleXpPeriods(progress, now);
+  if (period === 'week') return settled.xpWeek;
+  if (period === 'month') return settled.xpMonth;
+  return settled.xpYear;
+}
+
+export function levelById(levelId: number): Level {
+  return LEVELS.find((level) => level.id === levelId) ?? LEVELS[0];
+}
+
+export function chapterOf(levelId: number): Chapter {
+  return CHAPTERS[levelById(levelId).chapter];
+}
+
+export const POSTCARD_LEVELS = LEVELS.filter((level) => level.postcard);
+
+export function postcardsCollected(progress: Progress): number {
+  return POSTCARD_LEVELS.filter((level) => progress.cleared.includes(level.id)).length;
+}
+
+export function chapterProgress(progress: Progress, chapter: Chapter): number {
+  return chapter.levelIds.filter((id) => progress.cleared.includes(id)).length;
+}
+
+export function chapterComplete(progress: Progress, chapter: Chapter): boolean {
+  return chapterProgress(progress, chapter) === chapter.levelIds.length;
+}
+
+/** Coins earned for a photo submission today (0 if today's thank-you was already paid). */
+export function photoSubmissionReward(progress: Progress, dateKey: string): number {
+  return progress.lastPhotoSubmitDate === dateKey ? 0 : SUBMISSION_BONUS_COINS;
+}
+
+export function recordPhotoSubmission(progress: Progress, dateKey: string): Progress {
+  const coins = photoSubmissionReward(progress, dateKey);
+  return { ...progress, coins: progress.coins + coins, lastPhotoSubmitDate: dateKey };
+}
+
+/** Adds a featured day to the Neighbors' Postcards album (+100 Pop Cans the first time that day is collected). */
+export function recordNeighborPostcard(
+  progress: Progress,
+  day: string,
+  clearSeconds = 0,
+  score = 0,
+  opts: { awardXp?: boolean; stars?: 2 | 3; usedBooster?: boolean; proof?: ReplayProof | null; devFinished?: boolean; now?: number } = {},
+): Progress {
+  const now = opts.now ?? Date.now();
+  const settled = settleXpPeriods(progress, now);
+  const key = `featured-${day}`;
+  const alreadyCollected = settled.neighborPostcards.includes(day) || settled.claimedMilestones.includes(`neighbor:${day}`);
+  const bestTimes = { ...settled.bestTimes };
+  const bestScores = { ...settled.bestScores };
+  if (clearSeconds > 0 && (bestTimes[key] === undefined || clearSeconds < bestTimes[key])) bestTimes[key] = Math.round(clearSeconds);
+  if (score > 0 && (bestScores[key] === undefined || score > bestScores[key])) bestScores[key] = Math.round(score);
+  const neighborPostcards = settled.neighborPostcards.includes(day)
+    ? settled.neighborPostcards
+    : [...settled.neighborPostcards, day].sort();
+
+  let updated: Progress = {
+    ...settled,
+    neighborPostcards,
+    claimedMilestones: settled.claimedMilestones.includes(`neighbor:${day}`)
+      ? settled.claimedMilestones
+      : [...settled.claimedMilestones, `neighbor:${day}`],
+    bestTimes,
+    bestScores,
+  };
+
+  if (opts.awardXp !== false && !alreadyCollected && !opts.devFinished) {
+    const rawXp = neighborPostcardPopCans(false);
+    const earnedStars = opts.stars ?? 3;
+    // Remove pre-added milestone so applyXpBatch records it cleanly.
+    updated = applyXpBatch(
+      { ...updated, claimedMilestones: settled.claimedMilestones },
+      [
+        {
+          kind: 'neighbor_clear',
+          ref: day,
+          rawXp,
+          milestoneKey: `neighbor:${day}`,
+          earnedThreeStar: earnedStars === 3,
+          levelKey: key,
+          stars: earnedStars,
+          usedBooster: opts.usedBooster ?? earnedStars < 3,
+          clearSeconds,
+          proof: opts.proof,
+        },
+      ],
+      { now },
+    );
+  }
+  return updated;
+}
+
+/** Credits +10 Pop Cans for completing a rewarded video ad (up to 5 per Chicago day). */
+export function recordAdWatchXp(progress: Progress, adNonce?: string, now = Date.now()): { progress: Progress; earnedXp: number } {
+  const settled = settleXpPeriods(progress, now);
+  const rawXp = adWatchPopCans(settled.adsWatchedToday);
+  if (rawXp <= 0) return { progress: settled, earnedXp: 0 };
+  const slot = settled.adsWatchedToday;
+  const next = applyXpBatch(
+    { ...settled, adsWatchedToday: slot + 1 },
+    [
+      {
+        kind: 'ad_reward',
+        ref: `${settled.xpDay}:${slot}`,
+        rawXp,
+        adNonce: adNonce ?? `ad-${settled.xpDay}-${slot}`,
+      },
+    ],
+    { now },
+  );
+  return { progress: next, earnedXp: rawXp };
+}
+
+export interface PhotoXpNotice {
+  id: string;
+  title: string;
+  kind: 'approved' | 'featured';
+  xp: number;
+}
+
+/**
+ * Pays one-time milestone Pop Cans when any of the player's submitted photos become approved (250) or featured (750 total).
+ * Never pays on upload — only once a reviewer approves or features the photo.
+ */
+export function reconcilePhotoSubmissionXp(
+  progress: Progress,
+  submissions: ReadonlyArray<{ id: string; title: string; status: string; featuredOn?: string }>,
+  now = Date.now(),
+): { progress: Progress; notices: PhotoXpNotice[] } {
+  let updated = settleXpPeriods(progress, now);
+  const notices: PhotoXpNotice[] = [];
+  const specs: InternalXpEventSpec[] = [];
+
+  for (const item of submissions) {
+    const approvedKey = `photo_approved:${item.id}`;
+    const featuredKey = `photo_featured:${item.id}`;
+    const isFeatured = Boolean(item.featuredOn);
+    const isApproved = item.status === 'approved' || isFeatured;
+    let gained = 0;
+
+    if (isApproved && !updated.claimedMilestones.includes(approvedKey)) {
+      specs.push({
+        kind: 'photo_approved',
+        ref: item.id,
+        rawXp: DEFAULT_XP_CONFIG.photoApproved,
+        milestoneKey: approvedKey,
+      });
+      gained += DEFAULT_XP_CONFIG.photoApproved;
+    }
+    if (isFeatured && !updated.claimedMilestones.includes(featuredKey)) {
+      specs.push({
+        kind: 'photo_featured',
+        ref: item.id,
+        rawXp: DEFAULT_XP_CONFIG.photoFeaturedBonus,
+        milestoneKey: featuredKey,
+      });
+      gained += DEFAULT_XP_CONFIG.photoFeaturedBonus;
+    }
+    if (gained > 0) {
+      notices.push({
+        id: item.id,
+        title: item.title || 'Your Iowa photo',
+        kind: isFeatured ? 'featured' : 'approved',
+        xp: gained,
+      });
+    }
+  }
+
+  if (specs.length === 0) return { progress: updated, notices: [] };
+  updated = applyXpBatch(updated, specs, { now });
+  return { progress: updated, notices };
+}
+
+/** Drops synced XP events from the offline queue and reconciles to authoritative server totals when provided. */
+export function acknowledgeSyncedXpEvents(
+  progress: Progress,
+  syncedIds: string[],
+  serverTotals?: {
+    popCans?: number;
+    xpCountedToday?: number;
+    weekCounted?: number;
+    monthCounted?: number;
+    yearCounted?: number;
+  },
+): Progress {
+  const drop = new Set(syncedIds);
+  const pendingXpQueue = progress.pendingXpQueue.filter((item) => !drop.has(item.id));
+  return {
+    ...progress,
+    pendingXpQueue,
+    popCans: serverTotals?.popCans !== undefined ? Math.max(progress.popCans, serverTotals.popCans) : progress.popCans,
+    xpCountedToday: serverTotals?.xpCountedToday ?? progress.xpCountedToday,
+    xpWeek:
+      serverTotals?.weekCounted !== undefined
+        ? { ...progress.xpWeek, countedXp: serverTotals.weekCounted }
+        : progress.xpWeek,
+    xpMonth:
+      serverTotals?.monthCounted !== undefined
+        ? { ...progress.xpMonth, countedXp: serverTotals.monthCounted }
+        : progress.xpMonth,
+    xpYear:
+      serverTotals?.yearCounted !== undefined
+        ? { ...progress.xpYear, countedXp: serverTotals.yearCounted }
+        : progress.xpYear,
+  };
+}
+
+/* ---------- Diesel (lives) ---------- */
+
+/** Applies every can that has refilled by `now`. Returns the same object when nothing changed. */
+export function settleDiesel(progress: Progress, now = Date.now()): Progress {
+  if (progress.diesel >= MAX_DIESEL) {
+    return progress.dieselRefillAt === null && progress.diesel === MAX_DIESEL
+      ? progress
+      : { ...progress, diesel: MAX_DIESEL, dieselRefillAt: null };
+  }
+  // A missing timer (old save) or one set suspiciously far ahead (clock changed) restarts from now.
+  let refillAt = progress.dieselRefillAt;
+  if (refillAt === null || refillAt - now > DIESEL_REFILL_MS) {
+    return { ...progress, dieselRefillAt: now + DIESEL_REFILL_MS };
+  }
+  if (now < refillAt) return progress;
+  let diesel = progress.diesel;
+  while (diesel < MAX_DIESEL && now >= refillAt) {
+    diesel += 1;
+    refillAt += DIESEL_REFILL_MS;
+  }
+  return { ...progress, diesel, dieselRefillAt: diesel >= MAX_DIESEL ? null : refillAt };
+}
+
+export function hasUnlimitedDiesel(progress: Progress, now = Date.now()): boolean {
+  return progress.unlimitedDieselUntil > now;
+}
+
+/** True when the player can start a road-trip level. */
+export function canStartWithDiesel(progress: Progress, now = Date.now()): boolean {
+  return hasUnlimitedDiesel(progress, now) || settleDiesel(progress, now).diesel > 0;
+}
+
+/** Burns one can (a lost or abandoned road-trip level). Unlimited diesel burns nothing. */
+export function spendDiesel(progress: Progress, now = Date.now()): Progress {
+  const settled = settleDiesel(progress, now);
+  if (hasUnlimitedDiesel(settled, now) || settled.diesel <= 0) return settled;
+  return {
+    ...settled,
+    diesel: settled.diesel - 1,
+    // The refill clock starts when the tank stops being full.
+    dieselRefillAt: settled.dieselRefillAt ?? now + DIESEL_REFILL_MS,
+  };
+}
+
+/** Adds cans (rewarded ad, coin purchase, rewards). */
+export function addDiesel(progress: Progress, cans: number, now = Date.now()): Progress {
+  const settled = settleDiesel(progress, now);
+  const diesel = Math.min(MAX_DIESEL, settled.diesel + cans);
+  return { ...settled, diesel, dieselRefillAt: diesel >= MAX_DIESEL ? null : settled.dieselRefillAt };
+}
+
+/** Grants unlimited diesel for `ms` (stacks with any time already left). */
+export function grantUnlimitedDiesel(progress: Progress, ms: number, now = Date.now()): Progress {
+  return { ...progress, unlimitedDieselUntil: Math.max(progress.unlimitedDieselUntil, now) + ms };
+}
+
+/** "12:05" or "1:02:05" countdown. */
+export function formatCountdown(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const sec = String(total % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}

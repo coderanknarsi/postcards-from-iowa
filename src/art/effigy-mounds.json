@@ -1,0 +1,38 @@
+{
+  "rows": [
+    "aaaaaaaaaaaaaaaaaaaaaaaa",
+    "ababaaaaaaaaaaaaaaaaabaa",
+    "abbbbbaaaaaaaaaaaaaaabaa",
+    "abbbbbbaaaaaaaaaaaaabbba",
+    "aabbbbbbaaaaaaaaaaabbbha",
+    "aagbbbbbbaaaaaaaaabbbbha",
+    "aagbbbbbbbaaafffdbbbbbba",
+    "aaaagbbbbbbbfffbdbbbbbaa",
+    "aaaagbbbbbbbfffbbbbbbaaa",
+    "aaaaaabbbbbbbbbbbbbbaaaa",
+    "aaaaaaabbbbbbbbbbbbaaaaa",
+    "ccaaaaaafbbbbbbbbbaaaaaa",
+    "cccaaaafffbbbbbaaaaaaacc",
+    "cccccafffbbbbbaaaaaaaccc",
+    "ccdccaafffddbdaaaaacccdd",
+    "ccddccaffaadadaaacccccdd",
+    "ddddccccaaaaaaacccccccdc",
+    "ddddccddccaaaaccccdccccc",
+    "cccdcdddccheeecccdddcdcc",
+    "cccdccdccddeeedddddccddc",
+    "cbccccdddeeeeeeddccccddc",
+    "cbdddddeeeeeeeedddcccddc",
+    "dddddeeeeeeeeeeeeedddddc",
+    "ddeeeeeeeeeeeeeeeeeeeddd"
+  ],
+  "legend": {
+    "a": "#59c7fb",
+    "b": "#542711",
+    "c": "#f42f09",
+    "d": "#fa9a00",
+    "e": "#056ee9",
+    "f": "#eaf0f3",
+    "g": "#5d98ba",
+    "h": "#6b5149"
+  }
+}

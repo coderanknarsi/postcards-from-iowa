@@ -1,0 +1,1266 @@
+/* ---------- calm Home layout ---------- */
+/* Small, edge-hugging controls and a thin progress bar leave the middle of the farm open for Tilly. */
+
+.home-top .avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+}
+
+.home-top .avatar svg {
+  width: 36px;
+  height: 36px;
+}
+
+.home-top .gear-button {
+  width: 44px;
+  height: 44px;
+}
+
+.collection-banner {
+  top: 74px;
+  left: 14px;
+  right: 14px;
+  padding: 4px 12px 4px 4px;
+  border-radius: 99px;
+  background: rgba(255, 250, 240, 0.82);
+  box-shadow: 0 2px 0 rgba(150, 100, 50, 0.25), 0 6px 14px rgba(30, 60, 110, 0.15);
+  backdrop-filter: blur(3px);
+}
+
+.collection-banner .banner-icon {
+  width: 28px;
+  height: 28px;
+  box-shadow: none;
+  background: #ffe6d6;
+}
+
+.collection-banner .banner-track {
+  height: 18px;
+  margin-left: 8px;
+  background: rgba(120, 80, 40, 0.18);
+  box-shadow: none;
+}
+
+.collection-banner .banner-text {
+  line-height: 18px;
+  font-size: 12px;
+  color: #6b3613;
+  text-shadow: none;
+}
+
+.next-stop,
+.daily-stop {
+  top: 124px;
+  gap: 4px;
+}
+
+.next-stop {
+  left: 12px;
+}
+
+.daily-stop {
+  right: 12px;
+}
+
+.next-stop-photo,
+.daily-stop-photo {
+  width: 52px;
+  height: 52px;
+}
+
+.next-stop-photo {
+  box-shadow: 0 0 0 3px #fff, 0 4px 8px rgba(0, 0, 0, 0.2);
+}
+
+.daily-stop-photo {
+  box-shadow: 0 0 0 3px #ffd23f, 0 4px 8px rgba(0, 0, 0, 0.2);
+}
+
+.daily-stop.is-done .daily-stop-photo {
+  box-shadow: 0 0 0 3px #4cbb44, 0 4px 8px rgba(0, 0, 0, 0.2);
+}
+
+.daily-stop-photo > svg {
+  width: 22px;
+  height: 22px;
+  padding: 4px;
+}
+
+.daily-streak-badge {
+  top: -5px;
+  right: -8px;
+  padding: 1px 5px;
+  font-size: 10px;
+}
+
+.next-stop-label,
+.daily-stop-label {
+  margin-top: 0;
+  padding: 1px 8px;
+  font-size: 11px;
+}
+
+/* Tilly drifts slowly back and forth across the field. */
+.mascot-button {
+  animation: tilly-drift 16s ease-in-out infinite alternate;
+}
+
+@keyframes tilly-drift {
+  from { transform: translateX(calc(-50% - 22px)); }
+  to { transform: translateX(calc(-50% + 22px)); }
+}
+
+.tilly-quip {
+  position: absolute;
+  bottom: 100%;
+  width: max-content;
+  animation: quip-fade 3.2s ease-out both;
+}
+
+@keyframes quip-fade {
+  0% { opacity: 0; transform: translateY(6px) scale(0.9); }
+  8%, 80% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(-4px); }
+}
+
+.play-button {
+  animation: play-breathe 3s ease-in-out infinite;
+}
+
+@keyframes play-breathe {
+  0%, 100% { scale: 1; }
+  50% { scale: 1.02; }
+}
+
+.settings-logo {
+  display: block;
+  width: 150px;
+  height: auto;
+  margin: 16px auto 0;
+}
+
+.settings-logo + .settings-version {
+  margin-top: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mascot-button,
+  .mascot-button .mascot,
+  .play-button {
+    animation: none;
+  }
+}
+
+/* ---------- Send an Iowa Postcard (player photo submissions) ---------- */
+
+.county-more {
+  display: block;
+  width: 100%;
+  padding: 4px 8px 0;
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+  background: none;
+}
+
+.county-more u {
+  color: #fff;
+  text-underline-offset: 3px;
+}
+
+.send-photo-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: calc(100% - 24px);
+  margin: 0 12px 16px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 18px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  color: #5a3a20;
+  background: linear-gradient(180deg, #fffaf0, #fbe6c3);
+  box-shadow: 0 0 0 3px #ffffff, 0 6px 0 3px #d98d4a, 0 12px 18px rgba(0, 0, 0, 0.3);
+  transition: transform 0.1s;
+}
+
+.send-photo-card:active {
+  transform: translateY(3px);
+}
+
+.send-photo-icon {
+  flex: none;
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  color: #fff;
+  background: linear-gradient(180deg, #6ec3ff, #2f8cf0);
+  box-shadow: 0 3px 0 #1c5fb0;
+}
+
+.send-photo-text {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.send-photo-text b {
+  font-size: 17px;
+}
+
+.send-photo-text small {
+  font-size: 12px;
+  font-weight: 600;
+  color: #9a7a5a;
+}
+
+.send-photo-reward {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #8a5a00;
+  background: #fff1c2;
+  box-shadow: inset 0 0 0 2px #f2c14e;
+}
+
+.send-photo-reward .coin-dot {
+  width: 16px;
+  height: 16px;
+}
+
+.county-future {
+  cursor: pointer;
+}
+
+.county-future:hover {
+  fill: #cfe3ff;
+}
+
+/* The Iowa Map tab scrolls the whole page, so Home dialogs pin to the viewport instead of the tall tab. */
+.home-screen > .overlay {
+  position: fixed;
+  z-index: 40;
+}
+
+/* modal */
+.submit-sheet {
+  width: min(100%, 380px);
+  max-height: 92%;
+}
+
+.submit-sheet .settings-head h2 {
+  font-size: 23px;
+}
+
+.sheet-back {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  color: #fff;
+  cursor: pointer;
+  background: linear-gradient(180deg, #8de05a, #3fb03a);
+  box-shadow: 0 3px 0 #2a7f2c, 0 0 0 3px #fff;
+}
+
+.submit-body {
+  display: grid;
+  gap: 14px;
+  color: #5a3a20;
+}
+
+.submit-hero {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px;
+  border-radius: 18px;
+  background: #f6dcb4;
+}
+
+.submit-hero p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  font-weight: 500;
+}
+
+.submit-hero-icon {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #fff;
+  background: linear-gradient(180deg, #ff8a6a, #e5483d);
+  box-shadow: 0 3px 0 #a02c22;
+}
+
+.submit-county-pill {
+  justify-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 14px;
+  border-radius: 99px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #fff;
+  background: #3fb03a;
+  box-shadow: 0 3px 0 #2a7f2c;
+}
+
+.submit-reward {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: #8a5a00;
+}
+
+.submit-reward .coin-dot {
+  width: 16px;
+  height: 16px;
+}
+
+.submit-error {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #a02c22;
+  background: #ffe0d8;
+}
+
+.submit-hint,
+.submit-fine {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: #8a6a4a;
+  text-align: center;
+}
+
+.submit-fine {
+  font-size: 11.5px;
+}
+
+.submit-frame-row {
+  display: grid;
+  grid-template-columns: 1fr 96px;
+  gap: 10px;
+  align-items: end;
+}
+
+.submit-crop {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  height: auto;
+  border-radius: 14px;
+  background: #e8d2a8;
+  box-shadow: 0 0 0 4px #fff, 0 6px 14px rgba(0, 0, 0, 0.25);
+}
+
+.submit-pixel {
+  display: grid;
+  gap: 4px;
+  text-align: center;
+}
+
+.submit-pixel svg {
+  width: 96px;
+  height: 96px;
+  border-radius: 10px;
+  box-shadow: 0 0 0 3px #fff, 0 4px 10px rgba(0, 0, 0, 0.25);
+}
+
+.submit-pixel small {
+  font-size: 11px;
+  font-weight: 700;
+  color: #9a7a5a;
+}
+
+.submit-sliders {
+  display: grid;
+  gap: 8px;
+}
+
+.submit-sliders label,
+.studio-controls label,
+.studio-field {
+  display: grid;
+  gap: 2px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #8a6a4a;
+}
+
+.submit-sliders input[type='range'],
+.studio-controls input[type='range'] {
+  width: 100%;
+  accent-color: #f08a2c;
+}
+
+.submit-form {
+  gap: 10px;
+}
+
+.submit-field {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #8a6a4a;
+}
+
+.submit-field input,
+.submit-field select,
+.submit-field textarea,
+.studio-meta input,
+.studio-meta select,
+.studio-meta textarea {
+  width: 100%;
+  padding: 9px 11px;
+  border: 0;
+  border-radius: 12px;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  color: #4a2c14;
+  background: #fff;
+  box-shadow: inset 0 0 0 2px #e8d2a8;
+  outline: none;
+}
+
+.submit-field input:focus,
+.submit-field select:focus,
+.submit-field textarea:focus,
+.studio-meta input:focus,
+.studio-meta select:focus,
+.studio-meta textarea:focus {
+  box-shadow: inset 0 0 0 2px #f08a2c;
+}
+
+.submit-field textarea,
+.studio-meta textarea {
+  resize: vertical;
+}
+
+.submit-two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.submit-rights {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #5a3a20;
+  background: #eaf6e2;
+  box-shadow: inset 0 0 0 2px #b7e09c;
+  cursor: pointer;
+}
+
+.submit-rights input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 1px 0 0;
+  accent-color: #3fb03a;
+}
+
+.submit-rights svg {
+  display: inline;
+  vertical-align: -2px;
+  color: #2a7f2c;
+}
+
+.submit-done {
+  justify-items: center;
+  text-align: center;
+}
+
+.submit-done h3 {
+  margin: 0;
+  font-size: 26px;
+  color: #3fb03a;
+}
+
+.submit-done p {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.submit-done .coin-reward {
+  margin: 0;
+}
+
+.submit-done .sheet-actions {
+  width: 100%;
+}
+
+.submit-done-badge {
+  width: 72px;
+  height: 72px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #fff;
+  background: linear-gradient(180deg, #8de05a, #3fb03a);
+  box-shadow: 0 5px 0 #2a7f2c, 0 0 0 5px #fff;
+  animation: pop 0.4s cubic-bezier(0.3, 1.6, 0.5, 1) both;
+}
+
+.submit-sent {
+  display: grid;
+  gap: 8px;
+}
+
+.submit-sent h3 {
+  margin: 4px 0 0;
+  font-size: 15px;
+  color: #8a6a4a;
+}
+
+.submit-sent-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: inset 0 0 0 2px #f0dcb8;
+}
+
+.submit-sent-thumb {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: #e8d2a8 center / cover;
+}
+
+.submit-sent-info {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.submit-sent-info b,
+.submit-sent-info small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.submit-sent-info b {
+  font-size: 14px;
+}
+
+.submit-sent-info small {
+  font-size: 12px;
+  color: #9a7a5a;
+}
+
+.submit-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.status-pending {
+  color: #8a5a00;
+  background: #fff1c2;
+}
+
+.status-approved {
+  color: #1f6b22;
+  background: #d9f3cc;
+}
+
+.status-rejected {
+  color: #7a6a5a;
+  background: #ece4d8;
+}
+
+/* ---------- Level Studio (developer only) ---------- */
+
+.studio {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: auto;
+  padding: 0 0 40px;
+  color: #4a2c14;
+  background: #f7ead3;
+}
+
+.studio[hidden] {
+  display: none;
+}
+
+.studio-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 12px 64px 12px 18px;
+  background: linear-gradient(180deg, #6fa8ff, #3d7fe0);
+  box-shadow: 0 4px 0 #2f63b5;
+}
+
+.studio-head h2 {
+  margin: 0;
+  font-size: 26px;
+  color: #fff;
+  text-shadow: 0 3px 0 #23498a;
+}
+
+.studio-sub {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 600;
+  color: #e6f0ff;
+}
+
+.studio-head .sheet-close {
+  top: 12px;
+  right: 14px;
+}
+
+.studio .chunky {
+  height: 40px;
+  padding: 0 14px;
+  font-size: 14px;
+  border-radius: 12px;
+}
+
+.studio-layout {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  gap: 18px;
+  max-width: 1200px;
+  margin: 18px auto 0;
+  padding: 0 18px;
+}
+
+@media (max-width: 760px) {
+  .studio-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.studio-queue {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+}
+
+.studio-tabs {
+  margin: 0 0 4px;
+}
+
+.studio-tabs button {
+  text-transform: capitalize;
+}
+
+.studio-empty,
+.studio-placeholder {
+  margin: 8px 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #9a7a5a;
+}
+
+.studio-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border: 0;
+  border-radius: 14px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  background: #fff;
+  box-shadow: inset 0 0 0 2px #f0dcb8;
+}
+
+.studio-item.on {
+  box-shadow: inset 0 0 0 3px #f08a2c;
+}
+
+.studio-item span {
+  display: grid;
+  min-width: 0;
+}
+
+.studio-item b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 14px;
+}
+
+.studio-item small {
+  font-size: 11.5px;
+  color: #9a7a5a;
+}
+
+.studio-thumb {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  background: #e8d2a8 center / cover;
+}
+
+.studio-work {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+
+.studio-previews {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.studio-previews figure {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: #8a6a4a;
+}
+
+.studio-canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  height: auto;
+  border-radius: 12px;
+  background: #e8d2a8;
+  box-shadow: 0 0 0 3px #fff, 0 4px 12px rgba(0, 0, 0, 0.2);
+}
+
+.studio-board {
+  overflow: hidden;
+}
+
+.studio-board svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.studio-photo {
+  object-fit: contain;
+  background: #3a2a1a;
+}
+
+.studio-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.studio-stats span:empty {
+  display: none;
+}
+
+.studio-stats span {
+  padding: 4px 10px;
+  border-radius: 99px;
+  font-size: 12.5px;
+  font-weight: 700;
+  background: #fff;
+  box-shadow: inset 0 0 0 2px #f0dcb8;
+}
+
+.studio-stats .ok {
+  color: #1f6b22;
+  background: #d9f3cc;
+  box-shadow: none;
+}
+
+.studio-stats .warn {
+  color: #a02c22;
+  background: #ffe0d8;
+  box-shadow: none;
+}
+
+.studio-controls,
+.studio-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px 16px;
+  padding: 14px;
+  border-radius: 16px;
+  background: #fffaf0;
+  box-shadow: inset 0 0 0 2px #f0dcb8;
+}
+
+.studio-meta label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #8a6a4a;
+}
+
+.studio-wide {
+  grid-column: 1 / -1;
+}
+
+.studio-check {
+  display: flex !important;
+  align-items: center;
+  gap: 8px;
+  grid-column: 1 / -1;
+}
+
+.studio-check input {
+  width: 18px;
+  height: 18px;
+  accent-color: #f08a2c;
+}
+
+.studio-rights,
+.studio-hint {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #6a5a3a;
+}
+
+.studio-hint {
+  color: #a02c22;
+}
+
+.studio-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 10px;
+  padding-bottom: 8px;
+}
+
+.studio .toast {
+  position: fixed;
+  bottom: 24px;
+}
+
+/* ---------- featured Daily Puzzle (player photos) ---------- */
+
+.daily-featured-badge {
+  position: absolute;
+  top: -4px;
+  left: -6px;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #fff;
+  background: linear-gradient(180deg, #ff8a6a, #e5483d);
+  box-shadow: 0 0 0 2px #fff;
+}
+
+.daily-stop.is-featured .daily-stop-photo {
+  box-shadow: 0 0 0 3px #e5483d, 0 4px 8px rgba(0, 0, 0, 0.2);
+}
+
+.postcard-streak {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #8a5a00;
+}
+
+.status-featured {
+  color: #fff;
+  background: linear-gradient(180deg, #ff8a6a, #e5483d);
+}
+
+/* Neighbors' Postcards album (Iowa Map tab) */
+.neighbors {
+  margin: 0 12px 16px;
+  padding: 12px 0 12px 12px;
+  border-radius: 20px;
+  background: #fffaf0;
+  box-shadow: 0 0 0 4px #e8d2a8, 0 8px 18px rgba(0, 0, 0, 0.3);
+}
+
+.neighbors-head {
+  display: grid;
+  gap: 2px;
+  padding-right: 12px;
+  margin-bottom: 10px;
+}
+
+.neighbors-head h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 18px;
+  color: #e5483d;
+}
+
+.neighbors-head small {
+  font-size: 12px;
+  font-weight: 600;
+  color: #9a7a5a;
+}
+
+.neighbors-row {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  padding: 4px 12px 6px 4px;
+  scroll-snap-type: x mandatory;
+}
+
+.neighbor-card {
+  flex: none;
+  width: 132px;
+  display: grid;
+  gap: 3px;
+  padding: 6px 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  color: #5a3a20;
+  background: #fff;
+  box-shadow: 0 3px 8px rgba(80, 40, 0, 0.22);
+  transform: rotate(-1.5deg);
+  scroll-snap-align: start;
+}
+
+.neighbor-card:nth-child(even) {
+  transform: rotate(1.5deg);
+}
+
+.neighbor-photo {
+  position: relative;
+  height: 88px;
+  border-radius: 4px;
+  background: #e8d2a8 center / cover;
+}
+
+.neighbor-check {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #fff;
+  background: #3fb03a;
+  box-shadow: 0 0 0 2px #fff;
+}
+
+.neighbor-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.neighbor-meta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  font-weight: 600;
+  color: #9a7a5a;
+}
+
+/* Studio: admin sign-in, feature panel, schedule */
+.studio-auth {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.studio-auth input {
+  width: 150px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.studio-feature,
+.studio-schedule {
+  padding: 14px;
+  border-radius: 16px;
+  background: #fff3ef;
+  box-shadow: inset 0 0 0 2px #f5c2b5;
+}
+
+.studio-feature h3,
+.studio-schedule h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 15px;
+  color: #c43a2e;
+}
+
+.studio-feature p {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.studio-feature-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
+
+.studio-feature-row label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #8a6a4a;
+}
+
+.studio-feature-row input {
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 14px;
+  box-shadow: inset 0 0 0 2px #f0dcb8;
+}
+
+.studio-feature-credit {
+  flex: 1;
+  min-width: 180px;
+}
+
+.studio-schedule {
+  margin-top: 10px;
+}
+
+.studio-schedule-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid #f5d5cb;
+}
+
+.studio-schedule-row span {
+  display: grid;
+  min-width: 0;
+}
+
+.studio-schedule-row b {
+  font-size: 13px;
+}
+
+.studio-schedule-row small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11.5px;
+  color: #9a7a5a;
+}
+
+.studio-schedule-row button {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  color: #c43a2e;
+  background: #ffe0d8;
+}
+
+/* ---------- Diesel (lives) ---------- */
+
+.diesel-pill {
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 14px 0 2px;
+  border: 0;
+  border-radius: 99px;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  cursor: pointer;
+  background: rgba(30, 40, 70, 0.55);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.25);
+}
+
+.diesel-pill .diesel-can {
+  margin: -6px 0 -4px -4px;
+  filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.3));
+}
+
+.diesel-pill.is-empty b {
+  color: #ffd9a0;
+}
+
+.diesel-pill-infinite {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+}
+
+.diesel-pill-infinite svg:last-child {
+  position: absolute;
+  top: 15px;
+  color: #7a4a00;
+}
+
+.home-top .coin-pill {
+  padding-right: 14px;
+}
+
+/* Overlays that App renders on the Home screen (Fuel Stop, test ads) pin to the viewport. */
+.phone-home > .overlay,
+.phone-home > .test-ad {
+  position: fixed;
+}
+
+/* The Fuel Stop opens on top of the fail screens too. */
+.diesel-overlay {
+  z-index: 45;
+}
+
+.diesel-badge {
+  background: linear-gradient(180deg, #ffd85a, #f0a516);
+  box-shadow: 0 4px 0 #b06f00, 0 0 0 5px #fffaf0;
+}
+
+.diesel-tank {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin: 14px 0 4px;
+}
+
+.diesel-status {
+  display: grid;
+  gap: 2px;
+  margin: 8px 0 16px;
+}
+
+.diesel-status b {
+  font-variant-numeric: tabular-nums;
+  color: #b06f00;
+}
+
+.diesel-status small {
+  font-size: 12px;
+  font-weight: 600;
+  color: #9a7a5a;
+}
+
+.diesel-note {
+  margin: 14px 0 0;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: #9a7a5a;
+}
+
+.failed-diesel {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 auto 14px;
+  padding: 4px 14px 4px 8px;
+  border-radius: 99px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #7a4a00;
+  background: #fff1c2;
+  box-shadow: inset 0 0 0 2px #f2c14e;
+}
+
+.failed-diesel.is-empty {
+  color: #a02c22;
+  background: #ffe0d8;
+  box-shadow: inset 0 0 0 2px #f5b5a8;
+}
+
+.rescue-diesel .diesel-can {
+  margin: -4px 0;
+}
+
+.leave-sub {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: left;
+}

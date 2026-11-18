@@ -1,0 +1,351 @@
+import type { ScheduleInput, FeaturedPuzzle } from '../../featured';
+import type { ArtFile } from '../../levels';
+import type { StudioSettings } from '../../photoToLevel';
+import {
+  FEATURED_STORE,
+  SUBMISSIONS_STORE,
+  withStore,
+  type NewPhotoSubmission,
+  type PhotoSubmission,
+  type SubmissionStatus,
+} from '../../submissions';
+import { dataUrlToBlob, withTimeout } from '../../supabase';
+import { getAdminSupabase, isAdminDevSandboxActive } from '../supabaseAdmin';
+import { recordSandboxAudit } from './adminAudit';
+
+interface SubmissionRow {
+  id: string;
+  created_at: string;
+  status: SubmissionStatus;
+  title: string;
+  county: string;
+  town: string;
+  story: string;
+  credit: string;
+  photo_path: string;
+  width: number;
+  height: number;
+  focus_x: number;
+  focus_y: number;
+  zoom: number;
+  review_note: string | null;
+  studio: StudioSettings | null;
+  slug: string | null;
+  featured_on: string | null;
+}
+
+interface FeaturedRow {
+  day: string;
+  title: string;
+  town: string;
+  county: string;
+  story: string;
+  credit: string;
+  art: ArtFile;
+  settings: StudioSettings;
+  seed: number;
+  photo_path: string;
+  submission_id: string | null;
+  sponsor_id?: string | null;
+  sponsorship_id?: string | null;
+  sponsor_name?: string | null;
+  sponsor_tagline?: string | null;
+  sponsor_url?: string | null;
+  sponsor_logo_url?: string | null;
+}
+
+const newUuid = () =>
+  typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (char) => {
+        const random = (Math.random() * 16) | 0;
+        return (char === 'x' ? random : (random & 0x3) | 0x8).toString(16);
+      });
+
+export async function listAdminSubmissions(): Promise<PhotoSubmission[]> {
+  if (isAdminDevSandboxActive()) {
+    const all = await withStore<PhotoSubmission[]>(SUBMISSIONS_STORE, 'readonly', (store) => store.getAll());
+    return all.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  const sb = getAdminSupabase();
+  const { data, error } = await withTimeout(
+    sb.from('submissions').select('*').order('created_at', { ascending: false }).limit(250),
+  );
+  if (error) throw new Error(error.message);
+  const rows = (data ?? []) as SubmissionRow[];
+  const signed = rows.length
+    ? await sb.storage.from('submissions').createSignedUrls(
+        rows.map((r) => r.photo_path),
+        60 * 60,
+      )
+    : { data: [] };
+  const urls = new Map((signed.data ?? []).map((entry) => [entry.path, entry.signedUrl]));
+  return rows.map((row) => ({
+    id: row.id,
+    createdAt: row.created_at,
+    status: row.status,
+    synced: true,
+    photo: urls.get(row.photo_path) ?? '',
+    width: row.width,
+    height: row.height,
+    focusX: row.focus_x,
+    focusY: row.focus_y,
+    zoom: row.zoom,
+    title: row.title,
+    county: row.county,
+    town: row.town,
+    story: row.story,
+    credit: row.credit,
+    rightsConfirmed: true,
+    reviewNote: row.review_note ?? undefined,
+    studio: row.studio ?? undefined,
+    slug: row.slug ?? undefined,
+    featuredOn: row.featured_on ?? undefined,
+  }));
+}
+
+export async function submitAdminStudioPhoto(input: NewPhotoSubmission): Promise<PhotoSubmission> {
+  const id = newUuid();
+  if (isAdminDevSandboxActive()) {
+    const record: PhotoSubmission = {
+      ...input,
+      id,
+      createdAt: new Date().toISOString(),
+      status: 'pending',
+      synced: false,
+    };
+    await withStore(SUBMISSIONS_STORE, 'readwrite', (store) => store.put(record));
+    recordSandboxAudit('submission.studio_import', 'submission', id, { county: input.county });
+    return record;
+  }
+
+  const sb = getAdminSupabase();
+  const path = `pending/${id}.jpg`;
+  const stored = await withTimeout(
+    sb.storage.from('submissions').upload(path, dataUrlToBlob(input.photo), { contentType: 'image/jpeg' }),
+    20_000,
+  );
+  if (stored.error) throw new Error(stored.error.message);
+  const { error } = await withTimeout(
+    sb.from('submissions').insert({
+      id,
+      title: input.title.length >= 3 ? input.title : 'Iowa photo',
+      county: input.county || 'Unknown',
+      town: input.town,
+      story: input.story,
+      credit: input.credit || 'Studio',
+      rights_confirmed: true,
+      photo_path: path,
+      width: input.width,
+      height: input.height,
+      focus_x: input.focusX,
+      focus_y: input.focusY,
+      zoom: input.zoom,
+    }),
+  );
+  if (error) {
+    await sb.storage.from('submissions').remove([path]).catch(() => undefined);
+    throw new Error(error.message);
+  }
+  const all = await listAdminSubmissions();
+  const created = all.find((item) => item.id === id);
+  if (!created) throw new Error('The photo was uploaded but could not be read back.');
+  return created;
+}
+
+export async function updateAdminSubmission(
+  id: string,
+  patch: Partial<Omit<PhotoSubmission, 'id'>>,
+): Promise<PhotoSubmission> {
+  if (isAdminDevSandboxActive()) {
+    const existing = await withStore<PhotoSubmission | undefined>(SUBMISSIONS_STORE, 'readonly', (store) =>
+      store.get(id),
+    );
+    if (!existing) throw new Error('That submission no longer exists.');
+    const next: PhotoSubmission = { ...existing, ...patch, id };
+    await withStore(SUBMISSIONS_STORE, 'readwrite', (store) => store.put(next));
+    recordSandboxAudit('submission.update', 'submission', id, {
+      status: next.status,
+      county: next.county,
+    });
+    return next;
+  }
+
+  const sb = getAdminSupabase();
+  const columns: Record<string, unknown> = {};
+  if (patch.status !== undefined) columns.status = patch.status;
+  if (patch.reviewNote !== undefined) columns.review_note = patch.reviewNote;
+  if (patch.studio !== undefined) columns.studio = patch.studio;
+  if (patch.slug !== undefined) columns.slug = patch.slug;
+  if (patch.title !== undefined) columns.title = patch.title;
+  if (patch.county !== undefined) columns.county = patch.county;
+  if (patch.town !== undefined) columns.town = patch.town;
+  if (patch.story !== undefined) columns.story = patch.story;
+  if (patch.credit !== undefined) columns.credit = patch.credit;
+  if (patch.featuredOn !== undefined) columns.featured_on = patch.featuredOn || null;
+  const { error } = await withTimeout(sb.from('submissions').update(columns).eq('id', id));
+  if (error) throw new Error(error.message);
+  const all = await listAdminSubmissions();
+  const updated = all.find((item) => item.id === id);
+  if (!updated) throw new Error('That submission no longer exists.');
+  return updated;
+}
+
+export async function reviewAdminSubmission(id: string, status: SubmissionStatus): Promise<PhotoSubmission> {
+  return updateAdminSubmission(id, { status });
+}
+
+export async function deleteAdminSubmission(id: string): Promise<void> {
+  if (isAdminDevSandboxActive()) {
+    await withStore(SUBMISSIONS_STORE, 'readwrite', (store) => store.delete(id));
+    recordSandboxAudit('submission.delete', 'submission', id, {});
+    return;
+  }
+
+  const sb = getAdminSupabase();
+  const { data } = await withTimeout(sb.from('submissions').select('photo_path').eq('id', id).maybeSingle());
+  const photoPath = (data as { photo_path?: string } | null)?.photo_path;
+  if (photoPath) {
+    await sb.storage.from('submissions').remove([photoPath]);
+  }
+  const { error } = await withTimeout(sb.from('submissions').delete().eq('id', id));
+  if (error) throw new Error(error.message);
+}
+
+export async function listScheduledFeaturedDays(fromDay: string): Promise<string[]> {
+  if (isAdminDevSandboxActive()) {
+    const all = await withStore<FeaturedPuzzle[]>(FEATURED_STORE, 'readonly', (store) => store.getAll());
+    return all
+      .map((item) => item.day)
+      .filter((day) => day >= fromDay)
+      .sort();
+  }
+
+  const sb = getAdminSupabase();
+  const { data, error } = await withTimeout(
+    sb.from('featured_puzzles').select('day').gte('day', fromDay).order('day', { ascending: true }),
+  );
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as { day: string }[]).map((row) => row.day);
+}
+
+export async function listScheduledFeaturedPuzzles(fromDay?: string): Promise<FeaturedPuzzle[]> {
+  if (isAdminDevSandboxActive()) {
+    const all = await withStore<FeaturedPuzzle[]>(FEATURED_STORE, 'readonly', (store) => store.getAll());
+    return all
+      .filter((item) => (!fromDay ? true : item.day >= fromDay))
+      .sort((a, b) => a.day.localeCompare(b.day));
+  }
+
+  const sb = getAdminSupabase();
+  let query = sb.from('featured_puzzles').select('*').order('day', { ascending: true }).limit(120);
+  if (fromDay) query = query.gte('day', fromDay);
+  const { data, error } = await withTimeout(query);
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as FeaturedRow[]).map((row) => ({
+    day: row.day,
+    title: row.title,
+    town: row.town,
+    county: row.county,
+    story: row.story,
+    credit: row.credit,
+    art: row.art,
+    settings: row.settings,
+    seed: row.seed,
+    photo: sb.storage.from('featured').getPublicUrl(row.photo_path).data.publicUrl,
+    submissionId: row.submission_id ?? undefined,
+    sponsorId: row.sponsor_id ?? undefined,
+    sponsorshipId: row.sponsorship_id ?? undefined,
+    sponsorName: row.sponsor_name ?? undefined,
+    sponsorTagline: row.sponsor_tagline ?? undefined,
+    sponsorUrl: row.sponsor_url ?? undefined,
+    sponsorLogoUrl: row.sponsor_logo_url ?? undefined,
+  }));
+}
+
+export async function scheduleAdminFeaturedPuzzle({ photoData, ...puzzle }: ScheduleInput): Promise<FeaturedPuzzle> {
+  if (isAdminDevSandboxActive()) {
+    const saved: FeaturedPuzzle = { ...puzzle, photo: photoData };
+    await withStore(FEATURED_STORE, 'readwrite', (store) => store.put(saved));
+    if (puzzle.submissionId) {
+      await reviewAdminSubmission(puzzle.submissionId, 'approved');
+    }
+    recordSandboxAudit('featured_puzzle.schedule', 'featured_puzzle', puzzle.day, {
+      county: puzzle.county,
+      sponsored: Boolean(puzzle.sponsorId || puzzle.sponsorshipId),
+    });
+    return saved;
+  }
+
+  const sb = getAdminSupabase();
+  const path = `${puzzle.day}-${Math.random().toString(36).slice(2, 10)}.jpg`;
+  const upload = await sb.storage
+    .from('featured')
+    .upload(path, dataUrlToBlob(photoData), { contentType: 'image/jpeg' });
+  if (upload.error) throw new Error(upload.error.message);
+
+  try {
+    const { data, error } = await withTimeout(
+      sb.rpc('admin_schedule_featured_puzzle', {
+        p_day: puzzle.day,
+        p_title: puzzle.title,
+        p_town: puzzle.town,
+        p_county: puzzle.county,
+        p_story: puzzle.story,
+        p_credit: puzzle.credit,
+        p_art: puzzle.art,
+        p_settings: puzzle.settings,
+        p_seed: puzzle.seed,
+        p_photo_path: path,
+        p_submission_id: puzzle.submissionId ?? null,
+        p_studio: puzzle.settings,
+        p_slug: null,
+        p_sponsor_id: puzzle.sponsorId ?? null,
+        p_sponsor_story_blurb: puzzle.story || null,
+      }),
+    );
+    if (error) throw new Error(error.message);
+    const result = (data ?? {}) as { previousPhotoPath?: string | null; sponsorshipId?: string | null };
+    if (result.previousPhotoPath && result.previousPhotoPath !== path) {
+      await sb.storage.from('featured').remove([result.previousPhotoPath]).catch(() => undefined);
+    }
+    return {
+      ...puzzle,
+      sponsorshipId: result.sponsorshipId ?? puzzle.sponsorshipId,
+      photo: sb.storage.from('featured').getPublicUrl(path).data.publicUrl,
+    };
+  } catch (err) {
+    // Clean up newly uploaded blob so failed RPC transactions never leave orphaned objects.
+    await sb.storage.from('featured').remove([path]).catch(() => undefined);
+    throw err;
+  }
+}
+
+export async function unscheduleAdminFeaturedPuzzle(day: string): Promise<void> {
+  if (isAdminDevSandboxActive()) {
+    await withStore(FEATURED_STORE, 'readwrite', (store) => store.delete(day));
+    recordSandboxAudit('featured_puzzle.unschedule', 'featured_puzzle', day, {});
+    return;
+  }
+
+  const sb = getAdminSupabase();
+  const { data, error } = await withTimeout(
+    sb.rpc('admin_unschedule_featured_puzzle', { p_day: day }),
+  );
+  if (error) throw new Error(error.message);
+  const res = (data ?? {}) as { removedPhotoPath?: string | null };
+  if (res.removedPhotoPath) {
+    await sb.storage.from('featured').remove([res.removedPhotoPath]).catch(() => undefined);
+  }
+}
+
+export {
+  listAdminSubmissions as adminListSubmissions,
+  submitAdminStudioPhoto as adminImportPhotoSubmission,
+  updateAdminSubmission as adminUpdateSubmission,
+  deleteAdminSubmission as adminDeleteSubmission,
+  listScheduledFeaturedPuzzles as adminListScheduledFeatured,
+  scheduleAdminFeaturedPuzzle as adminScheduleFeaturedPuzzle,
+  unscheduleAdminFeaturedPuzzle as adminUnscheduleFeaturedPuzzle,
+};

@@ -1,0 +1,1058 @@
+/*
+ * Sponsored Prize Leaderboards, Join-the-Leaderboard enrollment, Official Prize Rules, and Winner Claim sheets.
+ *
+ * Strictly purchase-neutral: ranks on counted Pop Cans (up to 1,000/day from gameplay; county & approved/featured
+ * photo milestones exempt). Coins and real-money items never grant Pop Cans or speed up daily caps.
+ */
+import { useEffect, useRef, useState } from 'react';
+import {
+  Award,
+  Check,
+  Edit3,
+  Gift,
+  HelpCircle,
+  Lock,
+  MapPin,
+  RefreshCw,
+  ScrollText,
+  Sparkles,
+  Star,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import { APP_NAME } from './brand';
+import { useNow } from './diesel';
+import { LEVELS } from './game';
+import {
+  leaderboardService,
+  type LeaderboardSnapshot,
+  type PrizeAward,
+  type SponsorPrize,
+  type WinnersWallEntry,
+} from './leaderboard';
+import { OffersModal } from './OffersModal';
+import { PopCan } from './PopCan';
+import { SponsorLockup, useLiveSponsors } from './SponsorLockup';
+import { resolvePrizePresenter, type SponsorshipFlight } from './sponsors';
+import {
+  currentLevelId,
+  iowaRankTitle,
+  periodTally,
+  settleXpPeriods,
+  totalStars,
+  type LeaderboardProfile,
+  type Progress,
+} from './progress';
+import { IOWA_COUNTIES } from './SubmitPhotoModal';
+import {
+  DAILY_COUNTED_CAP,
+  formatPeriodCountdown,
+  RANK_TIERS,
+  rankForPopCans,
+  suggestIowaHandle,
+  validateHandle,
+  type LeaderboardPeriod,
+  type LeaderboardScope,
+} from './xp';
+
+export const LEADERBOARD_UNLOCK = 10;
+
+function MiniTractorAvatar() {
+  return (
+    <svg viewBox="0 0 40 40" aria-hidden="true">
+      <rect x="6" y="18" width="26" height="10" rx="3" fill="#43a94f" />
+      <rect x="8" y="8" width="12" height="13" rx="2" fill="#2e8b3e" />
+      <rect x="10" y="11" width="8" height="6" rx="1" fill="#bfe8ff" />
+      <circle cx="13" cy="29" r="7" fill="#26282c" />
+      <circle cx="13" cy="29" r="3" fill="#ffd23f" />
+      <circle cx="29" cy="31" r="4.5" fill="#26282c" />
+      <circle cx="29" cy="31" r="2" fill="#ffd23f" />
+    </svg>
+  );
+}
+
+function shortCounty(county: string): string {
+  if (!county || county === 'Outside Iowa') return 'Outside IA';
+  return county.replace(/ County$/i, '');
+}
+
+/* ---------- Pop Cans Visual Guide + Official Prize Rules Sheet ---------- */
+
+const EARNING_GUIDE: ReadonlyArray<{ source: string; detail: string; amount: string; exempt?: boolean }> = [
+  { source: 'First-time level clear', detail: 'Every new road-trip puzzle', amount: '+100' },
+  { source: '3★ Clean Harvest bonus', detail: 'No boosters used (or upgrading 2★ → 3★)', amount: '+50' },
+  { source: 'Daily Puzzle', detail: '+10 per streak day (up to +70)', amount: '+150–220' },
+  { source: "Neighbor's Postcard", detail: 'Featured community photo puzzle', amount: '+100' },
+  { source: 'County Complete', detail: 'Finishing every stop in a county', amount: '+300', exempt: true },
+  { source: 'Your Iowa Photo chosen', detail: 'Approved (+250) or Featured (+750 total)', amount: '+250 / +750', exempt: true },
+  { source: 'Replaying cleared levels', detail: 'By difficulty · halves with boosters or repeats', amount: '+10–40' },
+  { source: 'Optional reward video', detail: 'Fuel Stop, booster, or slot rescue (max 5/day)', amount: '+10' },
+];
+
+export function OfficialRulesModal({
+  prize,
+  currentPopCans = 0,
+  initialTab = 'guide',
+  onClose,
+}: {
+  prize?: SponsorPrize | null;
+  currentPopCans?: number;
+  initialTab?: 'guide' | 'rules';
+  onClose: () => void;
+}) {
+  const [tab, setTab] = useState<'guide' | 'rules'>(initialTab);
+  const currentRank = rankForPopCans(currentPopCans);
+
+  return (
+    <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="rules-modal-title" onClick={onClose}>
+      <div className="settings-sheet rules-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="settings-head">
+          <h2 id="rules-modal-title">{tab === 'guide' ? 'Pop Cans & Prizes' : 'Official Prize Rules'}</h2>
+          <button className="sheet-close" onClick={onClose} aria-label="Close">
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="seg-row seg-small guide-tabs">
+          <button type="button" className={tab === 'guide' ? 'on' : ''} onClick={() => setTab('guide')}>
+            How It Works
+          </button>
+          <button type="button" className={tab === 'rules' ? 'on' : ''} onClick={() => setTab('rules')}>
+            Official Rules
+          </button>
+        </div>
+
+        {tab === 'guide' ? (
+          <div className="guide-scroll">
+            <div className="guide-hero">
+              <PopCan size={34} />
+              <div>
+                <b>Save up Pop Cans as you play!</b>
+                <span>
+                  Inspired by Iowa&apos;s 5¢ can deposit tradition — Pop Cans are your free puzzle XP. You never spend
+                  them, and nobody can buy them.
+                </span>
+              </div>
+            </div>
+
+            <h3 className="guide-heading">How You Earn Pop Cans</h3>
+            <div className="guide-earn-list">
+              {EARNING_GUIDE.map((row) => (
+                <div key={row.source} className="guide-earn-row">
+                  <div>
+                    <b>{row.source}</b>
+                    <small>
+                      {row.detail}
+                      {row.exempt ? ' · Bonus above daily cap!' : ''}
+                    </small>
+                  </div>
+                  <span className="guide-earn-amt">
+                    <PopCan size={13} /> {row.amount}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="guide-callout">
+              <b>Why is there a {DAILY_COUNTED_CAP.toLocaleString()}/day Prize Board cap?</b>
+              <p>
+                Up to <b>{DAILY_COUNTED_CAP.toLocaleString()} gameplay Pop Cans a day</b> count toward Weekly, Monthly,
+                and Year-End Prize Boards (one-time county &amp; photo milestones always count on top). That keeps
+                every board fair — steady daily puzzle play wins, never buying coins or diesel!
+              </p>
+            </div>
+
+            <div className="guide-callout guide-callout-gold">
+              <b>Real Iowa Sponsor Prizes (Level {LEADERBOARD_UNLOCK}+)</b>
+              <p>
+                Local sponsors present Weekly, Monthly, and Year-End prizes on the <b>Prize Board (Iowa 18+)</b>.
+                Verified #1 finishers get 14 days in-app to enter an Iowa shipping address. Players anywhere (13+) can
+                climb the <b>Everyone</b> board and unlock all 8 Iowa Rank titles!
+              </p>
+            </div>
+
+            <h3 className="guide-heading">Iowa Rank Titles (Lifetime Pop Cans)</h3>
+            <div className="guide-ranks-grid">
+              {RANK_TIERS.map((tier, idx) => {
+                const reached = currentPopCans >= tier.minPopCans;
+                const isCurrent = idx === currentRank.index;
+                return (
+                  <div
+                    key={tier.title}
+                    className={`guide-rank-chip ${reached ? 'is-reached' : ''} ${isCurrent ? 'is-current' : ''}`}
+                  >
+                    <span>
+                      {reached ? '✓ ' : ''}
+                      <b>{tier.title}</b>
+                    </span>
+                    <small>{tier.minPopCans.toLocaleString()}</small>
+                  </div>
+                );
+              })}
+            </div>
+
+            <button type="button" className="link-button guide-rules-jump" onClick={() => setTab('rules')}>
+              <ScrollText size={14} /> Read Full Official Contest Rules
+            </button>
+          </div>
+        ) : (
+          <div className="settings-text rules-scroll">
+            <p>
+              <b>No Purchase Necessary.</b> {APP_NAME} is free to play. Coins, boosters, and other purchasable items
+              never grant Pop Cans, raise the daily cap, or provide a ranking advantage. Clean 3★ puzzle clears require
+              zero boosters and earn bonus Pop Cans.
+            </p>
+            {prize && (
+              <p className="rules-highlight">
+                <b>Current Featured Prize:</b> {prize.title} · Presented by <b>{prize.sponsorName}</b> (Approximate
+                Retail Value: ${prize.arvUsd.toFixed(0)} USD).
+              </p>
+            )}
+            <p>
+              <b>Eligibility:</b> Anyone age 13 or older may create a handle and appear on the Everyone board.
+              Sponsored physical &amp; local prizes on the <b>Prize Board (Iowa 18+)</b> are open exclusively to legal
+              residents of the State of Iowa who are 18 years of age or older at the close of the applicable period.
+              Officers, employees, and immediate household members of the {APP_NAME} team or of the participating
+              sponsor funding that period&apos;s prize are not eligible to win that period&apos;s prize. Prizes are
+              awarded to the highest-ranked eligible verified player.
+            </p>
+            <p>
+              <b>Periods (Central Time — America/Chicago):</b>
+              <br />• <b>Weekly:</b> Mondays 12:00 AM CT through Sundays 11:59:59 PM CT.
+              <br />• <b>Monthly:</b> 1st day of the month 12:00 AM CT through last day 11:59:59 PM CT.
+              <br />• <b>Year-End Grand Prize:</b> January 1 12:00 AM CT through December 31 11:59:59 PM CT.
+            </p>
+            <p>
+              <b>How Pop Cans Count:</b> First-time level clears (100), 3★ Clean Harvest bonus (+50), replays (10–40 by
+              difficulty, halved if a booster is used and halved on same-day repeats), Daily Puzzle (150 + streak
+              bonus), Neighbors&apos; Postcards (100), and verified rewarded videos (10, max 5/day) count up to{' '}
+              <b>{DAILY_COUNTED_CAP.toLocaleString()} Pop Cans per day</b> toward Prize Boards. One-time County
+              Complete (+300) and curated player photo milestones (250 approved / 750 featured) count in full above the
+              daily cap. Pop Cans have no cash or redemption value and cannot be transferred.
+            </p>
+            <p>
+              <b>Tie-Breakers:</b> Ties break in order by (1) most 3★ clears during the period, (2) most distinct
+              Central Time play days during the period, and (3) earliest server timestamp reaching the tied score.
+            </p>
+            <p>
+              <b>Verification &amp; 14-Day Claim Window:</b> Within 48–72 hours after each period closes, top
+              finishers&apos; puzzle logs undergo automated replay verification. Automated scripts, tampered clients, or
+              unverifiable clears are disqualified. Verified winners receive an in-app claim notice and have{' '}
+              <b>14 days</b> to confirm an Iowa mailing address and age/residency eligibility, after which unclaimed
+              prizes pass to the next eligible runner-up. Cumulative annual prizes of $600+ require standard IRS Form
+              W-9 / 1099 reporting.
+            </p>
+            <p className="rules-disclaimer">
+              <b>Sponsor Role &amp; Fulfillment:</b> Prizes and in-store Neighbor Perks are donated by participating
+              Iowa sponsors (always marked &ldquo;Sponsored&rdquo; or &ldquo;Presented by&rdquo;) and shipped by the{' '}
+              {APP_NAME} team after verification. Participating sponsors do not administer the leaderboard, verify
+              gameplay, or select winners, and never receive player shipping addresses unless explicitly disclosed for a
+              specific prize. Google LLC is not a sponsor of, affiliated with, or responsible for conducting these
+              promotions.
+            </p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Join / Edit Leaderboard Profile Sheet ---------- */
+
+function JoinLeaderboardModal({
+  progress,
+  onSaved,
+  onOpenRules,
+  onClose,
+}: {
+  progress: Progress;
+  onSaved: (profile: LeaderboardProfile) => void;
+  onOpenRules: () => void;
+  onClose: () => void;
+}) {
+  const existing = progress.leaderboardProfile;
+  const [handle, setHandle] = useState(() => existing?.handle ?? suggestIowaHandle());
+  const [county, setCounty] = useState(() => existing?.homeCounty ?? 'Polk County');
+  const [age13, setAge13] = useState<boolean>(() => existing?.age13Confirmed ?? true);
+  const [iowa18, setIowa18] = useState<boolean>(() => existing?.prizeEligibleIowa18 ?? false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const inIowa = county !== 'Outside Iowa';
+  const validation = validateHandle(handle);
+
+  const submit = async () => {
+    setError(null);
+    if (!age13) {
+      setError('Under 13? Close this card — your Pop Cans and rank titles stay safely on your device.');
+      return;
+    }
+    if (!validation.ok) {
+      setError(validation.reason);
+      return;
+    }
+    setBusy(true);
+    try {
+      const saved = await leaderboardService().joinOrUpdateProfile(
+        {
+          handle: validation.handle,
+          homeCounty: county,
+          age13Confirmed: age13,
+          prizeEligibleIowa18: inIowa && iowa18,
+        },
+        progress,
+      );
+      onSaved(saved);
+      onClose();
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : 'Could not save your profile right now.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="join-board-title">
+      <div className="settings-sheet join-board-sheet">
+        <div className="settings-head">
+          <h2 id="join-board-title">{existing ? 'Leaderboard Profile' : 'Join the Leaderboard'}</h2>
+          <button className="sheet-close" onClick={onClose} aria-label="Close">
+            <X size={18} />
+          </button>
+        </div>
+
+        <p className="join-intro">
+          Collect <b>Pop Cans</b> as you clear puzzles and climb your county&apos;s standings. No account password or
+          purchase needed!
+        </p>
+
+        <label className="join-field">
+          <span>Neighbor Handle</span>
+          <div className="join-handle-row">
+            <input
+              type="text"
+              maxLength={20}
+              value={handle}
+              onChange={(e) => {
+                setHandle(e.target.value);
+                setError(null);
+              }}
+              placeholder="CornFedFox42"
+            />
+            <button
+              type="button"
+              className="join-reroll"
+              onClick={() => {
+                setHandle(suggestIowaHandle());
+                setError(null);
+              }}
+              aria-label="Suggest another Iowa handle"
+              title="Roll another name"
+            >
+              <RefreshCw size={16} />
+            </button>
+          </div>
+          {!validation.ok && handle.trim().length > 0 && <small className="join-warn">{validation.reason}</small>}
+        </label>
+
+        <label className="join-field">
+          <span>Home County</span>
+          <select
+            value={county}
+            onChange={(e) => {
+              const next = e.target.value;
+              setCounty(next);
+              if (next === 'Outside Iowa') setIowa18(false);
+            }}
+          >
+            {IOWA_COUNTIES.map((name) => {
+              const full = name.endsWith('County') ? name : `${name} County`;
+              return (
+                <option key={full} value={full}>
+                  {full}
+                </option>
+              );
+            })}
+            <option value="Outside Iowa">Outside Iowa (Everyone board)</option>
+          </select>
+        </label>
+
+        <label className="join-check">
+          <input type="checkbox" checked={age13} onChange={(e) => setAge13(e.target.checked)} />
+          <span>I am 13 years of age or older. (Under 13 plays offline with local rank titles only.)</span>
+        </label>
+
+        <label className={`join-check ${!inIowa ? 'is-disabled' : ''}`}>
+          <input
+            type="checkbox"
+            disabled={!inIowa}
+            checked={inIowa && iowa18}
+            onChange={(e) => setIowa18(e.target.checked)}
+          />
+          <span>
+            I am <b>18+ and live in Iowa</b> — include me on the Sponsored Prize Board.
+          </span>
+        </label>
+
+        {error && <p className="join-error">{error}</p>}
+
+        <div className="sheet-actions">
+          <button className="chunky chunky-green" disabled={busy} onClick={() => void submit()}>
+            <Check size={18} /> {busy ? 'Saving…' : existing ? 'Save Profile' : 'Join Leaderboard'}
+          </button>
+          <button type="button" className="link-button" onClick={onOpenRules}>
+            <ScrollText size={14} /> View Official Prize Rules
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Winner Prize Claim Modal ---------- */
+
+function PrizeClaimModal({
+  award,
+  onClaimed,
+  onOpenRules,
+  onClose,
+}: {
+  award: PrizeAward;
+  onClaimed: (updated: PrizeAward) => void;
+  onOpenRules: () => void;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [line1, setLine1] = useState('');
+  const [line2, setLine2] = useState('');
+  const [city, setCity] = useState('');
+  const [zip, setZip] = useState('');
+  const [attested, setAttested] = useState(false);
+  const [showcaseOk, setShowcaseOk] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async () => {
+    setError(null);
+    if (!attested) {
+      setError('Please confirm the 18+ Iowa residency box below.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const updated = await leaderboardService().submitPrizeClaim({
+        awardId: award.id,
+        recipientName: name,
+        recipientEmail: email,
+        line1,
+        line2,
+        city,
+        state: 'IA',
+        zip,
+        attestedIowa18: true,
+        showcaseOk,
+      });
+      onClaimed({ ...award, ...updated, status: 'claimed', shippingCity: city.trim(), showcaseOk });
+      onClose();
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : 'Could not submit prize claim.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="claim-prize-title">
+      <div className="settings-sheet join-board-sheet">
+        <div className="settings-head">
+          <h2 id="claim-prize-title">Claim Your Prize!</h2>
+          <button className="sheet-close" onClick={onClose} aria-label="Close">
+            <X size={18} />
+          </button>
+        </div>
+        <p className="join-intro">
+          <b>{award.prizeTitle}</b> · Presented by {award.sponsorName}. Enter your Iowa mailing address within 14 days
+          so we can ship your prize!
+        </p>
+
+        <div className="claim-grid">
+          <label className="join-field">
+            <span>Full Name</span>
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Jane Miller" />
+          </label>
+          <label className="join-field">
+            <span>Email (for shipping updates &amp; recovery)</span>
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="jane@example.com" />
+          </label>
+          <label className="join-field">
+            <span>Iowa Street Address</span>
+            <input value={line1} onChange={(e) => setLine1(e.target.value)} placeholder="123 Court Ave" />
+          </label>
+          <label className="join-field">
+            <span>Apt / Route (optional)</span>
+            <input value={line2} onChange={(e) => setLine2(e.target.value)} placeholder="Apt 2B" />
+          </label>
+          <div className="claim-city-row">
+            <label className="join-field">
+              <span>Iowa City</span>
+              <input value={city} onChange={(e) => setCity(e.target.value)} placeholder="Winterset" />
+            </label>
+            <label className="join-field claim-state">
+              <span>State</span>
+              <input value="IA" readOnly />
+            </label>
+            <label className="join-field claim-zip">
+              <span>ZIP</span>
+              <input value={zip} maxLength={10} onChange={(e) => setZip(e.target.value)} placeholder="50273" />
+            </label>
+          </div>
+        </div>
+
+        <label className="join-check">
+          <input type="checkbox" checked={attested} onChange={(e) => setAttested(e.target.checked)} />
+          <span>
+            I certify that I am 18 or older, currently reside in Iowa, and agree to the Official Prize Rules.
+          </span>
+        </label>
+
+        <label className="join-check">
+          <input type="checkbox" checked={showcaseOk} onChange={(e) => setShowcaseOk(e.target.checked)} />
+          <span>
+            Optional: Celebrate my win on the <b>Winners Wall</b> using only my neighbor handle &amp; Iowa county (real
+            name and address are never shown).
+          </span>
+        </label>
+
+        {error && <p className="join-error">{error}</p>}
+
+        <div className="sheet-actions">
+          <button className="chunky chunky-green" disabled={busy} onClick={() => void submit()}>
+            <Gift size={18} /> {busy ? 'Submitting…' : 'Send Shipping Details'}
+          </button>
+          <button type="button" className="link-button" onClick={onOpenRules}>
+            <ScrollText size={14} /> Official Prize Rules
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Winners Wall ---------- */
+
+function WinnersWallSection({ winners }: { winners: WinnersWallEntry[] }) {
+  if (winners.length === 0) return null;
+  return (
+    <section className="winners-wall-card" aria-labelledby="winners-wall-heading">
+      <div className="winners-wall-head">
+        <h3 id="winners-wall-heading">
+          <Award size={15} /> Iowa Winners Wall
+        </h3>
+        <small>Opt-in verified winners</small>
+      </div>
+      <div className="winners-wall-list">
+        {winners.slice(0, 6).map((w) => (
+          <div key={w.id} className="winner-wall-row">
+            <div className="winner-wall-who">
+              <b>
+                {w.handle} · {shortCounty(w.homeCounty)} County
+              </b>
+              <small>
+                Won <b>{w.prizeTitle}</b> · Funded by {w.sponsorName}
+              </small>
+            </div>
+            <span className="winner-wall-period">
+              {w.periodKind === 'week' ? 'Weekly' : w.periodKind === 'month' ? 'Monthly' : 'Year-End'}
+            </span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/* ---------- Main Ranks Tab ---------- */
+
+export function RanksTab({
+  progress,
+  onProfileSaved,
+  onTap,
+}: {
+  progress: Progress;
+  onProfileSaved: (profile: LeaderboardProfile) => void;
+  onTap: () => void;
+}) {
+  const now = useNow(1000);
+  const settled = settleXpPeriods(progress, now);
+  const unlocked = settled.unlockedLevel >= LEADERBOARD_UNLOCK;
+  const sponsorBundle = useLiveSponsors();
+  const [period, setPeriod] = useState<LeaderboardPeriod>('week');
+  const [scope, setScope] = useState<LeaderboardScope>('prize');
+  const [snapshot, setSnapshot] = useState<LeaderboardSnapshot | null>(null);
+  const [awards, setAwards] = useState<PrizeAward[]>([]);
+  const [winnersWall, setWinnersWall] = useState<WinnersWallEntry[]>([]);
+  const [joinOpen, setJoinOpen] = useState(false);
+  const [offersOpen, setOffersOpen] = useState(false);
+  const [guideTab, setGuideTab] = useState<'guide' | 'rules' | null>(null);
+  const [claiming, setClaiming] = useState<PrizeAward | null>(null);
+  const autoPrompted = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void leaderboardService()
+      .fetchWinnersWall()
+      .then((items) => {
+        if (!cancelled) setWinnersWall(items);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [awards.length]);
+
+  useEffect(() => {
+    if (unlocked && !settled.leaderboardProfile && !autoPrompted.current) {
+      autoPrompted.current = true;
+      setJoinOpen(true);
+    }
+  }, [unlocked, settled.leaderboardProfile]);
+
+  useEffect(() => {
+    if (!unlocked) return undefined;
+    let cancelled = false;
+    void leaderboardService()
+      .fetchBoard(period, scope, settled)
+      .then((board) => {
+        if (cancelled) return;
+        setSnapshot(board);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [unlocked, period, scope, settled.popCans, settled.leaderboardProfile]);
+
+  useEffect(() => {
+    if (!unlocked || !settled.leaderboardProfile) return undefined;
+    let cancelled = false;
+    void leaderboardService()
+      .listMyAwards(settled)
+      .then((list) => {
+        if (!cancelled) setAwards(list);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [unlocked, settled.leaderboardProfile]);
+
+  const standing = rankForPopCans(settled.popCans);
+  const stars = totalStars(settled);
+  const myTally = periodTally(settled, period, now);
+  const todayCounted = snapshot?.todayCountedXp ?? settled.xpCountedToday;
+  const activeAward = awards.find((a) =>
+    ['pending_review', 'notified', 'claimed', 'shipped'].includes(a.status),
+  );
+
+  const openGuide = (tab: 'guide' | 'rules' = 'guide') => {
+    onTap();
+    if (tab === 'rules' && snapshot?.prize?.sponsorshipId) {
+      void leaderboardService().recordBannerMetric(snapshot.prize.sponsorshipId, 'tap');
+    }
+    setGuideTab(tab);
+  };
+
+  if (!unlocked) {
+    return (
+      <div className="ranks-tab">
+        <div className="ranks-header-row">
+          <h2 className="tab-title">Prize Board</h2>
+          <button
+            type="button"
+            className="ranks-rules-icon-btn"
+            onClick={() => openGuide('guide')}
+            aria-label="How Pop Cans and Prizes work"
+          >
+            <HelpCircle size={15} /> How It Works
+          </button>
+        </div>
+        <div className="ranks-stats">
+          <div className="ranks-stat-card">
+            <PopCan size={20} />
+            <div>
+              <b>{settled.popCans.toLocaleString()}</b>
+              <span>Lifetime Pop Cans</span>
+            </div>
+          </div>
+          <div className="ranks-stat-card">
+            <Star size={18} fill="currentColor" />
+            <div>
+              <b>
+                {stars} / {LEVELS.length * 3}
+              </b>
+              <span>Stars Earned</span>
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className="rank-progress-card rank-progress-btn"
+          onClick={() => openGuide('guide')}
+          aria-label={`${standing.title}. Tap to view all Iowa Rank titles and how Pop Cans work.`}
+        >
+          <div className="rank-progress-top">
+            <b>{standing.title}</b>
+            <span>
+              {standing.nextTitle
+                ? `${settled.popCans.toLocaleString()} / ${standing.nextMinPopCans!.toLocaleString()} to ${standing.nextTitle}`
+                : 'Top Iowa Rank!'}
+            </span>
+          </div>
+          <div className="rank-progress-track">
+            <div className="rank-progress-fill" style={{ width: `${Math.round(standing.progressFraction * 100)}%` }} />
+          </div>
+        </button>
+
+        <div className="ranks-body">
+          <span className="big-lock">
+            <Lock size={52} strokeWidth={2.4} />
+          </span>
+          <p>Reach Level {LEADERBOARD_UNLOCK} to unlock the Prize Board</p>
+          <span className="ranks-locked-sub">
+            Collect Pop Cans from puzzles to climb weekly, monthly &amp; year-end sponsor boards — no purchase needed!
+          </span>
+          <div className="ranks-locked-actions">
+            <button type="button" className="ranks-rules-pill" onClick={() => openGuide('guide')}>
+              <HelpCircle size={14} /> How Pop Cans Work
+            </button>
+            <button type="button" className="ranks-rules-pill ranks-rules-pill-subtle" onClick={() => openGuide('rules')}>
+              <ScrollText size={14} /> Official Rules
+            </button>
+          </div>
+        </div>
+
+        <WinnersWallSection winners={winnersWall} />
+
+        <div className="me-row">
+          <span className="me-rank">–</span>
+          <span className="me-avatar">
+            <MiniTractorAvatar />
+          </span>
+          <span className="me-name">
+            You
+            <small className="me-points">
+              {iowaRankTitle(settled)} · {settled.popCans.toLocaleString()} Pop Cans
+            </small>
+          </span>
+          <span className="me-level">
+            LEVEL <b>{currentLevelId(settled)}</b>
+          </span>
+        </div>
+        {guideTab && (
+          <OfficialRulesModal
+            currentPopCans={settled.popCans}
+            initialTab={guideTab}
+            onClose={() => setGuideTab(null)}
+          />
+        )}
+      </div>
+    );
+  }
+
+  const remainingMs = snapshot ? Math.max(0, snapshot.resetsAtMs - now) : 0;
+  const periodLabel = period === 'week' ? "This week's prize" : period === 'month' ? "This month's prize" : 'Year-end grand prize';
+  const liveFlight = resolvePrizePresenter(sponsorBundle, period, now);
+  const bannerFlight: SponsorshipFlight | null =
+    liveFlight ??
+    (snapshot?.prize
+      ? {
+          id: snapshot.prize.sponsorshipId ?? snapshot.prize.id,
+          sponsorId: snapshot.prize.sponsorId ?? snapshot.prize.id,
+          sponsorName: snapshot.prize.sponsorName,
+          sponsorTagline: snapshot.prize.sponsorTagline,
+          sponsorUrl: snapshot.prize.sponsorUrl,
+          category: 'other_local',
+          brandColor: '#b85a1a',
+          homeTown: '',
+          homeCounty: 'Iowa',
+          placement: 'prize_presenter',
+          periodKind: period,
+          periodKey: snapshot.periodKey,
+          county: null,
+          startsOn: snapshot.periodKey,
+          endsOn: snapshot.periodKey,
+          status: 'live',
+          creative: {
+            prizeTitle: snapshot.prize.title,
+            prizeDescription: snapshot.prize.description,
+            arvUsd: snapshot.prize.arvUsd,
+          },
+        }
+      : null);
+  const bannerHasRealFlight = Boolean(liveFlight || snapshot?.prize?.sponsorshipId);
+
+  return (
+    <div className="ranks-tab">
+      <div className="ranks-header-row">
+        <h2 className="tab-title">Leaderboard</h2>
+        <button
+          type="button"
+          className="ranks-rules-icon-btn"
+          onClick={() => openGuide('guide')}
+          aria-label="How Pop Cans and Prizes work"
+        >
+          <HelpCircle size={15} /> How It Works
+        </button>
+      </div>
+
+      <div className="seg-row seg-three">
+        {(['week', 'month', 'year'] as LeaderboardPeriod[]).map((item) => (
+          <button
+            key={item}
+            className={period === item ? 'on' : ''}
+            onClick={() => {
+              onTap();
+              setPeriod(item);
+            }}
+          >
+            {item === 'week' ? 'Week' : item === 'month' ? 'Month' : 'Year'}
+          </button>
+        ))}
+      </div>
+
+      <div className="seg-row seg-small">
+        <button
+          className={scope === 'prize' ? 'on' : ''}
+          onClick={() => {
+            onTap();
+            setScope('prize');
+          }}
+        >
+          Prize Board (Iowa 18+)
+        </button>
+        <button
+          className={scope === 'everyone' ? 'on' : ''}
+          onClick={() => {
+            onTap();
+            setScope('everyone');
+          }}
+        >
+          Everyone
+        </button>
+      </div>
+
+      {activeAward && (
+        <div className={`winner-card status-${activeAward.status}`} role="status">
+          <div className="winner-card-main">
+            <Award size={20} />
+            <div>
+              {activeAward.status === 'pending_review' && (
+                <>
+                  <b>#{activeAward.rankFinished} Finish Under Review!</b>
+                  <span>Verifying puzzle replays (48–72h) for {activeAward.prizeTitle}.</span>
+                </>
+              )}
+              {activeAward.status === 'notified' && (
+                <>
+                  <b>You topped the Prize Board!</b>
+                  <span>
+                    {activeAward.prizeTitle} · Presented by {activeAward.sponsorName}
+                  </span>
+                </>
+              )}
+              {activeAward.status === 'claimed' && (
+                <>
+                  <b>Prize Claim Received!</b>
+                  <span>
+                    Preparing shipment of {activeAward.prizeTitle} to {activeAward.shippingCity ?? 'Iowa'}.
+                  </span>
+                </>
+              )}
+              {activeAward.status === 'shipped' && (
+                <>
+                  <b>Prize Shipped!</b>
+                  <span>{activeAward.trackingNote || `${activeAward.prizeTitle} is on the way!`}</span>
+                </>
+              )}
+            </div>
+          </div>
+          {activeAward.status === 'notified' && (
+            <button
+              type="button"
+              className="chunky chunky-green winner-claim-btn"
+              onClick={() => {
+                onTap();
+                setClaiming(activeAward);
+              }}
+            >
+              <Gift size={15} /> Claim
+            </button>
+          )}
+        </div>
+      )}
+
+      {bannerFlight && (
+        <SponsorLockup
+          flight={bannerFlight}
+          surface="ranks_banner"
+          variant="banner"
+          previewMode={!bannerHasRealFlight}
+          prefixLabel={periodLabel}
+          prizeTitle={snapshot?.prize?.title ?? bannerFlight.creative.prizeTitle}
+          prizeDescription={snapshot?.prize?.description ?? bannerFlight.creative.prizeDescription}
+          countdownLabel={`Closes in ${formatPeriodCountdown(remainingMs)} (CT)`}
+          offerCount={sponsorBundle.offers.length}
+          onOpenOffers={() => {
+            onTap();
+            setOffersOpen(true);
+          }}
+          onOpenRules={() => openGuide('rules')}
+        />
+      )}
+
+      <button
+        type="button"
+        className="cap-meter-card cap-meter-btn"
+        onClick={() => openGuide('guide')}
+        aria-label="Tap to see how Pop Cans and the 1,000 daily Prize Board cap work"
+      >
+        <div className="cap-meter-top">
+          <span>
+            <PopCan size={15} /> Today: <b>{todayCounted.toLocaleString()}</b> / {DAILY_COUNTED_CAP.toLocaleString()} count toward Prize Board <HelpCircle size={12} />
+          </span>
+          <small>{standing.title} · {settled.popCans.toLocaleString()} lifetime</small>
+        </div>
+        <div className="cap-meter-track">
+          <div
+            className={`cap-meter-fill ${todayCounted >= DAILY_COUNTED_CAP ? 'is-full' : ''}`}
+            style={{ width: `${Math.min(100, Math.round((todayCounted / DAILY_COUNTED_CAP) * 100))}%` }}
+          />
+        </div>
+      </button>
+
+      {!settled.leaderboardProfile && (
+        <button
+          type="button"
+          className="join-cta-banner"
+          onClick={() => {
+            onTap();
+            setJoinOpen(true);
+          }}
+        >
+          <UserPlus size={18} />
+          <span>
+            <b>Join the Leaderboard</b> — pick your Iowa handle &amp; county
+          </span>
+        </button>
+      )}
+
+      {settled.leaderboardProfile && scope === 'prize' && !settled.leaderboardProfile.prizeEligibleIowa18 && (
+        <div className="ineligible-note">
+          <span>
+            Showing Iowa 18+ Prize Board. Your handle ranks on <b>Everyone</b>.
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              onTap();
+              setJoinOpen(true);
+            }}
+          >
+            Update
+          </button>
+        </div>
+      )}
+
+      <div className="board-list" role="list" aria-label="Leaderboard standings">
+        {(snapshot?.rows ?? []).length === 0 && (
+          <p className="board-empty">
+            <Sparkles size={18} /> First Pop Cans of the {period} take the #1 spot!
+          </p>
+        )}
+        {(snapshot?.rows ?? []).map((entry) => (
+          <div
+            key={entry.playerId}
+            role="listitem"
+            className={`board-row ${entry.rank <= 3 ? `rank-top-${entry.rank}` : ''} ${entry.isMe ? 'is-me' : ''}`}
+          >
+            <span className="board-rank">{entry.rank}</span>
+            <span className="board-avatar">
+              <MiniTractorAvatar />
+            </span>
+            <div className="board-who">
+              <b>
+                {entry.handle}
+                {entry.isMe && <em className="you-pill">You</em>}
+              </b>
+              <span>
+                <MapPin size={11} /> {shortCounty(entry.homeCounty)}
+                {entry.threeStarClears > 0 ? ` · ${entry.threeStarClears}× 3★` : ''}
+              </span>
+            </div>
+            <span className="board-xp">
+              <PopCan size={16} />
+              <b>{entry.countedXp.toLocaleString()}</b>
+            </span>
+          </div>
+        ))}
+      </div>
+
+      <WinnersWallSection winners={winnersWall} />
+
+      <div className="me-row me-row-live">
+        <span className="me-rank">{snapshot?.me ? `#${snapshot.me.rank}` : '–'}</span>
+        <span className="me-avatar">
+          <MiniTractorAvatar />
+        </span>
+        <span className="me-name">
+          {settled.leaderboardProfile ? settled.leaderboardProfile.handle : 'You'}
+          <small className="me-points">
+            {standing.title} · {settled.leaderboardProfile ? shortCounty(settled.leaderboardProfile.homeCounty) : `Lv.${currentLevelId(settled)}`}
+          </small>
+        </span>
+        <div className="me-right">
+          <span className="me-popcans">
+            <PopCan size={16} />
+            <b>{(snapshot?.me?.countedXp ?? myTally.countedXp).toLocaleString()}</b>
+          </span>
+          <button
+            type="button"
+            className="me-edit-btn"
+            onClick={() => {
+              onTap();
+              setJoinOpen(true);
+            }}
+            aria-label={settled.leaderboardProfile ? 'Edit leaderboard profile' : 'Join leaderboard'}
+          >
+            {settled.leaderboardProfile ? <Edit3 size={14} /> : 'Join'}
+          </button>
+        </div>
+      </div>
+
+      {joinOpen && (
+        <JoinLeaderboardModal
+          progress={settled}
+          onSaved={onProfileSaved}
+          onOpenRules={() => setGuideTab('rules')}
+          onClose={() => setJoinOpen(false)}
+        />
+      )}
+      {guideTab && (
+        <OfficialRulesModal
+          prize={snapshot?.prize}
+          currentPopCans={settled.popCans}
+          initialTab={guideTab}
+          onClose={() => setGuideTab(null)}
+        />
+      )}
+      {claiming && (
+        <PrizeClaimModal
+          award={claiming}
+          onClaimed={(updated) => setAwards((prev) => prev.map((a) => (a.id === updated.id ? updated : a)))}
+          onOpenRules={() => setGuideTab('rules')}
+          onClose={() => setClaiming(null)}
+        />
+      )}
+      {offersOpen && <OffersModal bundle={sponsorBundle} progress={settled} onClose={() => setOffersOpen(false)} />}
+    </div>
+  );
+}

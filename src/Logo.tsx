@@ -1,0 +1,58 @@
+import { useId } from 'react';
+import { APP_NAME } from './brand';
+
+/**
+ * Title logo: "Postcards" in chunky Fredoka with a cream outline and brown shadow, over a red postage-stamp
+ * ribbon reading "from IOWA". scripts/build-brand.mjs draws the same design for the store art.
+ */
+export function Logo({ className }: { className?: string }) {
+  const id = useId().replace(/:/g, '');
+  const perforated = `perf-${id}`;
+  const gold = `gold-${id}`;
+  const word = { x: 120, y: 56, textAnchor: 'middle' as const, fontSize: 50, fontWeight: 700, textLength: 216, lengthAdjust: 'spacingAndGlyphs' as const };
+  return (
+    <svg className={className} viewBox="0 0 240 124" role="img" aria-label={APP_NAME} fontFamily="Fredoka, system-ui, sans-serif">
+      <defs>
+        <linearGradient id={gold} x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0" stopColor="#fff3a6" />
+          <stop offset=".45" stopColor="#ffd23f" />
+          <stop offset="1" stopColor="#f6962d" />
+        </linearGradient>
+        {/* Postage-stamp perforations: small bites out of the top and bottom edges. */}
+        <mask id={perforated}>
+          <rect x="0" y="0" width="240" height="124" fill="#fff" />
+          {Array.from({ length: 13 }, (_, i) => (
+            <g key={i} fill="#000">
+              <circle cx={58 + i * 10} cy="72" r="3" />
+              <circle cx={58 + i * 10} cy="112" r="3" />
+            </g>
+          ))}
+        </mask>
+      </defs>
+
+      <g transform="rotate(-3 120 92)" aria-hidden="true">
+        <g mask={`url(#${perforated})`}>
+          <rect x="52" y="72" width="136" height="40" rx="3" fill="#a72a22" transform="translate(0 4)" />
+          <rect x="52" y="72" width="136" height="40" rx="3" fill="#e5483d" />
+          <rect x="57" y="77" width="126" height="30" rx="2" fill="none" stroke="#fffaf0" strokeWidth="1.5" strokeDasharray="3 2" opacity=".75" />
+        </g>
+        <text x="120" y="101" textAnchor="middle" fill="#fffaf0" fontWeight={700} letterSpacing="1.5">
+          <tspan fontSize="15" fontWeight={600}>from </tspan>
+          <tspan fontSize="23">IOWA</tspan>
+        </text>
+      </g>
+
+      <g aria-hidden="true">
+        <text {...word} fill="#7a3510" stroke="#7a3510" strokeWidth="11" strokeLinejoin="round" transform="translate(0 5)">
+          Postcards
+        </text>
+        <text {...word} fill="#fffaf0" stroke="#fffaf0" strokeWidth="11" strokeLinejoin="round">
+          Postcards
+        </text>
+        <text {...word} fill={`url(#${gold})`} stroke="#b65215" strokeWidth="2.5" strokeLinejoin="round" paintOrder="stroke">
+          Postcards
+        </text>
+      </g>
+    </svg>
+  );
+}

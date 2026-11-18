@@ -1,0 +1,44 @@
+{
+  "name": "postcards-from-iowa",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:admin": "vite --config vite.admin.config.ts",
+    "build": "tsc -b && vite build",
+    "build:admin": "tsc -b && vite build --config vite.admin.config.ts",
+    "levels:verify": "node scripts/verify-levels.mjs",
+    "xp:verify": "node scripts/verify-xp.mjs",
+    "sponsors:verify": "node scripts/verify-sponsors.mjs",
+    "admin:verify": "node scripts/verify-admin.mjs",
+    "preview": "vite preview",
+    "preview:admin": "vite preview --config vite.admin.config.ts",
+    "levels:tune": "node scripts/tune-levels.mjs",
+    "build:pictures": "node scripts/build-pictures.mjs",
+    "build:map": "node scripts/build-iowa-map.mjs",
+    "build:brand": "node scripts/build-brand.mjs"
+  },
+  "dependencies": {
+    "@fontsource/fredoka": "^5.3.0",
+    "@supabase/supabase-js": "^2.119.0",
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "d3-geo": "^3.1.2",
+    "opentype.js": "^2.0.0",
+    "postcss": "^8.4.49",
+    "sharp": "^0.35.5",
+    "tailwindcss": "^3.4.16",
+    "topojson-client": "^3.1.0",
+    "typescript": "~5.6.2",
+    "us-atlas": "^3.0.1",
+    "vite": "^6.0.5"
+  }
+}

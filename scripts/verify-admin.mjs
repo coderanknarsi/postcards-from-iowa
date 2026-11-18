@@ -1,0 +1,236 @@
+// Automated verifier for the separated Vercel Admin Console & Player App boundaries:
+// 1. Zero admin code or strings in the built player bundle (dist/)
+// 2. Separate dist-admin/ output + noindex/CSP/security headers in admin/index.html & vercel.json
+// 3. Isolated Supabase auth storageKey (:admin-auth) distinct from anonymous player auth
+// 4. SQL migration & schema security invariants (aal2 MFA, REVOKE cron/anomaly RPCs, non-PII audit triggers,
+//    get_live_sponsorships status column, server-side coupon unlock checks)
+// 5. Zero player localStorage / telemetry side effects during isolated playtest + strict coupon batch validation
+// 6. Production release-mode fallback safety (DEV=false never serves fictional sponsors, prizes, or neighbors)
+// Usage: npm run admin:verify
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { buildSync } from 'esbuild';
+
+const ROOT = process.cwd();
+
+function loadTsModule(entry, envOverrides = {}) {
+  const define = {
+    'import.meta.env.DEV': 'true',
+    'import.meta.env.VITE_SUPABASE_URL': '""',
+    'import.meta.env.VITE_SUPABASE_ANON_KEY': '""',
+    'import.meta.env.VITE_SPONSOR_CONTACT_URL': '""',
+    'import.meta.env.VITE_ADMIN_DEV_SANDBOX': '"false"',
+    'import.meta.env.VITE_ADMIN_ENV': '"local"',
+    'import.meta.env.VITE_APP_ENV': '"local"',
+    'import.meta.env.VITE_VERCEL_ENV': '""',
+    ...envOverrides,
+  };
+  const bundle = buildSync({
+    entryPoints: [entry],
+    bundle: true,
+    format: 'esm',
+    write: false,
+    loader: { '.json': 'json' },
+    define,
+  });
+  return import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+}
+
+// 1. Verify player bundle (dist/) contains zero admin UI, admin services, or private table references
+{
+  const distAssetsDir = path.join(ROOT, 'dist', 'assets');
+  assert.ok(fs.existsSync(distAssetsDir), 'dist/assets must exist (run npm run build first)');
+  const jsFiles = fs.readdirSync(distAssetsDir).filter((f) => f.endsWith('.js'));
+  assert.ok(jsFiles.length > 0, 'dist/assets must contain built player JS bundles');
+
+  const combinedPlayerJs = jsFiles.map((f) => fs.readFileSync(path.join(distAssetsDir, f), 'utf8')).join('\n');
+  const forbiddenInPlayer = [
+    'AdminStudio',
+    'PrizeStudioPanel',
+    'SponsorStudioPanel',
+    'VITE_ENABLE_STUDIO',
+    'Private Operations Console',
+    ':admin-auth',
+    'sponsor_private',
+    'admin_audit_log',
+    'admin_schedule_featured_puzzle',
+    'admin_import_offer_codes',
+    'forfeit_or_dq_award',
+  ];
+  for (const token of forbiddenInPlayer) {
+    assert.equal(
+      combinedPlayerJs.includes(token),
+      false,
+      `Player bundle dist/assets must NOT contain admin token "${token}"`,
+    );
+  }
+}
+
+// 2. Verify dist-admin/ build output and vercel.json security headers
+{
+  const adminHtmlPath = path.join(ROOT, 'dist-admin', 'index.html');
+  assert.ok(fs.existsSync(adminHtmlPath), 'dist-admin/index.html must exist (run npm run build:admin first)');
+  const adminHtml = fs.readFileSync(adminHtmlPath, 'utf8');
+  assert.match(adminHtml, /noindex,\s*nofollow/i, 'Admin HTML must set meta robots noindex, nofollow');
+  assert.match(adminHtml, /id="admin-root"/, 'Admin HTML must mount #admin-root');
+
+  const vercelCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
+  assert.equal(vercelCfg.buildCommand, 'npm run build:admin');
+  assert.equal(vercelCfg.outputDirectory, 'dist-admin');
+
+  const globalHeaders = vercelCfg.headers?.[0]?.headers ?? [];
+  const headerMap = new Map(globalHeaders.map((h) => [h.key.toLowerCase(), h.value]));
+  assert.match(headerMap.get('x-robots-tag') ?? '', /noindex/i);
+  assert.equal(headerMap.get('x-frame-options'), 'DENY');
+  assert.equal(headerMap.get('x-content-type-options'), 'nosniff');
+  assert.match(headerMap.get('content-security-policy') ?? '', /default-src 'self'/);
+  assert.match(headerMap.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
+}
+
+// 3. Verify isolated auth storage key between Admin Console and Player App
+{
+  const adminSbSrc = fs.readFileSync(path.join(ROOT, 'src', 'admin', 'supabaseAdmin.ts'), 'utf8');
+  const playerSbSrc = fs.readFileSync(path.join(ROOT, 'src', 'supabase.ts'), 'utf8');
+  assert.match(adminSbSrc, /:admin-auth/, 'Admin Supabase client must use dedicated :admin-auth storageKey');
+  assert.equal(
+    playerSbSrc.includes(':admin-auth'),
+    false,
+    'Player Supabase client must never share the :admin-auth storageKey',
+  );
+}
+
+// 4. Verify SQL security & live contract invariants in schema.sql and migration
+{
+  const schemaSql = fs.readFileSync(path.join(ROOT, 'supabase', 'schema.sql'), 'utf8');
+  const migrationSql = fs.readFileSync(
+    path.join(ROOT, 'supabase', 'migrations', '20260401000000_admin_console_and_contracts.sql'),
+    'utf8',
+  );
+  for (const [label, sql] of [
+    ['supabase/schema.sql', schemaSql],
+    ['migration 20260401000000', migrationSql],
+  ]) {
+    assert.match(sql, /'aal2'/, `${label} must require TOTP MFA aal2 inside public.is_admin()`);
+    assert.match(sql, /is_admin_member/, `${label} must define public.is_admin_member()`);
+    assert.match(sql, /admin_audit_log/, `${label} must define append-only public.admin_audit_log`);
+    assert.match(
+      sql,
+      /revoke\s+all\s+on\s+function\s+public\.close_leaderboard_period/i,
+      `${label} must revoke public execution on close_leaderboard_period`,
+    );
+    assert.match(
+      sql,
+      /revoke\s+all\s+on\s+function\s+public\.sweep_expired_claims/i,
+      `${label} must revoke public execution on sweep_expired_claims`,
+    );
+    assert.match(
+      sql,
+      /admin_import_offer_codes/,
+      `${label} must define atomic admin_import_offer_codes RPC`,
+    );
+    assert.match(
+      sql,
+      /admin_schedule_featured_puzzle/,
+      `${label} must define atomic admin_schedule_featured_puzzle RPC`,
+    );
+    assert.match(
+      sql,
+      /admin_save_prize/,
+      `${label} must define atomic admin_save_prize RPC`,
+    );
+    assert.match(
+      sql,
+      /daily_anonymous_sum/,
+      `${label} must label sponsor_report reachMetricKind as daily_anonymous_sum`,
+    );
+  }
+
+  // Verify TS admin services align with SQL column & RPC parameter names
+  const auditTs = fs.readFileSync(path.join(ROOT, 'src', 'admin', 'services', 'adminAudit.ts'), 'utf8');
+  assert.match(auditTs, /entity_type/, 'adminAudit.ts must query entity_type on admin_audit_log');
+  assert.equal(auditTs.includes('target_type'), false, 'adminAudit.ts must not query nonexistent target_type column');
+
+  const subTs = fs.readFileSync(path.join(ROOT, 'src', 'admin', 'services', 'adminSubmissions.ts'), 'utf8');
+  assert.match(subTs, /previousPhotoPath/, 'adminSubmissions.ts must read previousPhotoPath from RPC JSON');
+  assert.match(subTs, /removedPhotoPath/, 'adminSubmissions.ts must read removedPhotoPath from RPC JSON');
+}
+
+// 5. Verify isolated playtest engine causes zero localStorage / player side effects + strict coupon batch validation
+{
+  let storageWrites = 0;
+  const backing = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (backing.has(k) ? backing.get(k) : null),
+    setItem: (k, v) => {
+      storageWrites += 1;
+      backing.set(k, String(v));
+    },
+    removeItem: (k) => {
+      storageWrites += 1;
+      backing.delete(k);
+    },
+    clear: () => {
+      storageWrites += 1;
+      backing.clear();
+    },
+  };
+
+  const gm = await loadTsModule('src/game.ts');
+  const lvl = gm.LEVELS[0];
+  let state = gm.createGame(lvl.id);
+  const columns = gm.buildReversePeelQueue(lvl);
+  const plan = gm.solveQueue(lvl, columns, 4000);
+  assert.ok(Array.isArray(plan) && plan.length > 0, 'Playtest level 1 should have a solver plan');
+
+  const settle = () => {
+    for (let guard = 0; guard < 5000; guard += 1) {
+      const busy = state.collectors.length > 0 || state.slots.some((slot) => slot.status === 'SPAWNING');
+      if (!busy) return;
+      state = gm.gameReducer(state, { type: 'TICK' });
+      state = gm.gameReducer(state, { type: 'ADVANCE', deltaSeconds: 0.14 });
+    }
+  };
+  for (const colIdx of plan) {
+    state = gm.gameReducer(state, { type: 'SELECT', column: colIdx });
+    state = gm.gameReducer(state, { type: 'TICK' });
+    settle();
+  }
+  settle();
+  assert.equal(gm.isComplete(state), true, 'Isolated playtest simulation should clear the puzzle');
+  assert.equal(storageWrites, 0, 'Isolated playtest engine must perform ZERO localStorage writes');
+
+  const adminSp = await loadTsModule('src/admin/services/adminSponsors.ts');
+  const batch = adminSp.parseAndValidateCouponCodes(
+    'iowa-perk-1001\nIOWA-PERK-1001, bad code with spaces, x, IOWA-PERK-1002',
+  );
+  assert.deepEqual(batch.acceptedCodes, ['IOWA-PERK-1001', 'IOWA-PERK-1002']);
+  assert.deepEqual(batch.duplicateCodes, ['IOWA-PERK-1001']);
+  assert.equal(batch.rejectedCodes.length, 2, 'Invalid codes must be reported explicitly, never silently dropped');
+}
+
+// 6. Verify release-mode fallback safety: when DEV is false, live adapters never serve fictional sponsors or neighbors
+{
+  const prodSponsors = await loadTsModule('src/sponsors.ts', {
+    'import.meta.env.DEV': 'false',
+    'import.meta.env.VITE_SUPABASE_URL': '""',
+    'import.meta.env.VITE_SUPABASE_ANON_KEY': '""',
+  });
+  const liveBundle = await prodSponsors.sponsorService().getLiveBundle(true);
+  assert.equal(liveBundle.sponsorships.length, 0, 'Release builds without Supabase must return 0 fictional flights');
+  assert.equal(liveBundle.offers.length, 0, 'Release builds without Supabase must return 0 fictional offers');
+
+  const progressMod = await loadTsModule('src/progress.ts');
+  const prodLb = await loadTsModule('src/leaderboard.ts', {
+    'import.meta.env.DEV': 'false',
+    'import.meta.env.VITE_SUPABASE_URL': '""',
+    'import.meta.env.VITE_SUPABASE_ANON_KEY': '""',
+  });
+  const snap = await prodLb.leaderboardService().fetchBoard('week', 'prize_eligible', progressMod.loadProgress());
+  assert.equal(snap.prize, null, 'Release builds without Supabase must not invent fictional prizes');
+  assert.equal(snap.rows.length, 0, 'Release builds without Supabase must not invent fictional neighbor standings');
+}
+
+console.log(
+  'Verified Admin Console separation: zero player bundle leakage, CSP/noindex headers, isolated :admin-auth key, SQL aal2/REVOKE/audit contracts, zero-side-effect playtest, coupon validator, and release fallback safety.',
+);

@@ -1,0 +1,580 @@
+/*
+ * Shared Iowa wood-sign & brass-plate styles for SponsorLockup, Home Prize Card,
+ * Victory Footer, Fuel Stop sponsor bar, Postcard Postage strip, Winners Wall,
+ * Our Iowa Sponsors roster, Redeemable Neighbor Perks, and Printable Monthly Reports.
+ */
+
+.sp-crest-img {
+  border-radius: 8px;
+  object-fit: cover;
+  background: #fff9ef;
+  border: 1.5px solid rgba(104, 62, 26, 0.28);
+  flex-shrink: 0;
+}
+
+.sp-crest-monogram {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  color: #fffaf0;
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  border: 1.5px solid rgba(255, 245, 224, 0.65);
+  box-shadow: 0 2px 0 rgba(62, 34, 12, 0.28);
+  flex-shrink: 0;
+}
+
+.sp-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: rgba(122, 75, 42, 0.14);
+  color: #6b3e1d;
+  border: 1px solid rgba(122, 75, 42, 0.26);
+  flex-shrink: 0;
+}
+
+.sp-visit-chip,
+.sp-offer-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+.sp-visit-chip {
+  background: #fff8ea;
+  color: #6b3e1d;
+  border: 1.5px solid #d5ae78;
+}
+
+.sp-offer-pill {
+  background: #2f7d44;
+  color: #fffdf6;
+  border: 1.5px solid #1f5a2f;
+}
+
+.sp-visit-chip:active,
+.sp-offer-pill:active {
+  transform: translateY(1px);
+}
+
+/* ---------- 1. Home Screen "This Week's Prize" Wooden Plaque ---------- */
+.sp-home-card {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: 204px;
+  z-index: 4;
+  pointer-events: auto;
+}
+
+.sp-home-main {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  padding: 7px 11px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(255, 248, 232, 0.96) 0%, rgba(246, 230, 198, 0.96) 100%);
+  border: 2px solid #c69253;
+  box-shadow:
+    0 3px 0 #7b4a1f,
+    0 6px 14px rgba(42, 24, 8, 0.22);
+  color: #4a2a10;
+  cursor: pointer;
+}
+
+.sp-home-main:active {
+  transform: translateY(1px);
+}
+
+.sp-home-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 1px;
+}
+
+.sp-home-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sp-home-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--sp-accent, #9a4814);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.sp-home-title {
+  font-size: 12.5px;
+  line-height: 1.2;
+  color: #3d210b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sp-home-sub {
+  font-size: 10.8px;
+  line-height: 1.2;
+  color: #6d4726;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- 2. Ranks Banner Enhancements ---------- */
+.sp-banner .sponsor-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.sp-banner-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sp-outbound {
+  text-decoration: none;
+}
+
+/* ---------- 3. Victory Screen Quiet Footer (spaced away from Next CTA) ---------- */
+.sp-quiet-line {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(255, 244, 218, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11.5px;
+  color: rgba(255, 247, 230, 0.9);
+}
+
+.sp-quiet-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: rgba(255, 244, 218, 0.16);
+  border: 1px solid rgba(255, 244, 218, 0.34);
+  color: #ffe8b8;
+}
+
+.sp-quiet-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #ffd97d;
+  font-weight: 700;
+  text-decoration: underline;
+  margin-left: 2px;
+}
+
+/* ---------- 4. Fuel Stop Presented By (src/diesel.tsx) ---------- */
+.sp-fuel-stop {
+  margin: 10px 0 4px;
+  padding: 9px 11px;
+  border-radius: 13px;
+  background: linear-gradient(180deg, #fff8e9 0%, #f6e7c8 100%);
+  border: 1.5px solid #d5b07a;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.sp-fuel-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.sp-fuel-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.sp-eyebrow-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sp-eyebrow-label {
+  display: block;
+  font-size: 11.5px;
+  line-height: 1.25;
+  color: #5b3314;
+}
+
+.sp-eyebrow-label svg {
+  display: inline;
+  vertical-align: -1.5px;
+  margin-right: 3px;
+}
+
+.sp-subline {
+  font-size: 11px;
+  color: #744c29;
+  line-height: 1.25;
+}
+
+.sp-fuel-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+}
+
+/* ---------- 5. County Complete Postcard "Postage Paid By" Cancellation Strip ---------- */
+.sp-postage {
+  margin: 8px 0 10px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: repeating-linear-gradient(
+      -45deg,
+      rgba(184, 90, 26, 0.05),
+      rgba(184, 90, 26, 0.05) 6px,
+      rgba(255, 250, 238, 0.9) 6px,
+      rgba(255, 250, 238, 0.9) 12px
+    ),
+    #fffaf0;
+  border: 1.5px dashed #c5955a;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+}
+
+.sp-postage-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.sp-postage-kicker {
+  display: block;
+  font-size: 11px;
+  color: #5a3214;
+}
+
+.sp-postage-line {
+  display: block;
+  font-size: 10.5px;
+  color: #7b5330;
+  line-height: 1.25;
+}
+
+.sp-postage-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* ---------- 6. Winners Wall (Ranks tab) ---------- */
+.winners-wall-card {
+  margin-top: 12px;
+  padding: 12px 13px;
+  border-radius: 16px;
+  background: linear-gradient(180deg, #fff9ec 0%, #f7ebd2 100%);
+  border: 2px solid #d7b27c;
+  box-shadow: 0 3px 0 rgba(108, 66, 28, 0.2);
+  color: #4a2a10;
+}
+
+.winners-wall-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.winners-wall-head h3 {
+  margin: 0;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #4a2a10;
+}
+
+.winners-wall-head small {
+  font-size: 11px;
+  color: #7b5330;
+}
+
+.winners-wall-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.winner-wall-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 11px;
+  background: rgba(255, 253, 247, 0.85);
+  border: 1px solid rgba(182, 134, 76, 0.35);
+}
+
+.winner-wall-who {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.winner-wall-who b {
+  font-size: 12.5px;
+  color: #3d210b;
+}
+
+.winner-wall-who small {
+  font-size: 11px;
+  color: #6f4928;
+}
+
+.winner-wall-period {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #f2dfc0;
+  color: #5d3616;
+  white-space: nowrap;
+}
+
+/* ---------- 7. Settings -> Our Iowa Sponsors & Redeemable Offers ---------- */
+.sponsors-roster-list,
+.offers-modal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  max-height: 52vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.sponsor-roster-card,
+.offer-card {
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: #fff9ec;
+  border: 1.5px solid #d7b27c;
+  color: #4a2a10;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sponsor-roster-top {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.sponsor-roster-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.sponsor-roster-meta b {
+  display: block;
+  font-size: 13.5px;
+  color: #3d210b;
+}
+
+.sponsor-roster-meta small {
+  display: block;
+  font-size: 11px;
+  color: #744c29;
+}
+
+.sponsor-roster-tagline {
+  margin: 0;
+  font-size: 12px;
+  color: #5c3718;
+  line-height: 1.35;
+}
+
+.sponsor-become-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: rgba(47, 125, 68, 0.1);
+  border: 1.5px dashed rgba(47, 125, 68, 0.45);
+  text-align: center;
+  font-size: 12px;
+  color: #2f5b39;
+}
+
+.offer-code-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: #eef8ef;
+  border: 1.5px dashed #2f7d44;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 700;
+  color: #1d542c;
+}
+
+.offer-terms {
+  margin: 0;
+  font-size: 10.5px;
+  color: #7b5533;
+  line-height: 1.3;
+}
+
+/* ---------- 8. Sponsored Daily Puzzle Badge ---------- */
+.daily-sponsored-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #fff3d1;
+  color: #6b3e1d;
+  border: 1px solid #d39f54;
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+/* ---------- 9. Prize Studio -> Sponsors, Flights & Printable Monthly One-Pager ---------- */
+.studio-subtabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.sponsor-checklist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 248, 232, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 12px;
+}
+
+.sponsor-report-sheet {
+  padding: 16px;
+  border-radius: 14px;
+  background: #fffdf8;
+  color: #2d1b0d;
+  border: 2px solid #cbb18b;
+}
+
+.sponsor-report-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.sponsor-kpi {
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: #fbf3e2;
+  border: 1px solid #dec39a;
+}
+
+.sponsor-kpi span {
+  display: block;
+  font-size: 11px;
+  color: #6e4b2a;
+}
+
+.sponsor-kpi b {
+  font-size: 18px;
+  color: #3a1f09;
+}
+
+.sponsor-report-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  margin: 8px 0 14px;
+}
+
+.sponsor-report-table th,
+.sponsor-report-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid #e6d4b7;
+  text-align: left;
+}
+
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+  .sponsor-report-printable,
+  .sponsor-report-printable * {
+    visibility: visible !important;
+  }
+  .sponsor-report-printable {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+    border: none !important;
+    padding: 24px !important;
+    z-index: 99999 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}
