@@ -1,0 +1,2191 @@
+-- Postcards from Iowa: player photo submissions and featured Daily Puzzles.
+-- Run once in the Supabase SQL editor (Dashboard -> SQL -> New query). Safe to re-run.
+-- See supabase/README.md for the full setup.
+
+-- ---------- admins ----------
+-- Reviewers sign in to the private Operations Console with a Supabase Auth account listed here + verified TOTP MFA (aal2).
+create table if not exists public.admins (
+  user_id uuid primary key references auth.users on delete cascade,
+  created_at timestamptz not null default now(),
+  label text not null default 'Owner' check (char_length(label) <= 80)
+);
+alter table public.admins add column if not exists created_at timestamptz not null default now();
+alter table public.admins add column if not exists label text not null default 'Owner';
+alter table public.admins enable row level security;
+drop policy if exists "admins read own row" on public.admins;
+create policy "admins read own row" on public.admins for select to authenticated using (user_id = auth.uid());
+
+-- Pre-MFA membership check: lets the signed-in owner confirm they are allowlisted before completing TOTP enrollment/challenge.
+-- Never use is_admin_member() in data/storage RLS policies; all privileged reads & writes require is_admin() (aal2).
+create or replace function public.is_admin_member() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.admins where user_id = auth.uid());
+$$;
+revoke all on function public.is_admin_member() from public, anon;
+grant execute on function public.is_admin_member() to authenticated;
+
+-- Full admin check: requires BOTH allowlist membership in public.admins AND verified MFA assurance level (aal2).
+create or replace function public.is_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.admins where user_id = auth.uid())
+    and coalesce(auth.jwt() ->> 'aal', 'aal1') = 'aal2';
+$$;
+revoke all on function public.is_admin() from public;
+grant execute on function public.is_admin() to anon, authenticated, service_role;
+
+-- Trusted operator check for scheduled jobs / Edge Functions (service_role or postgres cron) OR an aal2-authenticated admin.
+create or replace function public.is_trusted_operator() returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.is_admin()
+    or coalesce(auth.role(), '') = 'service_role'
+    or current_user in ('postgres', 'supabase_admin');
+$$;
+revoke all on function public.is_trusted_operator() from public, anon;
+grant execute on function public.is_trusted_operator() to authenticated, service_role;
+
+-- ---------- append-only admin audit log (non-PII operational history) ----------
+create table if not exists public.admin_audit_log (
+  id bigserial primary key,
+  created_at timestamptz not null default now(),
+  actor_id uuid references auth.users on delete set null,
+  actor_email text not null default '' check (char_length(actor_email) <= 160),
+  action text not null check (char_length(action) between 2 and 80),
+  entity_type text not null check (char_length(entity_type) between 2 and 60),
+  entity_id text not null default '' check (char_length(entity_id) <= 120),
+  summary text not null default '' check (char_length(summary) <= 300),
+  meta jsonb not null default '{}'::jsonb
+);
+create index if not exists admin_audit_log_created_idx on public.admin_audit_log (created_at desc);
+alter table public.admin_audit_log enable row level security;
+drop policy if exists "admins read audit log" on public.admin_audit_log;
+create policy "admins read audit log" on public.admin_audit_log for select to authenticated using (public.is_admin());
+
+create or replace function public.prevent_audit_log_mutation() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  raise exception 'admin_audit_log is append-only and cannot be modified or deleted.';
+end;
+$$;
+drop trigger if exists trg_prevent_audit_log_mutation on public.admin_audit_log;
+create trigger trg_prevent_audit_log_mutation
+  before update or delete on public.admin_audit_log
+  for each row execute function public.prevent_audit_log_mutation();
+
+-- Internal-only helper invoked from security-definer RPCs and database triggers (not callable directly by clients).
+create or replace function public.write_admin_audit(
+  p_action text,
+  p_entity_type text,
+  p_entity_id text,
+  p_summary text,
+  p_meta jsonb default '{}'::jsonb
+) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_uid uuid := auth.uid();
+begin
+  -- Zero PII in admin_audit_log: record only the authenticated actor UUID, never email addresses.
+  insert into public.admin_audit_log (actor_id, actor_email, action, entity_type, entity_id, summary, meta)
+  values (
+    v_uid,
+    '',
+    left(coalesce(p_action, 'mutation'), 80),
+    left(coalesce(p_entity_type, 'record'), 60),
+    left(coalesce(p_entity_id, ''), 120),
+    left(coalesce(p_summary, ''), 300),
+    coalesce(p_meta, '{}'::jsonb)
+  );
+end;
+$$;
+revoke all on function public.write_admin_audit(text, text, text, text, jsonb) from public, anon, authenticated;
+
+-- ---------- player submissions (private review queue) ----------
+create table if not exists public.submissions (
+  id uuid primary key,
+  created_at timestamptz not null default now(),
+  status text not null default 'pending' check (status in ('pending', 'approved', 'rejected')),
+  title text not null check (char_length(title) between 3 and 60),
+  county text not null check (char_length(county) between 3 and 40),
+  town text not null default '' check (char_length(town) <= 40),
+  story text not null default '' check (char_length(story) <= 280),
+  credit text not null check (char_length(credit) between 1 and 40),
+  rights_confirmed boolean not null check (rights_confirmed),
+  photo_path text not null,
+  width int not null check (width between 320 and 4096),
+  height int not null check (height between 320 and 4096),
+  focus_x real not null default 0.5,
+  focus_y real not null default 0.5,
+  zoom real not null default 1,
+  -- Reviewer-only fields:
+  review_note text,
+  studio jsonb,
+  slug text,
+  featured_on date
+);
+alter table public.submissions enable row level security;
+
+-- Players (anonymous) can only add a pending submission pointing at their own uploaded photo. They can't read the queue.
+drop policy if exists "players submit" on public.submissions;
+create policy "players submit" on public.submissions for insert to anon, authenticated
+  with check (
+    status = 'pending' and review_note is null and studio is null and featured_on is null
+    and photo_path = 'pending/' || id::text || '.jpg'
+  );
+drop policy if exists "admins read submissions" on public.submissions;
+create policy "admins read submissions" on public.submissions for select to authenticated using (public.is_admin());
+drop policy if exists "admins update submissions" on public.submissions;
+create policy "admins update submissions" on public.submissions for update to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+drop policy if exists "admins delete submissions" on public.submissions;
+create policy "admins delete submissions" on public.submissions for delete to authenticated using (public.is_admin());
+
+-- Lets a player's app check the status of the submissions it sent (by their random ids) without reading the queue.
+create or replace function public.submission_statuses(ids uuid[])
+returns table (id uuid, status text, featured_on date)
+language sql stable security definer set search_path = public as $$
+  select s.id, s.status, s.featured_on from public.submissions s where s.id = any (ids[1:50]);
+$$;
+grant execute on function public.submission_statuses(uuid[]) to anon, authenticated;
+
+-- ---------- featured Daily Puzzles (public, read-only for players) ----------
+create table if not exists public.featured_puzzles (
+  day date primary key,
+  title text not null,
+  town text not null default '',
+  county text not null,
+  story text not null default '',
+  -- Public credit shown on the postcard, e.g. 'Jane from Winterset' (first name + town only).
+  credit text not null,
+  art jsonb not null,       -- { rows: string[], legend: Record<string, '#rrggbb'> }
+  settings jsonb not null,  -- Level Studio settings (size, tier, frame, ...)
+  seed int not null,        -- verified tray seed (solver + real-engine replay)
+  photo_path text not null, -- path in the public 'featured' bucket
+  submission_id uuid references public.submissions (id) on delete set null,
+  created_at timestamptz not null default now()
+);
+alter table public.featured_puzzles enable row level security;
+
+-- Players can read puzzles up to tomorrow (covers every US time zone); future days stay hidden.
+drop policy if exists "everyone reads published puzzles" on public.featured_puzzles;
+create policy "everyone reads published puzzles" on public.featured_puzzles for select to anon, authenticated
+  using (day <= current_date + 1 or public.is_admin());
+drop policy if exists "admins manage puzzles" on public.featured_puzzles;
+create policy "admins manage puzzles" on public.featured_puzzles for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- ---------- storage ----------
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types) values
+  ('submissions', 'submissions', false, 3145728, array['image/jpeg']),
+  ('featured', 'featured', true, 3145728, array['image/jpeg']),
+  -- Sponsor logos: PNG/WebP only (never SVG to prevent embedded script risk), max 128 KB.
+  ('sponsors', 'sponsors', true, 131072, array['image/png', 'image/webp'])
+on conflict (id) do update
+  set file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "players upload submission photos" on storage.objects;
+create policy "players upload submission photos" on storage.objects for insert to anon, authenticated
+  with check (bucket_id = 'submissions' and (storage.foldername(name))[1] = 'pending');
+drop policy if exists "admins read submission photos" on storage.objects;
+create policy "admins read submission photos" on storage.objects for select to authenticated
+  using (bucket_id = 'submissions' and public.is_admin());
+drop policy if exists "admins delete submission photos" on storage.objects;
+create policy "admins delete submission photos" on storage.objects for delete to authenticated
+  using (bucket_id = 'submissions' and public.is_admin());
+-- Featured photos are public to read (bucket is public); only admins write them.
+drop policy if exists "admins manage featured photos" on storage.objects;
+create policy "admins manage featured photos" on storage.objects for all to authenticated
+  using (bucket_id = 'featured' and public.is_admin()) with check (bucket_id = 'featured' and public.is_admin());
+drop policy if exists "admins manage sponsor logos" on storage.objects;
+create policy "admins manage sponsor logos" on storage.objects for all to authenticated
+  using (bucket_id = 'sponsors' and public.is_admin()) with check (bucket_id = 'sponsors' and public.is_admin());
+
+-- ============================================================================
+-- POP CANS (XP) + SPONSORED PRIZE LEADERBOARDS
+-- ============================================================================
+
+-- ---------- America/Chicago (Iowa Central Time) helpers ----------
+create or replace function public.chicago_today() returns date
+language sql stable set search_path = public as $$
+  select (now() at time zone 'America/Chicago')::date;
+$$;
+
+create or replace function public.chicago_week_start(d date) returns date
+language sql immutable set search_path = public as $$
+  select date_trunc('week', d::timestamp)::date;
+$$;
+
+create or replace function public.chicago_month_key(d date) returns text
+language sql immutable set search_path = public as $$
+  select to_char(d, 'YYYY-MM');
+$$;
+
+create or replace function public.chicago_year_key(d date) returns text
+language sql immutable set search_path = public as $$
+  select to_char(d, 'YYYY');
+$$;
+
+-- ---------- Tunable Pop Cans config ----------
+create table if not exists public.xp_config (
+  id int primary key default 1 check (id = 1),
+  first_clear int not null default 100,
+  three_star_bonus int not null default 50,
+  replay_easy int not null default 10,
+  replay_normal int not null default 20,
+  replay_hard int not null default 30,
+  replay_super_hard int not null default 40,
+  replay_min int not null default 5,
+  daily_base int not null default 150,
+  daily_streak_step int not null default 10,
+  daily_streak_max int not null default 70,
+  neighbor_clear int not null default 100,
+  ad_reward int not null default 10,
+  ad_daily_limit int not null default 5,
+  county_complete int not null default 300,
+  photo_approved int not null default 250,
+  photo_featured_bonus int not null default 500,
+  daily_counted_cap int not null default 1000,
+  ad_require_ssv boolean not null default false,
+  require_play_integrity boolean not null default false,
+  updated_at timestamptz not null default now()
+);
+insert into public.xp_config (id) values (1) on conflict (id) do nothing;
+alter table public.xp_config enable row level security;
+drop policy if exists "everyone reads xp_config" on public.xp_config;
+create policy "everyone reads xp_config" on public.xp_config for select to anon, authenticated using (true);
+drop policy if exists "admins manage xp_config" on public.xp_config;
+create policy "admins manage xp_config" on public.xp_config for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- ---------- Level plausibility metadata (seeded via scripts/seed-leaderboard-meta.mjs) ----------
+create table if not exists public.level_meta (
+  level_key text primary key,
+  level_id int not null,
+  tier text not null check (tier in ('Easy', 'Normal', 'Hard', 'Super Hard')),
+  tiles int not null check (tiles > 0),
+  blocks int not null check (blocks > 0),
+  seed int not null,
+  min_clear_seconds int not null check (min_clear_seconds >= 3)
+);
+alter table public.level_meta enable row level security;
+drop policy if exists "everyone reads level_meta" on public.level_meta;
+create policy "everyone reads level_meta" on public.level_meta for select to anon, authenticated using (true);
+drop policy if exists "admins manage level_meta" on public.level_meta;
+create policy "admins manage level_meta" on public.level_meta for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- ---------- Players (Supabase Anonymous Auth uid) ----------
+create table if not exists public.players (
+  id uuid primary key references auth.users on delete cascade,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  handle text not null check (char_length(handle) between 3 and 20 and handle ~ '^[A-Za-z0-9_]+$'),
+  home_county text not null default 'Outside Iowa' check (char_length(home_county) between 3 and 40),
+  age_13_confirmed boolean not null default true check (age_13_confirmed),
+  prize_eligible boolean not null default false,
+  integrity_verified boolean not null default false,
+  device_hash text,
+  banned boolean not null default false,
+  ban_reason text
+);
+create unique index if not exists players_handle_lower_idx on public.players (lower(handle));
+alter table public.players enable row level security;
+drop policy if exists "players read own profile" on public.players;
+create policy "players read own profile" on public.players for select to authenticated using (id = auth.uid() or public.is_admin());
+drop policy if exists "admins update players" on public.players;
+create policy "admins update players" on public.players for update to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- Controlled profile create/update so players can never edit banned or integrity_verified directly.
+create or replace function public.upsert_player_profile(
+  p_handle text,
+  p_home_county text,
+  p_age_13 boolean,
+  p_prize_eligible boolean
+) returns public.players
+language plpgsql security definer set search_path = public as $$
+declare
+  v_uid uuid := auth.uid();
+  v_clean text := btrim(coalesce(p_handle, ''));
+  v_lower text := lower(v_clean);
+  v_county text := btrim(coalesce(p_home_county, 'Outside Iowa'));
+  v_eligible boolean := coalesce(p_prize_eligible, false) and v_county <> 'Outside Iowa';
+  v_row public.players;
+begin
+  if v_uid is null then
+    raise exception 'Sign-in required to join the leaderboard.';
+  end if;
+  if not coalesce(p_age_13, false) then
+    raise exception 'You must be 13 or older to join the public leaderboard.';
+  end if;
+  if char_length(v_clean) < 3 or char_length(v_clean) > 20 or v_clean !~ '^[A-Za-z0-9_]+$' then
+    raise exception 'Handles must be 3 to 20 letters, numbers, or underscores.';
+  end if;
+  if v_clean ~ '^\d+$' or v_clean ~ '\d{7,}' then
+    raise exception 'Include letters and avoid phone numbers in your handle.';
+  end if;
+  if v_lower ~ '(admin|moderator|official|support|sponsor|fuck|shit|bitch|asshole|bastard|cunt|dick|slut|whore|nazi|nigger|nigga|faggot|retard|casino|betting|jackpot)' then
+    raise exception 'Please choose a family-friendly neighbor handle.';
+  end if;
+  if exists (select 1 from public.players where lower(handle) = v_lower and id <> v_uid) then
+    raise exception 'That handle is already taken by another neighbor.';
+  end if;
+
+  insert into public.players (id, handle, home_county, age_13_confirmed, prize_eligible, updated_at)
+  values (v_uid, v_clean, v_county, true, v_eligible, now())
+  on conflict (id) do update
+    set handle = excluded.handle,
+        home_county = excluded.home_county,
+        prize_eligible = excluded.prize_eligible,
+        updated_at = now()
+  returning * into v_row;
+
+  return v_row;
+end;
+$$;
+grant execute on function public.upsert_player_profile(text, text, boolean, boolean) to authenticated;
+
+-- ---------- Append-only XP ledger (written ONLY by server Edge Function / service_role) ----------
+create table if not exists public.xp_events (
+  id bigserial primary key,
+  created_at timestamptz not null default now(),
+  player_id uuid not null references public.players (id) on delete cascade,
+  kind text not null check (kind in (
+    'first_clear', 'three_star_bonus', 'replay_clear', 'daily_clear',
+    'neighbor_clear', 'ad_reward', 'county_complete', 'photo_approved', 'photo_featured'
+  )),
+  ref text not null check (char_length(ref) between 1 and 120),
+  chicago_day date not null,
+  week_start date not null,
+  month_key text not null,
+  year_key text not null,
+  raw_xp int not null check (raw_xp > 0),
+  counted_xp int not null check (counted_xp >= 0),
+  three_star boolean not null default false,
+  level_key text,
+  clear_seconds int,
+  proof jsonb,
+  proof_verified boolean,
+  unique (player_id, kind, ref)
+);
+create index if not exists xp_events_week_idx on public.xp_events (week_start, player_id);
+create index if not exists xp_events_month_idx on public.xp_events (month_key, player_id);
+create index if not exists xp_events_year_idx on public.xp_events (year_key, player_id);
+create index if not exists xp_events_player_day_idx on public.xp_events (player_id, chicago_day);
+alter table public.xp_events enable row level security;
+drop policy if exists "players read own xp_events" on public.xp_events;
+create policy "players read own xp_events" on public.xp_events for select to authenticated
+  using (player_id = auth.uid() or public.is_admin());
+
+create table if not exists public.xp_daily (
+  player_id uuid not null references public.players (id) on delete cascade,
+  chicago_day date not null,
+  raw_xp int not null default 0,
+  counted_xp int not null default 0,
+  ads_watched int not null default 0,
+  primary key (player_id, chicago_day)
+);
+alter table public.xp_daily enable row level security;
+drop policy if exists "players read own xp_daily" on public.xp_daily;
+create policy "players read own xp_daily" on public.xp_daily for select to authenticated
+  using (player_id = auth.uid() or public.is_admin());
+
+-- ---------- AdMob Server-Side Verification nonces & anti-cheat anomaly flags ----------
+create table if not exists public.ad_ssv_nonces (
+  nonce text primary key,
+  player_id uuid references public.players (id) on delete cascade,
+  placement text not null default 'rewarded',
+  verified_at timestamptz not null default now(),
+  consumed_at timestamptz
+);
+alter table public.ad_ssv_nonces enable row level security;
+drop policy if exists "admins read ssv nonces" on public.ad_ssv_nonces;
+create policy "admins read ssv nonces" on public.ad_ssv_nonces for select to authenticated using (public.is_admin());
+
+create table if not exists public.anomaly_flags (
+  id bigserial primary key,
+  created_at timestamptz not null default now(),
+  player_id uuid not null references public.players (id) on delete cascade,
+  severity text not null default 'warn' check (severity in ('warn', 'high')),
+  kind text not null,
+  detail text not null,
+  resolved boolean not null default false
+);
+create index if not exists anomaly_flags_open_idx on public.anomaly_flags (resolved, created_at desc);
+alter table public.anomaly_flags enable row level security;
+drop policy if exists "admins manage anomaly_flags" on public.anomaly_flags;
+create policy "admins manage anomaly_flags" on public.anomaly_flags for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- ---------- Sponsors, Prizes, Period Snapshots & Winner Claims ----------
+-- Public-safe fields ONLY on public.sponsors (world-readable). Contact, contracts & permissions live in sponsor_private.
+create table if not exists public.sponsors (
+  id uuid primary key default gen_random_uuid(),
+  created_at timestamptz not null default now(),
+  name text not null check (char_length(name) between 2 and 80),
+  tagline text not null default '' check (char_length(tagline) <= 140),
+  logo_url text,
+  website_url text,
+  category text not null default 'food_dining' check (
+    category in (
+      'food_dining',
+      'fuel_convenience',
+      'farm_creamery',
+      'local_retail',
+      'tourism_lodging',
+      'community_events',
+      'hardware_ag',
+      'other_local'
+    )
+  ),
+  brand_color text not null default '#b85a1a' check (brand_color ~ '^#[0-9A-Fa-f]{6}$'),
+  home_town text not null default '' check (char_length(home_town) <= 60),
+  home_county text not null default '' check (char_length(home_county) <= 60),
+  logo_approved_at timestamptz,
+  active boolean not null default true
+);
+alter table public.sponsors add column if not exists category text not null default 'food_dining';
+alter table public.sponsors add column if not exists brand_color text not null default '#b85a1a';
+alter table public.sponsors add column if not exists home_town text not null default '';
+alter table public.sponsors add column if not exists home_county text not null default '';
+alter table public.sponsors add column if not exists logo_approved_at timestamptz;
+
+alter table public.sponsors enable row level security;
+drop policy if exists "everyone reads sponsors" on public.sponsors;
+create policy "everyone reads sponsors" on public.sponsors for select to anon, authenticated using (true);
+drop policy if exists "admins manage sponsors" on public.sponsors;
+create policy "admins manage sponsors" on public.sponsors for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- Admin-only sponsor agreements, contacts, and signed brand-use permission (never readable by anon/players).
+create table if not exists public.sponsor_private (
+  sponsor_id uuid primary key references public.sponsors (id) on delete cascade,
+  contact_name text not null default '' check (char_length(contact_name) <= 120),
+  contact_email text not null default '' check (char_length(contact_email) <= 160),
+  contact_phone text not null default '' check (char_length(contact_phone) <= 40),
+  agreement_signed_on date,
+  brand_permission_granted boolean not null default false,
+  prize_delivery_note text not null default '' check (char_length(prize_delivery_note) <= 500),
+  internal_notes text not null default '' check (char_length(internal_notes) <= 1000),
+  updated_at timestamptz not null default now()
+);
+alter table public.sponsor_private enable row level security;
+drop policy if exists "admins manage sponsor_private" on public.sponsor_private;
+create policy "admins manage sponsor_private" on public.sponsor_private for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- Helper: a sponsor may only go live publicly once signed brand-use permission is recorded.
+create or replace function public.sponsor_is_cleared(p_sponsor_id uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1
+    from public.sponsors s
+    join public.sponsor_private sp on sp.sponsor_id = s.id
+    where s.id = p_sponsor_id
+      and s.active = true
+      and sp.brand_permission_granted = true
+      and sp.agreement_signed_on is not null
+  );
+$$;
+
+-- Scheduled "Presented by" naming-rights flights across placements.
+create table if not exists public.sponsorships (
+  id uuid primary key default gen_random_uuid(),
+  created_at timestamptz not null default now(),
+  sponsor_id uuid not null references public.sponsors (id) on delete cascade,
+  placement text not null check (
+    placement in ('prize_presenter', 'fuel_stop', 'county_postage', 'sponsored_puzzle', 'supporting', 'offer')
+  ),
+  period_kind text check (period_kind is null or period_kind in ('week', 'month', 'year')),
+  period_key text,
+  -- Specific Iowa county (e.g. 'Madison County') or NULL when statewide / adopt-all-counties.
+  county text check (county is null or char_length(county) <= 60),
+  starts_on date not null,
+  ends_on date not null check (ends_on >= starts_on),
+  status text not null default 'draft' check (status in ('draft', 'approved', 'live', 'ended')),
+  creative jsonb not null default '{}'::jsonb
+);
+alter table public.sponsorships enable row level security;
+drop policy if exists "admins manage sponsorships" on public.sponsorships;
+create policy "admins manage sponsorships" on public.sponsorships for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- Enforce brand-use clearance & placement exclusivity when approving or activating a sponsorship.
+create or replace function public.check_sponsorship_exclusivity() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.status in ('approved', 'live') then
+    if not public.sponsor_is_cleared(new.sponsor_id) then
+      raise exception 'Sponsor must have a signed agreement date and brand-use permission in sponsor_private before going approved/live.';
+    end if;
+
+    if new.placement = 'fuel_stop' and exists (
+      select 1 from public.sponsorships s
+      where s.id <> coalesce(new.id, '00000000-0000-0000-0000-000000000000'::uuid)
+        and s.placement = 'fuel_stop'
+        and s.status in ('approved', 'live')
+        and daterange(s.starts_on, s.ends_on, '[]') && daterange(new.starts_on, new.ends_on, '[]')
+    ) then
+      raise exception 'Exclusivity conflict: another Fuel Stop sponsor is already scheduled during % to %.', new.starts_on, new.ends_on;
+    end if;
+
+    if new.placement = 'prize_presenter' and new.period_kind is not null and new.period_key is not null and exists (
+      select 1 from public.sponsorships s
+      where s.id <> coalesce(new.id, '00000000-0000-0000-0000-000000000000'::uuid)
+        and s.placement = 'prize_presenter'
+        and s.status in ('approved', 'live')
+        and s.period_kind = new.period_kind
+        and s.period_key = new.period_key
+    ) then
+      raise exception 'Exclusivity conflict: another Prize Presenter already owns % (%).', new.period_kind, new.period_key;
+    end if;
+
+    if new.placement = 'county_postage' and exists (
+      select 1 from public.sponsorships s
+      where s.id <> coalesce(new.id, '00000000-0000-0000-0000-000000000000'::uuid)
+        and s.placement = 'county_postage'
+        and s.status in ('approved', 'live')
+        and coalesce(s.county, '__ALL__') = coalesce(new.county, '__ALL__')
+        and daterange(s.starts_on, s.ends_on, '[]') && daterange(new.starts_on, new.ends_on, '[]')
+    ) then
+      raise exception 'Exclusivity conflict: % already has a County Postage sponsor during % to %.', coalesce(new.county, 'Statewide'), new.starts_on, new.ends_on;
+    end if;
+
+    if new.placement = 'sponsored_puzzle' and exists (
+      select 1 from public.sponsorships s
+      where s.id <> coalesce(new.id, '00000000-0000-0000-0000-000000000000'::uuid)
+        and s.placement = 'sponsored_puzzle'
+        and s.status in ('approved', 'live')
+        and daterange(s.starts_on, s.ends_on, '[]') && daterange(new.starts_on, new.ends_on, '[]')
+    ) then
+      raise exception 'Exclusivity conflict: another Sponsored Daily Puzzle is already booked during % to %.', new.starts_on, new.ends_on;
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+drop trigger if exists trg_check_sponsorship_exclusivity on public.sponsorships;
+create trigger trg_check_sponsorship_exclusivity
+  before insert or update on public.sponsorships
+  for each row execute function public.check_sponsorship_exclusivity();
+
+-- Link optional sponsor metadata onto featured_puzzles for Sponsored Daily Puzzles.
+alter table public.featured_puzzles add column if not exists sponsor_id uuid references public.sponsors (id) on delete set null;
+alter table public.featured_puzzles add column if not exists sponsorship_id uuid references public.sponsorships (id) on delete set null;
+alter table public.featured_puzzles add column if not exists sponsor_name text;
+alter table public.featured_puzzles add column if not exists sponsor_tagline text;
+alter table public.featured_puzzles add column if not exists sponsor_url text;
+alter table public.featured_puzzles add column if not exists sponsor_logo_url text;
+
+create table if not exists public.prizes (
+  id uuid primary key default gen_random_uuid(),
+  created_at timestamptz not null default now(),
+  period_kind text not null check (period_kind in ('week', 'month', 'year')),
+  period_key text not null,
+  sponsor_id uuid references public.sponsors (id) on delete set null,
+  sponsorship_id uuid references public.sponsorships (id) on delete set null,
+  sponsor_name text not null,
+  sponsor_tagline text not null default '',
+  sponsor_url text,
+  sponsor_logo_url text,
+  title text not null check (char_length(title) between 3 and 100),
+  description text not null default '' check (char_length(description) <= 280),
+  arv_usd numeric(8, 2) not null default 0 check (arv_usd >= 0),
+  image_url text,
+  rules_url text,
+  banner_impressions bigint not null default 0,
+  banner_taps bigint not null default 0,
+  unique (period_kind, period_key)
+);
+alter table public.prizes add column if not exists sponsorship_id uuid references public.sponsorships (id) on delete set null;
+alter table public.prizes add column if not exists sponsor_logo_url text;
+alter table public.prizes enable row level security;
+drop policy if exists "everyone reads prizes" on public.prizes;
+create policy "everyone reads prizes" on public.prizes for select to anon, authenticated using (true);
+drop policy if exists "admins manage prizes" on public.prizes;
+create policy "admins manage prizes" on public.prizes for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- Retired raw counter RPC (replaced by batched, rate-limited record_sponsor_events below).
+drop function if exists public.record_sponsor_metric(uuid, text);
+
+-- Aggregate, zero-PII daily sponsor analytics by placement surface + salted anonymous unique reach.
+create table if not exists public.sponsor_daily_stats (
+  sponsor_id uuid not null references public.sponsors (id) on delete cascade,
+  sponsorship_id uuid not null references public.sponsorships (id) on delete cascade,
+  placement text not null,
+  surface text not null,
+  chicago_day date not null,
+  impressions bigint not null default 0,
+  taps bigint not null default 0,
+  primary key (sponsorship_id, surface, chicago_day)
+);
+alter table public.sponsor_daily_stats enable row level security;
+drop policy if exists "admins read sponsor_daily_stats" on public.sponsor_daily_stats;
+create policy "admins read sponsor_daily_stats" on public.sponsor_daily_stats for select to authenticated
+  using (public.is_admin());
+
+create table if not exists public.sponsor_daily_reach (
+  sponsor_id uuid not null references public.sponsors (id) on delete cascade,
+  surface text not null,
+  chicago_day date not null,
+  anon_reach_hash text not null,
+  primary key (sponsor_id, surface, chicago_day, anon_reach_hash)
+);
+alter table public.sponsor_daily_reach enable row level security;
+drop policy if exists "admins read sponsor_daily_reach" on public.sponsor_daily_reach;
+create policy "admins read sponsor_daily_reach" on public.sponsor_daily_reach for select to authenticated
+  using (public.is_admin());
+
+create table if not exists public.sponsor_event_rate (
+  actor_key text not null,
+  window_minute timestamptz not null,
+  event_count int not null default 0,
+  primary key (actor_key, window_minute)
+);
+alter table public.sponsor_event_rate enable row level security;
+
+create or replace function public.record_sponsor_events(p_events jsonb, p_reach_token text default null)
+returns int
+language plpgsql security definer set search_path = public as $$
+declare
+  v_today date := public.chicago_today();
+  v_minute timestamptz := date_trunc('minute', now());
+  v_actor text := coalesce(auth.uid()::text, 'tok:' || left(coalesce(nullif(btrim(p_reach_token), ''), 'anon'), 64));
+  v_reach_hash text := md5('pfi-reach:' || v_today::text || ':' || v_actor);
+  v_used int := 0;
+  v_accepted int := 0;
+  v_item jsonb;
+  v_sponsorship_id uuid;
+  v_sponsor_id uuid;
+  v_placement text;
+  v_surface text;
+  v_kind text;
+begin
+  if jsonb_typeof(p_events) <> 'array' then
+    return 0;
+  end if;
+
+  insert into public.sponsor_event_rate (actor_key, window_minute, event_count)
+  values (v_actor, v_minute, 0)
+  on conflict (actor_key, window_minute) do nothing;
+
+  select event_count into v_used
+  from public.sponsor_event_rate
+  where actor_key = v_actor and window_minute = v_minute;
+
+  for v_item in select value from jsonb_array_elements(p_events) limit 25 loop
+    exit when v_used + v_accepted >= 120;
+    begin
+      v_sponsorship_id := (v_item ->> 'sponsorshipId')::uuid;
+    exception when others then
+      continue;
+    end;
+    v_surface := left(regexp_replace(coalesce(v_item ->> 'surface', ''), '[^a-z0-9_-]', '', 'g'), 40);
+    v_kind := coalesce(v_item ->> 'kind', '');
+    if v_surface = '' or v_kind not in ('impression', 'tap') then
+      continue;
+    end if;
+
+    select sp.sponsor_id, sp.placement
+    into v_sponsor_id, v_placement
+    from public.sponsorships sp
+    where sp.id = v_sponsorship_id
+      and sp.status in ('approved', 'live')
+      and v_today between sp.starts_on and sp.ends_on
+      and public.sponsor_is_cleared(sp.sponsor_id);
+
+    if v_sponsor_id is null then
+      continue;
+    end if;
+
+    insert into public.sponsor_daily_stats (
+      sponsor_id, sponsorship_id, placement, surface, chicago_day, impressions, taps
+    ) values (
+      v_sponsor_id,
+      v_sponsorship_id,
+      v_placement,
+      v_surface,
+      v_today,
+      case when v_kind = 'impression' then 1 else 0 end,
+      case when v_kind = 'tap' then 1 else 0 end
+    )
+    on conflict (sponsorship_id, surface, chicago_day) do update set
+      impressions = public.sponsor_daily_stats.impressions + excluded.impressions,
+      taps = public.sponsor_daily_stats.taps + excluded.taps;
+
+    insert into public.sponsor_daily_reach (sponsor_id, surface, chicago_day, anon_reach_hash)
+    values (v_sponsor_id, v_surface, v_today, v_reach_hash)
+    on conflict do nothing;
+
+    if v_placement = 'prize_presenter' then
+      update public.prizes
+      set banner_impressions = banner_impressions + case when v_kind = 'impression' then 1 else 0 end,
+          banner_taps = banner_taps + case when v_kind = 'tap' then 1 else 0 end
+      where sponsorship_id = v_sponsorship_id;
+    end if;
+
+    v_accepted := v_accepted + 1;
+  end loop;
+
+  if v_accepted > 0 then
+    update public.sponsor_event_rate
+    set event_count = event_count + v_accepted
+    where actor_key = v_actor and window_minute = v_minute;
+  end if;
+
+  -- Opportunistically prune rate buckets older than 1 hour.
+  delete from public.sponsor_event_rate where window_minute < now() - interval '1 hour';
+
+  return v_accepted;
+end;
+$$;
+grant execute on function public.record_sponsor_events(jsonb, text) to anon, authenticated;
+
+-- ---------- Redeemable In-Store Sponsor Offers (free to earn, never tied to rank or purchase) ----------
+create table if not exists public.sponsor_offers (
+  id uuid primary key default gen_random_uuid(),
+  created_at timestamptz not null default now(),
+  sponsor_id uuid not null references public.sponsors (id) on delete cascade,
+  sponsorship_id uuid references public.sponsorships (id) on delete set null,
+  title text not null check (char_length(title) between 3 and 100),
+  summary text not null default '' check (char_length(summary) <= 240),
+  terms text not null default 'Valid at participating Iowa locations. No purchase necessary. Limit 1 per player.' check (char_length(terms) <= 400),
+  unlock_rule text not null default 'any_play' check (
+    unlock_rule in ('any_play', 'daily_complete', 'county_complete', 'sponsored_puzzle')
+  ),
+  unlock_county text check (unlock_county is null or char_length(unlock_county) <= 60),
+  iowa_only boolean not null default true check (iowa_only = true),
+  starts_on date not null,
+  ends_on date not null check (ends_on >= starts_on),
+  active boolean not null default true
+);
+alter table public.sponsor_offers enable row level security;
+drop policy if exists "admins manage sponsor_offers" on public.sponsor_offers;
+create policy "admins manage sponsor_offers" on public.sponsor_offers for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+create table if not exists public.offer_codes (
+  id bigserial primary key,
+  offer_id uuid not null references public.sponsor_offers (id) on delete cascade,
+  code text not null check (char_length(code) between 3 and 64),
+  claimed_by uuid references auth.users on delete set null,
+  claimed_at timestamptz,
+  redeemed_at timestamptz,
+  unique (offer_id, code)
+);
+alter table public.offer_codes enable row level security;
+drop policy if exists "admins manage offer_codes" on public.offer_codes;
+create policy "admins manage offer_codes" on public.offer_codes for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+create table if not exists public.offer_claims (
+  id uuid primary key default gen_random_uuid(),
+  offer_id uuid not null references public.sponsor_offers (id) on delete cascade,
+  player_id uuid not null references auth.users on delete cascade,
+  code_id bigint not null references public.offer_codes (id) on delete cascade,
+  code text not null,
+  claimed_at timestamptz not null default now(),
+  redeemed_at timestamptz,
+  unique (offer_id, player_id)
+);
+alter table public.offer_claims enable row level security;
+drop policy if exists "players read own offer_claims" on public.offer_claims;
+create policy "players read own offer_claims" on public.offer_claims for select to authenticated
+  using (player_id = auth.uid() or public.is_admin());
+drop policy if exists "admins manage offer_claims" on public.offer_claims;
+create policy "admins manage offer_claims" on public.offer_claims for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+create or replace function public.claim_sponsor_offer(p_offer_id uuid, p_iowa_confirmed boolean default true)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_uid uuid := auth.uid();
+  v_today date := public.chicago_today();
+  v_existing public.offer_claims;
+  v_offer public.sponsor_offers;
+  v_code public.offer_codes;
+  v_recent int := 0;
+  v_unlocked boolean := false;
+  v_county_needle text := '';
+begin
+  if v_uid is null then
+    raise exception 'Sign-in required to claim an offer.';
+  end if;
+  if not coalesce(p_iowa_confirmed, false) then
+    raise exception 'Please confirm you are redeeming at a participating Iowa location.';
+  end if;
+  if exists (select 1 from public.players p where p.id = v_uid and p.banned = true) then
+    raise exception 'Account is not eligible to claim offers.';
+  end if;
+
+  select * into v_existing
+  from public.offer_claims
+  where offer_id = p_offer_id and player_id = v_uid;
+  if v_existing.id is not null then
+    return jsonb_build_object(
+      'offerId', v_existing.offer_id,
+      'code', v_existing.code,
+      'claimedAt', v_existing.claimed_at,
+      'redeemedAt', v_existing.redeemed_at
+    );
+  end if;
+
+  select count(*) into v_recent
+  from public.offer_claims
+  where player_id = v_uid and claimed_at >= now() - interval '10 minutes';
+  if v_recent >= 5 then
+    raise exception 'Too many offer claims at once — please try again in a few minutes.';
+  end if;
+
+  select * into v_offer
+  from public.sponsor_offers o
+  where o.id = p_offer_id
+    and o.active = true
+    and v_today between o.starts_on and o.ends_on
+    and public.sponsor_is_cleared(o.sponsor_id);
+
+  if v_offer.id is null then
+    raise exception 'This sponsor offer is no longer active.';
+  end if;
+
+  -- Server-side unlock verification against verified gameplay ledger (xp_events); never trust client-only unlock flags.
+  if v_offer.unlock_rule = 'any_play' then
+    select exists (
+      select 1 from public.xp_events e
+      where e.player_id = v_uid
+        and e.kind in ('first_clear', 'replay_clear', 'daily_clear', 'neighbor_clear')
+    ) into v_unlocked;
+  elsif v_offer.unlock_rule = 'daily_complete' then
+    select exists (
+      select 1 from public.xp_events e
+      where e.player_id = v_uid
+        and e.kind = 'daily_clear'
+        and e.chicago_day = v_today
+    ) into v_unlocked;
+  elsif v_offer.unlock_rule = 'county_complete' then
+    v_county_needle := lower(regexp_replace(coalesce(v_offer.unlock_county, ''), '\s*county\s*$', '', 'i'));
+    select exists (
+      select 1 from public.xp_events e
+      where e.player_id = v_uid
+        and e.kind = 'county_complete'
+        and (v_county_needle = '' or lower(e.ref) like '%' || v_county_needle || '%')
+    ) into v_unlocked;
+  elsif v_offer.unlock_rule = 'sponsored_puzzle' then
+    select exists (
+      select 1 from public.xp_events e
+      join public.featured_puzzles fp on fp.day = e.chicago_day
+      where e.player_id = v_uid
+        and e.kind = 'daily_clear'
+        and e.chicago_day between v_offer.starts_on and v_offer.ends_on
+        and (
+          fp.sponsor_id = v_offer.sponsor_id
+          or (v_offer.sponsorship_id is not null and fp.sponsorship_id = v_offer.sponsorship_id)
+        )
+    ) into v_unlocked;
+  end if;
+
+  if not coalesce(v_unlocked, false) then
+    raise exception 'Complete the required puzzle while connected to the Iowa board to unlock this perk.';
+  end if;
+
+  select * into v_code
+  from public.offer_codes c
+  where c.offer_id = p_offer_id and c.claimed_by is null
+  order by c.id asc
+  limit 1
+  for update skip locked;
+
+  if v_code.id is null then
+    raise exception 'All codes for this offer have been claimed!';
+  end if;
+
+  update public.offer_codes
+  set claimed_by = v_uid, claimed_at = now()
+  where id = v_code.id;
+
+  insert into public.offer_claims (offer_id, player_id, code_id, code)
+  values (p_offer_id, v_uid, v_code.id, v_code.code)
+  returning * into v_existing;
+
+  return jsonb_build_object(
+    'offerId', v_existing.offer_id,
+    'code', v_existing.code,
+    'claimedAt', v_existing.claimed_at,
+    'redeemedAt', v_existing.redeemed_at
+  );
+end;
+$$;
+revoke all on function public.claim_sponsor_offer(uuid, boolean) from public, anon;
+grant execute on function public.claim_sponsor_offer(uuid, boolean) to authenticated;
+
+create or replace function public.admin_import_offer_codes(p_offer_id uuid, p_codes text[])
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_raw text;
+  v_clean text;
+  v_seen text[] := array[]::text[];
+  v_inserted int := 0;
+  v_duplicates int := 0;
+  v_invalid int := 0;
+  v_rowcount int := 0;
+begin
+  if not public.is_admin() then
+    raise exception 'Admin MFA (aal2) required.';
+  end if;
+  if not exists (select 1 from public.sponsor_offers where id = p_offer_id) then
+    raise exception 'Sponsor offer not found.';
+  end if;
+
+  foreach v_raw in array coalesce(p_codes, array[]::text[]) loop
+    v_clean := btrim(coalesce(v_raw, ''));
+    if v_clean = '' then
+      continue;
+    end if;
+    if char_length(v_clean) < 3 or char_length(v_clean) > 64 or v_clean ~ '[[:cntrl:]]' then
+      v_invalid := v_invalid + 1;
+      continue;
+    end if;
+    if v_clean = any (v_seen) then
+      v_duplicates := v_duplicates + 1;
+      continue;
+    end if;
+    v_seen := array_append(v_seen, v_clean);
+
+    insert into public.offer_codes (offer_id, code)
+    values (p_offer_id, v_clean)
+    on conflict (offer_id, code) do nothing;
+    get diagnostics v_rowcount = row_count;
+    if v_rowcount > 0 then
+      v_inserted := v_inserted + 1;
+    else
+      v_duplicates := v_duplicates + 1;
+    end if;
+  end loop;
+
+  perform public.write_admin_audit(
+    'offer_codes.import',
+    'sponsor_offer',
+    p_offer_id::text,
+    format('Imported %s coupon code(s) (%s duplicate, %s invalid rejected)', v_inserted, v_duplicates, v_invalid),
+    jsonb_build_object('insertedCount', v_inserted, 'duplicateCount', v_duplicates, 'invalidCount', v_invalid)
+  );
+
+  return jsonb_build_object(
+    'insertedCount', v_inserted,
+    'duplicateCount', v_duplicates,
+    'invalidCount', v_invalid
+  );
+end;
+$$;
+revoke all on function public.admin_import_offer_codes(uuid, text[]) from public, anon;
+grant execute on function public.admin_import_offer_codes(uuid, text[]) to authenticated;
+
+create or replace function public.mark_offer_codes_redeemed(p_offer_id uuid, p_codes text[])
+returns int
+language plpgsql security definer set search_path = public as $$
+declare
+  v_updated int := 0;
+begin
+  if not public.is_admin() then raise exception 'Admin MFA (aal2) required.'; end if;
+  update public.offer_codes
+  set redeemed_at = coalesce(redeemed_at, now())
+  where offer_id = p_offer_id and code = any (p_codes);
+  get diagnostics v_updated = row_count;
+
+  update public.offer_claims
+  set redeemed_at = coalesce(redeemed_at, now())
+  where offer_id = p_offer_id and code = any (p_codes);
+
+  perform public.write_admin_audit(
+    'offer_codes.mark_redeemed',
+    'sponsor_offer',
+    p_offer_id::text,
+    format('Marked %s coupon code(s) redeemed', v_updated),
+    jsonb_build_object('redeemedCount', v_updated)
+  );
+
+  return v_updated;
+end;
+$$;
+revoke all on function public.mark_offer_codes_redeemed(uuid, text[]) from public, anon;
+grant execute on function public.mark_offer_codes_redeemed(uuid, text[]) to authenticated;
+
+-- Public live sponsor bundle (approved, signed brand-use permission, in-window for America/Chicago today).
+create or replace function public.get_live_sponsorships() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_today date := public.chicago_today();
+  v_uid uuid := auth.uid();
+  v_flights jsonb;
+  v_roster jsonb;
+  v_offers jsonb;
+begin
+  select coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) into v_flights
+  from (
+    select
+      sp.id,
+      sp.sponsor_id as "sponsorId",
+      s.name as "sponsorName",
+      s.tagline as "sponsorTagline",
+      s.logo_url as "sponsorLogoUrl",
+      s.website_url as "sponsorUrl",
+      s.category,
+      s.brand_color as "brandColor",
+      s.home_town as "homeTown",
+      s.home_county as "homeCounty",
+      sp.placement,
+      sp.period_kind as "periodKind",
+      sp.period_key as "periodKey",
+      sp.county,
+      sp.starts_on as "startsOn",
+      sp.ends_on as "endsOn",
+      sp.status,
+      sp.creative
+    from public.sponsorships sp
+    join public.sponsors s on s.id = sp.sponsor_id
+    where sp.status in ('approved', 'live')
+      and v_today between sp.starts_on and sp.ends_on
+      and public.sponsor_is_cleared(s.id)
+    order by sp.county nulls last, sp.starts_on desc
+  ) t;
+
+  select coalesce(jsonb_agg(to_jsonb(r.*)), '[]'::jsonb) into v_roster
+  from (
+    select distinct
+      s.id,
+      s.name,
+      s.tagline,
+      s.logo_url as "logoUrl",
+      s.website_url as "websiteUrl",
+      s.category,
+      s.brand_color as "brandColor",
+      s.home_town as "homeTown",
+      s.home_county as "homeCounty"
+    from public.sponsors s
+    where public.sponsor_is_cleared(s.id)
+      and exists (
+        select 1 from public.sponsorships sp
+        where sp.sponsor_id = s.id
+          and sp.status in ('approved', 'live')
+          and v_today between sp.starts_on and sp.ends_on
+      )
+    order by s.name asc
+  ) r;
+
+  select coalesce(jsonb_agg(to_jsonb(o.*)), '[]'::jsonb) into v_offers
+  from (
+    select
+      so.id,
+      so.sponsor_id as "sponsorId",
+      so.sponsorship_id as "sponsorshipId",
+      s.name as "sponsorName",
+      s.tagline as "sponsorTagline",
+      s.logo_url as "sponsorLogoUrl",
+      s.website_url as "sponsorUrl",
+      s.brand_color as "brandColor",
+      so.title,
+      so.summary,
+      so.terms,
+      so.unlock_rule as "unlockRule",
+      so.unlock_county as "unlockCounty",
+      so.starts_on as "startsOn",
+      so.ends_on as "endsOn",
+      (select count(*)::int from public.offer_codes c where c.offer_id = so.id and c.claimed_by is null) as "remainingCodes",
+      case when v_uid is null then null else (
+        select oc.code from public.offer_claims oc where oc.offer_id = so.id and oc.player_id = v_uid limit 1
+      ) end as "claimedCode"
+    from public.sponsor_offers so
+    join public.sponsors s on s.id = so.sponsor_id
+    where so.active = true
+      and v_today between so.starts_on and so.ends_on
+      and public.sponsor_is_cleared(s.id)
+    order by so.ends_on asc, so.title asc
+  ) o;
+
+  return jsonb_build_object(
+    'day', v_today,
+    'sponsorships', v_flights,
+    'roster', v_roster,
+    'offers', v_offers
+  );
+end;
+$$;
+grant execute on function public.get_live_sponsorships() to anon, authenticated;
+
+create table if not exists public.period_results (
+  period_kind text not null check (period_kind in ('week', 'month', 'year')),
+  period_key text not null,
+  rank int not null check (rank >= 1),
+  player_id uuid not null references public.players (id) on delete cascade,
+  handle text not null,
+  home_county text not null,
+  prize_eligible boolean not null,
+  counted_xp int not null,
+  three_star_clears int not null,
+  play_days int not null,
+  reached_at timestamptz not null,
+  verified boolean not null default false,
+  disqualified boolean not null default false,
+  dq_reason text,
+  closed_at timestamptz not null default now(),
+  primary key (period_kind, period_key, rank)
+);
+alter table public.period_results enable row level security;
+drop policy if exists "everyone reads period_results" on public.period_results;
+create policy "everyone reads period_results" on public.period_results for select to anon, authenticated using (true);
+drop policy if exists "admins manage period_results" on public.period_results;
+create policy "admins manage period_results" on public.period_results for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+create table if not exists public.prize_awards (
+  id uuid primary key default gen_random_uuid(),
+  created_at timestamptz not null default now(),
+  prize_id uuid references public.prizes (id) on delete set null,
+  period_kind text not null check (period_kind in ('week', 'month', 'year')),
+  period_key text not null,
+  player_id uuid not null references public.players (id) on delete cascade,
+  rank_finished int not null,
+  counted_xp int not null,
+  status text not null default 'pending_review' check (
+    status in ('pending_review', 'notified', 'claimed', 'shipped', 'forfeited', 'disqualified')
+  ),
+  claim_deadline timestamptz,
+  claimed_at timestamptz,
+  shipped_at timestamptz,
+  tracking_note text,
+  recipient_name text,
+  recipient_email text,
+  shipping_line1 text,
+  shipping_line2 text,
+  shipping_city text,
+  shipping_state text,
+  shipping_zip text,
+  attested_iowa_18 boolean not null default false,
+  showcase_ok boolean not null default false
+);
+alter table public.prize_awards add column if not exists showcase_ok boolean not null default false;
+alter table public.prize_awards enable row level security;
+drop policy if exists "winners and admins read prize_awards" on public.prize_awards;
+create policy "winners and admins read prize_awards" on public.prize_awards for select to authenticated
+  using (player_id = auth.uid() or public.is_admin());
+drop policy if exists "admins manage prize_awards" on public.prize_awards;
+create policy "admins manage prize_awards" on public.prize_awards for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- ---------- Live Leaderboard RPC (Week / Month / Year, Prize Board vs Everyone) ----------
+create or replace function public.leaderboard(
+  p_period text,
+  p_scope text default 'prize',
+  p_limit int default 100
+) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_today date := public.chicago_today();
+  v_period_key text;
+  v_safe_limit int := least(100, greatest(1, coalesce(p_limit, 100)));
+  v_uid uuid := auth.uid();
+  v_prize jsonb;
+  v_rows jsonb;
+  v_me jsonb;
+  v_today_counted int := 0;
+begin
+  if p_period = 'week' then
+    v_period_key := public.chicago_week_start(v_today)::text;
+  elsif p_period = 'month' then
+    v_period_key := public.chicago_month_key(v_today);
+  elsif p_period = 'year' then
+    v_period_key := public.chicago_year_key(v_today);
+  else
+    raise exception 'Invalid leaderboard period: %', p_period;
+  end if;
+
+  select to_jsonb(pr.*) into v_prize
+  from public.prizes pr
+  where pr.period_kind = p_period and pr.period_key = v_period_key
+  limit 1;
+
+  if v_uid is not null then
+    select coalesce(d.counted_xp, 0) into v_today_counted
+    from public.xp_daily d
+    where d.player_id = v_uid and d.chicago_day = v_today;
+  end if;
+
+  with agg as (
+    select
+      e.player_id,
+      p.handle,
+      p.home_county,
+      p.prize_eligible,
+      sum(e.counted_xp)::int as counted_xp,
+      count(*) filter (where e.three_star)::int as three_star_clears,
+      count(distinct e.chicago_day)::int as play_days,
+      max(e.created_at) filter (where e.counted_xp > 0) as reached_at
+    from public.xp_events e
+    join public.players p on p.id = e.player_id
+    where not p.banned
+      and (p_scope <> 'prize' or p.prize_eligible)
+      and (
+        (p_period = 'week' and e.week_start = v_period_key::date) or
+        (p_period = 'month' and e.month_key = v_period_key) or
+        (p_period = 'year' and e.year_key = v_period_key)
+      )
+    group by e.player_id, p.handle, p.home_county, p.prize_eligible
+    having sum(e.counted_xp) > 0
+  ),
+  ranked as (
+    select
+      row_number() over (
+        order by counted_xp desc, three_star_clears desc, play_days desc, reached_at asc
+      )::int as rank,
+      player_id,
+      handle,
+      home_county,
+      prize_eligible,
+      counted_xp,
+      three_star_clears,
+      play_days,
+      reached_at
+    from agg
+  )
+  select
+    coalesce((select jsonb_agg(to_jsonb(t.*)) from (select * from ranked order by rank limit v_safe_limit) t), '[]'::jsonb),
+    (select to_jsonb(r.*) from ranked r where r.player_id = v_uid limit 1)
+  into v_rows, v_me;
+
+  return jsonb_build_object(
+    'period', p_period,
+    'periodKey', v_period_key,
+    'scope', p_scope,
+    'prize', v_prize,
+    'rows', v_rows,
+    'me', v_me,
+    'todayCountedXp', coalesce(v_today_counted, 0)
+  );
+end;
+$$;
+grant execute on function public.leaderboard(text, text, int) to anon, authenticated;
+
+-- ---------- Period Close, Verification, Forfeit & Winner Claim RPCs ----------
+create or replace function public.close_leaderboard_period(p_period_kind text, p_period_key text)
+returns int
+language plpgsql security definer set search_path = public as $$
+declare
+  v_inserted int := 0;
+  v_prize_id uuid;
+  v_winner record;
+begin
+  if not public.is_trusted_operator() then
+    raise exception 'Only MFA-verified admins or trusted scheduled jobs may close periods.';
+  end if;
+
+  if exists (select 1 from public.period_results where period_kind = p_period_kind and period_key = p_period_key) then
+    return 0;
+  end if;
+
+  insert into public.period_results (
+    period_kind, period_key, rank, player_id, handle, home_county, prize_eligible,
+    counted_xp, three_star_clears, play_days, reached_at
+  )
+  with agg as (
+    select
+      e.player_id,
+      p.handle,
+      p.home_county,
+      p.prize_eligible,
+      sum(e.counted_xp)::int as counted_xp,
+      count(*) filter (where e.three_star)::int as three_star_clears,
+      count(distinct e.chicago_day)::int as play_days,
+      max(e.created_at) filter (where e.counted_xp > 0) as reached_at
+    from public.xp_events e
+    join public.players p on p.id = e.player_id
+    where not p.banned
+      and (
+        (p_period_kind = 'week' and e.week_start = p_period_key::date) or
+        (p_period_kind = 'month' and e.month_key = p_period_key) or
+        (p_period_kind = 'year' and e.year_key = p_period_key)
+      )
+    group by e.player_id, p.handle, p.home_county, p.prize_eligible
+    having sum(e.counted_xp) > 0
+  )
+  select
+    p_period_kind,
+    p_period_key,
+    row_number() over (order by counted_xp desc, three_star_clears desc, play_days desc, reached_at asc)::int,
+    player_id, handle, home_county, prize_eligible, counted_xp, three_star_clears, play_days, reached_at
+  from agg
+  limit 100;
+
+  get diagnostics v_inserted = row_count;
+
+  select id into v_prize_id from public.prizes where period_kind = p_period_kind and period_key = p_period_key;
+
+  select * into v_winner
+  from public.period_results
+  where period_kind = p_period_kind and period_key = p_period_key and prize_eligible and not disqualified
+  order by rank asc
+  limit 1;
+
+  if v_winner.player_id is not null then
+    insert into public.prize_awards (prize_id, period_kind, period_key, player_id, rank_finished, counted_xp, status)
+    values (v_prize_id, p_period_kind, p_period_key, v_winner.player_id, v_winner.rank, v_winner.counted_xp, 'pending_review');
+  end if;
+
+  perform public.write_admin_audit(
+    'leaderboard.close_period',
+    'period_results',
+    p_period_kind || ':' || p_period_key,
+    format('Closed %s period %s (%s ranked row(s))', p_period_kind, p_period_key, v_inserted),
+    jsonb_build_object('periodKind', p_period_kind, 'periodKey', p_period_key, 'rankedRows', v_inserted)
+  );
+
+  return v_inserted;
+end;
+$$;
+revoke all on function public.close_leaderboard_period(text, text) from public, anon;
+grant execute on function public.close_leaderboard_period(text, text) to authenticated, service_role;
+
+create or replace function public.approve_prize_award(p_award_id uuid) returns public.prize_awards
+language plpgsql security definer set search_path = public as $$
+declare
+  v_row public.prize_awards;
+begin
+  if not public.is_admin() then raise exception 'Admin MFA (aal2) required.'; end if;
+  update public.prize_awards
+  set status = 'notified',
+      claim_deadline = now() + interval '14 days'
+  where id = p_award_id
+  returning * into v_row;
+
+  if v_row.id is null then
+    raise exception 'Prize award not found.';
+  end if;
+
+  update public.period_results
+  set verified = true
+  where period_kind = v_row.period_kind and period_key = v_row.period_key and player_id = v_row.player_id;
+
+  perform public.write_admin_audit(
+    'prize_award.approve',
+    'prize_award',
+    v_row.id::text,
+    format('Approved & notified #%s winner for %s %s', v_row.rank_finished, v_row.period_kind, v_row.period_key),
+    jsonb_build_object('periodKind', v_row.period_kind, 'periodKey', v_row.period_key, 'rankFinished', v_row.rank_finished)
+  );
+
+  return v_row;
+end;
+$$;
+revoke all on function public.approve_prize_award(uuid) from public, anon;
+grant execute on function public.approve_prize_award(uuid) to authenticated;
+
+create or replace function public.forfeit_or_dq_award(p_award_id uuid, p_new_status text, p_reason text default null)
+returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_old public.prize_awards;
+  v_next record;
+  v_new_id uuid;
+begin
+  if not public.is_trusted_operator() then
+    raise exception 'Admin MFA (aal2) or trusted scheduled job required.';
+  end if;
+  if p_new_status not in ('forfeited', 'disqualified') then
+    raise exception 'Invalid status %', p_new_status;
+  end if;
+
+  update public.prize_awards set status = p_new_status where id = p_award_id returning * into v_old;
+  if v_old.id is null then return null; end if;
+
+  if p_new_status = 'disqualified' then
+    update public.period_results
+    set disqualified = true, dq_reason = coalesce(p_reason, 'Failed verification')
+    where period_kind = v_old.period_kind and period_key = v_old.period_key and player_id = v_old.player_id;
+  end if;
+
+  select * into v_next
+  from public.period_results pr
+  where pr.period_kind = v_old.period_kind
+    and pr.period_key = v_old.period_key
+    and pr.prize_eligible
+    and not pr.disqualified
+    and not exists (
+      select 1 from public.prize_awards pa
+      where pa.period_kind = pr.period_kind and pa.period_key = pr.period_key and pa.player_id = pr.player_id
+    )
+  order by pr.rank asc
+  limit 1;
+
+  if v_next.player_id is not null then
+    insert into public.prize_awards (
+      prize_id, period_kind, period_key, player_id, rank_finished, counted_xp, status
+    ) values (
+      v_old.prize_id, v_old.period_kind, v_old.period_key, v_next.player_id, v_next.rank, v_next.counted_xp, 'pending_review'
+    ) returning id into v_new_id;
+  end if;
+
+  perform public.write_admin_audit(
+    'prize_award.' || p_new_status,
+    'prize_award',
+    v_old.id::text,
+    format('Marked award %s for %s %s; alternate award: %s', p_new_status, v_old.period_kind, v_old.period_key, coalesce(v_new_id::text, 'none')),
+    jsonb_build_object(
+      'periodKind', v_old.period_kind,
+      'periodKey', v_old.period_key,
+      'status', p_new_status,
+      'reason', left(coalesce(p_reason, ''), 160),
+      'alternateAwardId', v_new_id
+    )
+  );
+
+  return v_new_id;
+end;
+$$;
+revoke all on function public.forfeit_or_dq_award(uuid, text, text) from public, anon;
+grant execute on function public.forfeit_or_dq_award(uuid, text, text) to authenticated, service_role;
+
+create or replace function public.sweep_expired_claims() returns int
+language plpgsql security definer set search_path = public as $$
+declare
+  v_expired record;
+  v_count int := 0;
+begin
+  if not public.is_trusted_operator() then
+    raise exception 'Admin MFA (aal2) or trusted scheduled job required.';
+  end if;
+  for v_expired in
+    select id from public.prize_awards where status = 'notified' and claim_deadline < now()
+  loop
+    perform public.forfeit_or_dq_award(v_expired.id, 'forfeited', '14-day claim window expired');
+    v_count := v_count + 1;
+  end loop;
+  return v_count;
+end;
+$$;
+revoke all on function public.sweep_expired_claims() from public, anon;
+grant execute on function public.sweep_expired_claims() to authenticated, service_role;
+
+drop function if exists public.submit_prize_claim(uuid, text, text, text, text, text, text, text, boolean);
+create or replace function public.submit_prize_claim(
+  p_award_id uuid,
+  p_name text,
+  p_email text,
+  p_line1 text,
+  p_line2 text,
+  p_city text,
+  p_state text,
+  p_zip text,
+  p_attested_iowa_18 boolean,
+  p_showcase_ok boolean default false
+) returns public.prize_awards
+language plpgsql security definer set search_path = public as $$
+declare
+  v_uid uuid := auth.uid();
+  v_row public.prize_awards;
+begin
+  if v_uid is null then raise exception 'Sign-in required.'; end if;
+  if not coalesce(p_attested_iowa_18, false) then
+    raise exception 'You must confirm you are 18+ and currently reside in Iowa.';
+  end if;
+  if upper(btrim(coalesce(p_state, ''))) not in ('IA', 'IOWA') then
+    raise exception 'Prize shipping addresses must be in Iowa (IA).';
+  end if;
+  if char_length(btrim(coalesce(p_name, ''))) < 2 or char_length(btrim(coalesce(p_line1, ''))) < 4 or char_length(btrim(coalesce(p_city, ''))) < 2 then
+    raise exception 'Please enter your full name and Iowa mailing address.';
+  end if;
+  if btrim(coalesce(p_zip, '')) !~ '^(50|51|52)\d{3}(-\d{4})?$' then
+    raise exception 'Please enter a valid 5-digit Iowa ZIP code (50xxx–52xxx).';
+  end if;
+
+  update public.prize_awards
+  set status = 'claimed',
+      claimed_at = now(),
+      recipient_name = btrim(p_name),
+      recipient_email = btrim(p_email),
+      shipping_line1 = btrim(p_line1),
+      shipping_line2 = nullif(btrim(coalesce(p_line2, '')), ''),
+      shipping_city = btrim(p_city),
+      shipping_state = 'IA',
+      shipping_zip = btrim(p_zip),
+      attested_iowa_18 = true,
+      showcase_ok = coalesce(p_showcase_ok, false)
+  where id = p_award_id
+    and player_id = v_uid
+    and status = 'notified'
+    and (claim_deadline is null or claim_deadline >= now())
+  returning * into v_row;
+
+  if v_row.id is null then
+    raise exception 'This prize claim is no longer active or has passed its 14-day deadline.';
+  end if;
+
+  return v_row;
+end;
+$$;
+grant execute on function public.submit_prize_claim(uuid, text, text, text, text, text, text, text, boolean, boolean) to authenticated;
+
+-- Public Winners Wall: ONLY verified winners who opted into showcase_ok, returning handle + county + prize + sponsor (never PII).
+create or replace function public.winners_wall(p_limit int default 20) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(to_jsonb(w.*)), '[]'::jsonb)
+  from (
+    select
+      pa.id,
+      pa.period_kind as "periodKind",
+      pa.period_key as "periodKey",
+      pl.handle,
+      pl.home_county as "homeCounty",
+      coalesce(pr.title, 'Sponsored Iowa Prize') as "prizeTitle",
+      coalesce(pr.sponsor_name, 'Iowa Sponsor') as "sponsorName",
+      pa.counted_xp as "countedXp",
+      coalesce(pa.shipped_at, pa.claimed_at, pa.created_at) as "awardedAt"
+    from public.prize_awards pa
+    join public.players pl on pl.id = pa.player_id
+    left join public.prizes pr on pr.id = pa.prize_id
+    where pa.status in ('claimed', 'shipped')
+      and pa.showcase_ok = true
+      and not pl.banned
+    order by coalesce(pa.shipped_at, pa.claimed_at, pa.created_at) desc
+    limit least(50, greatest(1, coalesce(p_limit, 20)))
+  ) w;
+$$;
+grant execute on function public.winners_wall(int) to anon, authenticated;
+
+-- Admin-only monthly sponsor proof-of-performance report RPC.
+create or replace function public.sponsor_report(p_sponsor_id uuid, p_from date, p_to date) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_sponsor jsonb;
+  v_impressions bigint := 0;
+  v_taps bigint := 0;
+  v_daily_reach_sum bigint := 0;
+  v_by_surface jsonb;
+  v_by_day jsonb;
+  v_offers jsonb;
+  v_board_players int := 0;
+  v_board_xp bigint := 0;
+  v_winners jsonb;
+begin
+  if not public.is_admin() then
+    raise exception 'Admin MFA (aal2) required.';
+  end if;
+
+  select jsonb_build_object(
+    'id', s.id,
+    'name', s.name,
+    'tagline', s.tagline,
+    'logoUrl', s.logo_url,
+    'websiteUrl', s.website_url,
+    'category', s.category,
+    'brandColor', s.brand_color,
+    'homeTown', s.home_town,
+    'homeCounty', s.home_county,
+    'logoApprovedAt', s.logo_approved_at,
+    'active', s.active
+  ) into v_sponsor
+  from public.sponsors s
+  where s.id = p_sponsor_id;
+
+  if v_sponsor is null then
+    raise exception 'Sponsor not found.';
+  end if;
+
+  select coalesce(sum(impressions), 0), coalesce(sum(taps), 0)
+  into v_impressions, v_taps
+  from public.sponsor_daily_stats
+  where sponsor_id = p_sponsor_id and chicago_day between p_from and p_to;
+
+  -- Note: anon_reach_hash rotates daily with America/Chicago date salt for zero-PII privacy,
+  -- so counting distinct hashes across [p_from, p_to] yields Summed Daily Reach (anon device-days).
+  select count(distinct anon_reach_hash)
+  into v_daily_reach_sum
+  from public.sponsor_daily_reach
+  where sponsor_id = p_sponsor_id and chicago_day between p_from and p_to;
+
+  select coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) into v_by_surface
+  from (
+    select
+      st.surface,
+      sum(st.impressions)::bigint as impressions,
+      sum(st.taps)::bigint as taps,
+      (
+        select count(distinct r.anon_reach_hash)::bigint
+        from public.sponsor_daily_reach r
+        where r.sponsor_id = p_sponsor_id and r.surface = st.surface and r.chicago_day between p_from and p_to
+      ) as "dailyReachSum",
+      (
+        select count(distinct r.anon_reach_hash)::bigint
+        from public.sponsor_daily_reach r
+        where r.sponsor_id = p_sponsor_id and r.surface = st.surface and r.chicago_day between p_from and p_to
+      ) as "uniquePlayers"
+    from public.sponsor_daily_stats st
+    where st.sponsor_id = p_sponsor_id and st.chicago_day between p_from and p_to
+    group by st.surface
+    order by sum(st.impressions) desc
+  ) t;
+
+  select coalesce(jsonb_agg(to_jsonb(d.*)), '[]'::jsonb) into v_by_day
+  from (
+    select
+      st.chicago_day as day,
+      sum(st.impressions)::bigint as impressions,
+      sum(st.taps)::bigint as taps,
+      (
+        select count(distinct r.anon_reach_hash)::bigint
+        from public.sponsor_daily_reach r
+        where r.sponsor_id = p_sponsor_id and r.chicago_day = st.chicago_day
+      ) as "dailyReachSum",
+      (
+        select count(distinct r.anon_reach_hash)::bigint
+        from public.sponsor_daily_reach r
+        where r.sponsor_id = p_sponsor_id and r.chicago_day = st.chicago_day
+      ) as "uniquePlayers"
+    from public.sponsor_daily_stats st
+    where st.sponsor_id = p_sponsor_id and st.chicago_day between p_from and p_to
+    group by st.chicago_day
+    order by st.chicago_day asc
+  ) d;
+
+  select coalesce(jsonb_agg(to_jsonb(o.*)), '[]'::jsonb) into v_offers
+  from (
+    select
+      so.id,
+      so.title,
+      (select count(*)::int from public.offer_codes c where c.offer_id = so.id) as "totalCodes",
+      (select count(*)::int from public.offer_claims cl where cl.offer_id = so.id and (cl.claimed_at at time zone 'America/Chicago')::date between p_from and p_to) as "claimedCount",
+      (select count(*)::int from public.offer_claims cl where cl.offer_id = so.id and cl.redeemed_at is not null and (cl.redeemed_at at time zone 'America/Chicago')::date between p_from and p_to) as "redeemedCount"
+    from public.sponsor_offers so
+    where so.sponsor_id = p_sponsor_id
+    order by so.created_at desc
+  ) o;
+
+  select count(distinct e.player_id)::int, coalesce(sum(e.counted_xp), 0)::bigint
+  into v_board_players, v_board_xp
+  from public.xp_events e
+  where e.chicago_day between p_from and p_to and e.counted_xp > 0;
+
+  select coalesce(jsonb_agg(to_jsonb(w.*)), '[]'::jsonb) into v_winners
+  from (
+    select
+      pa.period_kind as "periodKind",
+      pa.period_key as "periodKey",
+      pr.title as "prizeTitle",
+      case when pa.showcase_ok then pl.handle else 'Verified Iowa Winner' end as handle,
+      case when pa.showcase_ok then pl.home_county else 'Iowa' end as "homeCounty",
+      pa.showcase_ok as "showcaseConsent",
+      pa.counted_xp as "countedXp",
+      pa.status
+    from public.prize_awards pa
+    join public.prizes pr on pr.id = pa.prize_id
+    join public.players pl on pl.id = pa.player_id
+    where pr.sponsor_id = p_sponsor_id
+      and pa.status in ('notified', 'claimed', 'shipped')
+      and (
+        (coalesce(pa.shipped_at, pa.claimed_at, pa.created_at) at time zone 'America/Chicago')::date between p_from and p_to
+        or (pa.period_kind = 'week' and pa.period_key ~ '^\d{4}-\d{2}-\d{2}$' and daterange(pa.period_key::date, (pa.period_key::date + 6), '[]') && daterange(p_from, p_to, '[]'))
+        or (pa.period_kind = 'month' and pa.period_key ~ '^\d{4}-\d{2}$' and daterange((pa.period_key || '-01')::date, ((pa.period_key || '-01')::date + interval '1 month - 1 day')::date, '[]') && daterange(p_from, p_to, '[]'))
+        or (pa.period_kind = 'year' and pa.period_key ~ '^\d{4}$' and daterange((pa.period_key || '-01-01')::date, (pa.period_key || '-12-31')::date, '[]') && daterange(p_from, p_to, '[]'))
+      )
+    order by pa.created_at desc
+  ) w;
+
+  return jsonb_build_object(
+    'sponsor', v_sponsor,
+    'from', p_from,
+    'to', p_to,
+    'impressions', v_impressions,
+    'taps', v_taps,
+    'ctrPct', case when v_impressions > 0 then round((v_taps::numeric * 100.0) / v_impressions, 2) else 0 end,
+    'reachMetricKind', 'daily_anonymous_sum',
+    'dailyReachSum', v_daily_reach_sum,
+    'uniquePlayers', v_daily_reach_sum,
+    'bySurface', v_by_surface,
+    'byDay', v_by_day,
+    'offers', v_offers,
+    'activeBoardPlayers', v_board_players,
+    'boardPopCansEarned', v_board_xp,
+    'winners', v_winners
+  );
+end;
+$$;
+revoke all on function public.sponsor_report(uuid, date, date) from public, anon;
+grant execute on function public.sponsor_report(uuid, date, date) to authenticated;
+
+-- ============================================================================
+-- ATOMIC ADMIN OPERATIONS + PRIZE/FLIGHT SYNC + AUDIT TRIGGERS
+-- ============================================================================
+
+-- Keep public.prizes synchronized whenever a prize_presenter flight with prizeTitle is activated/updated.
+create or replace function public.sync_prize_from_flight() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  v_sponsor public.sponsors;
+  v_title text := btrim(coalesce(new.creative ->> 'prizeTitle', ''));
+  v_desc text := left(btrim(coalesce(new.creative ->> 'prizeDescription', '')), 280);
+  v_arv numeric := 0;
+begin
+  if new.placement <> 'prize_presenter' or new.period_kind is null or new.period_key is null then
+    return new;
+  end if;
+  if new.status not in ('approved', 'live') or char_length(v_title) < 3 then
+    return new;
+  end if;
+
+  begin
+    v_arv := greatest(0, coalesce((new.creative ->> 'arvUsd')::numeric, 0));
+  exception when others then
+    v_arv := 0;
+  end;
+
+  select * into v_sponsor from public.sponsors where id = new.sponsor_id;
+  if v_sponsor.id is null then
+    return new;
+  end if;
+
+  insert into public.prizes (
+    period_kind, period_key, sponsor_id, sponsorship_id,
+    sponsor_name, sponsor_tagline, sponsor_url, sponsor_logo_url,
+    title, description, arv_usd
+  ) values (
+    new.period_kind,
+    new.period_key,
+    v_sponsor.id,
+    new.id,
+    v_sponsor.name,
+    v_sponsor.tagline,
+    v_sponsor.website_url,
+    case when v_sponsor.logo_approved_at is not null then v_sponsor.logo_url else null end,
+    left(v_title, 100),
+    v_desc,
+    v_arv
+  )
+  on conflict (period_kind, period_key) do update set
+    sponsor_id = excluded.sponsor_id,
+    sponsorship_id = excluded.sponsorship_id,
+    sponsor_name = excluded.sponsor_name,
+    sponsor_tagline = excluded.sponsor_tagline,
+    sponsor_url = excluded.sponsor_url,
+    sponsor_logo_url = excluded.sponsor_logo_url,
+    title = excluded.title,
+    description = excluded.description,
+    arv_usd = excluded.arv_usd;
+
+  return new;
+end;
+$$;
+drop trigger if exists trg_sync_prize_from_flight on public.sponsorships;
+create trigger trg_sync_prize_from_flight
+  after insert or update on public.sponsorships
+  for each row execute function public.sync_prize_from_flight();
+
+-- Atomic prize upsert that resolves canonical sponsor identity and synchronizes its prize_presenter flight.
+create or replace function public.admin_save_prize(
+  p_period_kind text,
+  p_period_key text,
+  p_title text,
+  p_description text default '',
+  p_arv_usd numeric default 0,
+  p_sponsor_id uuid default null,
+  p_sponsor_name text default null,
+  p_sponsor_tagline text default '',
+  p_sponsor_url text default null,
+  p_image_url text default null,
+  p_rules_url text default null,
+  p_sync_flight boolean default true
+) returns public.prizes
+language plpgsql security definer set search_path = public as $$
+declare
+  v_sponsor public.sponsors;
+  v_sponsorship_id uuid;
+  v_starts date;
+  v_ends date;
+  v_name text := btrim(coalesce(p_sponsor_name, ''));
+  v_tagline text := btrim(coalesce(p_sponsor_tagline, ''));
+  v_url text := nullif(btrim(coalesce(p_sponsor_url, '')), '');
+  v_logo text := null;
+  v_row public.prizes;
+begin
+  if not public.is_admin() then
+    raise exception 'Admin MFA (aal2) required.';
+  end if;
+  if p_period_kind not in ('week', 'month', 'year') then
+    raise exception 'Invalid period_kind %', p_period_kind;
+  end if;
+
+  if p_sponsor_id is not null then
+    select * into v_sponsor from public.sponsors where id = p_sponsor_id;
+    if v_sponsor.id is null then
+      raise exception 'Selected sponsor does not exist.';
+    end if;
+    v_name := v_sponsor.name;
+    if v_tagline = '' then v_tagline := v_sponsor.tagline; end if;
+    if v_url is null then v_url := v_sponsor.website_url; end if;
+    if v_sponsor.logo_approved_at is not null then v_logo := v_sponsor.logo_url; end if;
+
+    if coalesce(p_sync_flight, true) and public.sponsor_is_cleared(p_sponsor_id) then
+      if p_period_kind = 'week' then
+        v_starts := p_period_key::date;
+        v_ends := v_starts + 6;
+      elsif p_period_kind = 'month' then
+        v_starts := (p_period_key || '-01')::date;
+        v_ends := (v_starts + interval '1 month - 1 day')::date;
+      else
+        v_starts := (p_period_key || '-01-01')::date;
+        v_ends := (p_period_key || '-12-31')::date;
+      end if;
+
+      select id into v_sponsorship_id
+      from public.sponsorships
+      where placement = 'prize_presenter'
+        and period_kind = p_period_kind
+        and period_key = p_period_key
+        and status in ('approved', 'live', 'draft')
+      order by created_at desc
+      limit 1;
+
+      if v_sponsorship_id is not null then
+        update public.sponsorships
+        set sponsor_id = p_sponsor_id,
+            starts_on = v_starts,
+            ends_on = v_ends,
+            status = case when public.chicago_today() between v_starts and v_ends then 'live' else 'approved' end,
+            creative = jsonb_build_object(
+              'prizeTitle', btrim(p_title),
+              'prizeDescription', btrim(coalesce(p_description, '')),
+              'arvUsd', greatest(0, coalesce(p_arv_usd, 0))
+            )
+        where id = v_sponsorship_id;
+      else
+        insert into public.sponsorships (
+          sponsor_id, placement, period_kind, period_key, county, starts_on, ends_on, status, creative
+        ) values (
+          p_sponsor_id,
+          'prize_presenter',
+          p_period_kind,
+          p_period_key,
+          null,
+          v_starts,
+          v_ends,
+          case when public.chicago_today() between v_starts and v_ends then 'live' else 'approved' end,
+          jsonb_build_object(
+            'prizeTitle', btrim(p_title),
+            'prizeDescription', btrim(coalesce(p_description, '')),
+            'arvUsd', greatest(0, coalesce(p_arv_usd, 0))
+          )
+        ) returning id into v_sponsorship_id;
+      end if;
+    end if;
+  end if;
+
+  if v_name = '' then
+    raise exception 'Sponsor name is required.';
+  end if;
+
+  insert into public.prizes (
+    period_kind, period_key, sponsor_id, sponsorship_id,
+    sponsor_name, sponsor_tagline, sponsor_url, sponsor_logo_url,
+    title, description, arv_usd, image_url, rules_url
+  ) values (
+    p_period_kind,
+    p_period_key,
+    p_sponsor_id,
+    v_sponsorship_id,
+    v_name,
+    v_tagline,
+    v_url,
+    v_logo,
+    btrim(p_title),
+    btrim(coalesce(p_description, '')),
+    greatest(0, coalesce(p_arv_usd, 0)),
+    nullif(btrim(coalesce(p_image_url, '')), ''),
+    nullif(btrim(coalesce(p_rules_url, '')), '')
+  )
+  on conflict (period_kind, period_key) do update set
+    sponsor_id = excluded.sponsor_id,
+    sponsorship_id = coalesce(excluded.sponsorship_id, public.prizes.sponsorship_id),
+    sponsor_name = excluded.sponsor_name,
+    sponsor_tagline = excluded.sponsor_tagline,
+    sponsor_url = excluded.sponsor_url,
+    sponsor_logo_url = excluded.sponsor_logo_url,
+    title = excluded.title,
+    description = excluded.description,
+    arv_usd = excluded.arv_usd,
+    image_url = excluded.image_url,
+    rules_url = excluded.rules_url
+  returning * into v_row;
+
+  perform public.write_admin_audit(
+    'prize.save',
+    'prize',
+    v_row.id::text,
+    format('Saved %s prize (%s): %s · %s', p_period_kind, p_period_key, v_row.title, v_row.sponsor_name),
+    jsonb_build_object('periodKind', p_period_kind, 'periodKey', p_period_key, 'sponsorId', p_sponsor_id, 'sponsorshipId', v_row.sponsorship_id)
+  );
+
+  return v_row;
+end;
+$$;
+revoke all on function public.admin_save_prize(text, text, text, text, numeric, uuid, text, text, text, text, text, boolean) from public, anon;
+grant execute on function public.admin_save_prize(text, text, text, text, numeric, uuid, text, text, text, text, text, boolean) to authenticated;
+
+-- Atomic Featured / Sponsored Daily Puzzle scheduling & rescheduling RPC.
+create or replace function public.admin_schedule_featured_puzzle(
+  p_day date,
+  p_title text,
+  p_town text,
+  p_county text,
+  p_story text,
+  p_credit text,
+  p_art jsonb,
+  p_settings jsonb,
+  p_seed int,
+  p_photo_path text,
+  p_submission_id uuid default null,
+  p_studio jsonb default null,
+  p_slug text default null,
+  p_sponsor_id uuid default null,
+  p_sponsor_story_blurb text default null
+) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_prev public.featured_puzzles;
+  v_sponsor public.sponsors;
+  v_sponsorship_id uuid := null;
+  v_flight_status text;
+begin
+  if not public.is_admin() then
+    raise exception 'Admin MFA (aal2) required.';
+  end if;
+
+  select * into v_prev from public.featured_puzzles where day = p_day for update;
+
+  if p_sponsor_id is not null then
+    if not public.sponsor_is_cleared(p_sponsor_id) then
+      raise exception 'Selected sponsor must have active status, brand permission, and signed agreement date before sponsoring a Daily Puzzle.';
+    end if;
+    select * into v_sponsor from public.sponsors where id = p_sponsor_id;
+    v_flight_status := case when p_day <= public.chicago_today() then 'live' else 'approved' end;
+
+    if v_prev.sponsorship_id is not null and exists (select 1 from public.sponsorships where id = v_prev.sponsorship_id) then
+      update public.sponsorships
+      set sponsor_id = p_sponsor_id,
+          county = p_county,
+          starts_on = p_day,
+          ends_on = p_day,
+          status = v_flight_status,
+          creative = jsonb_build_object(
+            'headline', btrim(p_title),
+            'storyBlurb', coalesce(nullif(btrim(coalesce(p_sponsor_story_blurb, '')), ''), btrim(coalesce(p_story, '')))
+          )
+      where id = v_prev.sponsorship_id
+      returning id into v_sponsorship_id;
+    else
+      insert into public.sponsorships (
+        sponsor_id, placement, period_kind, period_key, county, starts_on, ends_on, status, creative
+      ) values (
+        p_sponsor_id,
+        'sponsored_puzzle',
+        null,
+        null,
+        p_county,
+        p_day,
+        p_day,
+        v_flight_status,
+        jsonb_build_object(
+          'headline', btrim(p_title),
+          'storyBlurb', coalesce(nullif(btrim(coalesce(p_sponsor_story_blurb, '')), ''), btrim(coalesce(p_story, '')))
+        )
+      ) returning id into v_sponsorship_id;
+    end if;
+  elsif v_prev.sponsorship_id is not null then
+    update public.sponsorships
+    set status = 'ended'
+    where id = v_prev.sponsorship_id and placement = 'sponsored_puzzle';
+  end if;
+
+  insert into public.featured_puzzles (
+    day, title, town, county, story, credit, art, settings, seed, photo_path, submission_id,
+    sponsor_id, sponsorship_id, sponsor_name, sponsor_tagline, sponsor_url, sponsor_logo_url
+  ) values (
+    p_day,
+    btrim(p_title),
+    btrim(coalesce(p_town, '')),
+    btrim(p_county),
+    btrim(coalesce(p_story, '')),
+    btrim(p_credit),
+    p_art,
+    p_settings,
+    p_seed,
+    p_photo_path,
+    p_submission_id,
+    v_sponsor.id,
+    v_sponsorship_id,
+    v_sponsor.name,
+    v_sponsor.tagline,
+    v_sponsor.website_url,
+    case when v_sponsor.logo_approved_at is not null then v_sponsor.logo_url else null end
+  )
+  on conflict (day) do update set
+    title = excluded.title,
+    town = excluded.town,
+    county = excluded.county,
+    story = excluded.story,
+    credit = excluded.credit,
+    art = excluded.art,
+    settings = excluded.settings,
+    seed = excluded.seed,
+    photo_path = excluded.photo_path,
+    submission_id = excluded.submission_id,
+    sponsor_id = excluded.sponsor_id,
+    sponsorship_id = excluded.sponsorship_id,
+    sponsor_name = excluded.sponsor_name,
+    sponsor_tagline = excluded.sponsor_tagline,
+    sponsor_url = excluded.sponsor_url,
+    sponsor_logo_url = excluded.sponsor_logo_url;
+
+  if v_prev.submission_id is not null and v_prev.submission_id is distinct from p_submission_id then
+    update public.submissions set featured_on = null where id = v_prev.submission_id and featured_on = p_day;
+  end if;
+
+  if p_submission_id is not null then
+    update public.submissions
+    set status = 'approved',
+        featured_on = p_day,
+        studio = coalesce(p_studio, studio),
+        slug = coalesce(p_slug, slug)
+    where id = p_submission_id;
+  end if;
+
+  perform public.write_admin_audit(
+    'featured_puzzle.schedule',
+    'featured_puzzle',
+    p_day::text,
+    format('Scheduled Daily Puzzle "%s" for %s%s', btrim(p_title), p_day, case when v_sponsor.id is not null then ' (Sponsored by ' || v_sponsor.name || ')' else '' end),
+    jsonb_build_object('day', p_day, 'submissionId', p_submission_id, 'sponsorId', v_sponsor.id, 'sponsorshipId', v_sponsorship_id)
+  );
+
+  return jsonb_build_object(
+    'day', p_day,
+    'sponsorshipId', v_sponsorship_id,
+    'previousPhotoPath', case when v_prev.photo_path is distinct from p_photo_path then v_prev.photo_path else null end
+  );
+end;
+$$;
+revoke all on function public.admin_schedule_featured_puzzle(date, text, text, text, text, text, jsonb, jsonb, int, text, uuid, jsonb, text, uuid, text) from public, anon;
+grant execute on function public.admin_schedule_featured_puzzle(date, text, text, text, text, text, jsonb, jsonb, int, text, uuid, jsonb, text, uuid, text) to authenticated;
+
+create or replace function public.admin_unschedule_featured_puzzle(p_day date)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_prev public.featured_puzzles;
+begin
+  if not public.is_admin() then
+    raise exception 'Admin MFA (aal2) required.';
+  end if;
+
+  delete from public.featured_puzzles where day = p_day returning * into v_prev;
+  if v_prev.day is null then
+    return jsonb_build_object('day', p_day, 'removedPhotoPath', null);
+  end if;
+
+  update public.submissions
+  set featured_on = null
+  where featured_on = p_day or (v_prev.submission_id is not null and id = v_prev.submission_id);
+
+  if v_prev.sponsorship_id is not null then
+    if exists (select 1 from public.sponsor_daily_stats where sponsorship_id = v_prev.sponsorship_id) then
+      update public.sponsorships set status = 'ended' where id = v_prev.sponsorship_id;
+    else
+      delete from public.sponsorships where id = v_prev.sponsorship_id and placement = 'sponsored_puzzle';
+    end if;
+  end if;
+
+  perform public.write_admin_audit(
+    'featured_puzzle.unschedule',
+    'featured_puzzle',
+    p_day::text,
+    format('Unscheduled Daily Puzzle "%s" from %s', v_prev.title, p_day),
+    jsonb_build_object('day', p_day, 'submissionId', v_prev.submission_id, 'sponsorshipId', v_prev.sponsorship_id)
+  );
+
+  return jsonb_build_object('day', p_day, 'removedPhotoPath', v_prev.photo_path);
+end;
+$$;
+revoke all on function public.admin_unschedule_featured_puzzle(date) from public, anon;
+grant execute on function public.admin_unschedule_featured_puzzle(date) to authenticated;
+
+-- Non-PII automatic audit triggers for direct admin table updates.
+create or replace function public.audit_admin_table_change() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  v_id text := '';
+  v_summary text := '';
+  v_meta jsonb := '{}'::jsonb;
+begin
+  if not public.is_admin() then
+    return coalesce(new, old);
+  end if;
+
+  if tg_table_name = 'submissions' then
+    v_id := coalesce(new.id, old.id)::text;
+    v_summary := format('Submission "%s" -> %s', coalesce(new.title, old.title), coalesce(new.status, 'deleted'));
+    v_meta := jsonb_build_object('status', coalesce(new.status, 'deleted'), 'county', coalesce(new.county, old.county), 'featuredOn', new.featured_on);
+  elsif tg_table_name = 'sponsors' then
+    v_id := coalesce(new.id, old.id)::text;
+    v_summary := format('Sponsor "%s" (%s)', coalesce(new.name, old.name), lower(tg_op));
+    v_meta := jsonb_build_object('active', new.active, 'category', coalesce(new.category, old.category));
+  elsif tg_table_name = 'sponsor_private' then
+    v_id := coalesce(new.sponsor_id, old.sponsor_id)::text;
+    v_summary := format('Updated sponsor clearance (permission=%s, signed=%s)', coalesce(new.brand_permission_granted::text, 'false'), coalesce(new.agreement_signed_on::text, 'none'));
+    v_meta := jsonb_build_object('brandPermissionGranted', new.brand_permission_granted, 'agreementSignedOn', new.agreement_signed_on);
+  elsif tg_table_name = 'sponsorships' then
+    v_id := coalesce(new.id, old.id)::text;
+    v_summary := format('Flight %s (%s -> %s) [%s]', coalesce(new.placement, old.placement), coalesce(new.starts_on, old.starts_on), coalesce(new.ends_on, old.ends_on), coalesce(new.status, 'deleted'));
+    v_meta := jsonb_build_object('placement', coalesce(new.placement, old.placement), 'status', coalesce(new.status, 'deleted'), 'sponsorId', coalesce(new.sponsor_id, old.sponsor_id));
+  elsif tg_table_name = 'sponsor_offers' then
+    v_id := coalesce(new.id, old.id)::text;
+    v_summary := format('Neighbor perk "%s" (%s)', coalesce(new.title, old.title), lower(tg_op));
+    v_meta := jsonb_build_object('active', new.active, 'unlockRule', coalesce(new.unlock_rule, old.unlock_rule));
+  elsif tg_table_name = 'prize_awards' and tg_op = 'UPDATE' and old.status is distinct from new.status then
+    -- Never record recipient names, emails, or street addresses in audit logs.
+    v_id := new.id::text;
+    v_summary := format('Award status %s -> %s (%s %s)', old.status, new.status, new.period_kind, new.period_key);
+    v_meta := jsonb_build_object('oldStatus', old.status, 'newStatus', new.status, 'periodKind', new.period_kind, 'periodKey', new.period_key);
+  elsif tg_table_name = 'players' and tg_op = 'UPDATE' and old.banned is distinct from new.banned then
+    v_id := new.id::text;
+    v_summary := format('Player @%s banned=%s', new.handle, new.banned);
+    v_meta := jsonb_build_object('handle', new.handle, 'banned', new.banned);
+  elsif tg_table_name = 'anomaly_flags' and tg_op = 'UPDATE' and old.resolved is distinct from new.resolved then
+    v_id := new.id::text;
+    v_summary := format('Anomaly flag #%s resolved=%s (%s)', new.id, new.resolved, new.kind);
+    v_meta := jsonb_build_object('kind', new.kind, 'severity', new.severity, 'resolved', new.resolved);
+  else
+    return coalesce(new, old);
+  end if;
+
+  perform public.write_admin_audit(tg_table_name || '.' || lower(tg_op), tg_table_name, v_id, v_summary, v_meta);
+  return coalesce(new, old);
+end;
+$$;
+revoke all on function public.audit_admin_table_change() from public, anon, authenticated;
+
+drop trigger if exists trg_audit_submissions on public.submissions;
+create trigger trg_audit_submissions after update or delete on public.submissions for each row execute function public.audit_admin_table_change();
+drop trigger if exists trg_audit_sponsors on public.sponsors;
+create trigger trg_audit_sponsors after insert or update or delete on public.sponsors for each row execute function public.audit_admin_table_change();
+drop trigger if exists trg_audit_sponsor_private on public.sponsor_private;
+create trigger trg_audit_sponsor_private after insert or update on public.sponsor_private for each row execute function public.audit_admin_table_change();
+drop trigger if exists trg_audit_sponsorships on public.sponsorships;
+create trigger trg_audit_sponsorships after insert or update or delete on public.sponsorships for each row execute function public.audit_admin_table_change();
+drop trigger if exists trg_audit_sponsor_offers on public.sponsor_offers;
+create trigger trg_audit_sponsor_offers after insert or update or delete on public.sponsor_offers for each row execute function public.audit_admin_table_change();
+drop trigger if exists trg_audit_prize_awards on public.prize_awards;
+create trigger trg_audit_prize_awards after update on public.prize_awards for each row execute function public.audit_admin_table_change();
+drop trigger if exists trg_audit_players on public.players;
+create trigger trg_audit_players after update on public.players for each row execute function public.audit_admin_table_change();
+drop trigger if exists trg_audit_anomaly_flags on public.anomaly_flags;
+create trigger trg_audit_anomaly_flags after update on public.anomaly_flags for each row execute function public.audit_admin_table_change();
+

@@ -73,7 +73,8 @@ Deno.serve(async (req: Request) => {
   const valid = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, cryptoKey, rawSig, signedMessage);
   if (!valid) return new Response('Invalid SSV signature', { status: 403 });
 
-  const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+  const serviceKey = (Deno.env.get('SB_SECRET_KEY') ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'))!;
+  const admin = createClient(Deno.env.get('SUPABASE_URL')!, serviceKey);
   await admin.from('ad_ssv_nonces').upsert({
     nonce: customData,
     player_id: /^[0-9a-f-]{36}$/i.test(userId) ? userId : null,
