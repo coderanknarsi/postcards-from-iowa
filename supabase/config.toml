@@ -177,8 +177,9 @@ enable_refresh_token_rotation = true
 # Allows refresh tokens to be reused after expiry, up to the specified interval in seconds.
 # Requires enable_refresh_token_rotation = true.
 refresh_token_reuse_interval = 10
-# Allow/disallow new user signups to your project. Existing users can still sign in.
-enable_signup = false
+# Allow/disallow new user signups to your project. Must remain true so anonymous mobile players
+# can call signInAnonymously(); admin privileges are strictly gated by public.admins + aal2 TOTP MFA.
+enable_signup = true
 # Allow/disallow anonymous sign-ins to your project.
 enable_anonymous_sign_ins = true
 # Allow/disallow testing manual linking of accounts
