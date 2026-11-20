@@ -195,10 +195,82 @@ export async function updateAdminPassword(newPassword: string): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
-export async function beginTotpEnrollment(): Promise<TotpEnrollment> {
+const PENDING_TOTP_STORAGE_KEY = 'postcards-from-iowa:admin-pending-totp';
+
+interface StoredPendingTotp extends TotpEnrollment {
+  userId: string;
+}
+
+function readPendingTotp(userId: string): TotpEnrollment | null {
+  try {
+    const raw = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(PENDING_TOTP_STORAGE_KEY) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredPendingTotp>;
+    if (
+      parsed.userId === userId &&
+      typeof parsed.factorId === 'string' &&
+      typeof parsed.qrCode === 'string' &&
+      typeof parsed.secret === 'string' &&
+      typeof parsed.uri === 'string'
+    ) {
+      return {
+        factorId: parsed.factorId,
+        qrCode: parsed.qrCode,
+        secret: parsed.secret,
+        uri: parsed.uri,
+      };
+    }
+  } catch {
+    // Ignore restricted sessionStorage environments.
+  }
+  return null;
+}
+
+function writePendingTotp(userId: string, enrollment: TotpEnrollment): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    const payload: StoredPendingTotp = { userId, ...enrollment };
+    sessionStorage.setItem(PENDING_TOTP_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore restricted sessionStorage environments.
+  }
+}
+
+export function clearPendingTotp(): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(PENDING_TOTP_STORAGE_KEY);
+  } catch {
+    // Ignore restricted sessionStorage environments.
+  }
+}
+
+function normalizeQrDataUrl(qrCode: string): string {
+  const rawPrefix = 'data:image/svg+xml;utf-8,';
+  if (qrCode.startsWith(rawPrefix) && qrCode.slice(rawPrefix.length).trimStart().startsWith('<')) {
+    return `${rawPrefix}${encodeURIComponent(qrCode.slice(rawPrefix.length))}`;
+  }
+  return qrCode;
+}
+
+export async function beginTotpEnrollment(forceReset = false): Promise<TotpEnrollment> {
   const sb = getAdminSupabase();
-  // Clean up any stale unverified TOTP factors before enrolling a fresh QR code.
+  const { data: userRes } = await sb.auth.getUser();
+  const userId = userRes.user?.id ?? '';
   const { data: existing } = await sb.auth.mfa.listFactors();
+
+  // Reuse an active pending enrollment across page refreshes / app-switches so scanning
+  // the QR code on a phone and returning to the browser never invalidates the factor.
+  if (!forceReset && userId) {
+    const cached = readPendingTotp(userId);
+    if (cached) {
+      const stillPending = (existing?.all ?? []).some(
+        (f) => f.id === cached.factorId && f.factor_type === 'totp' && f.status === 'unverified',
+      );
+      if (stillPending) return cached;
+    }
+  }
+
+  // Clean up any stale unverified TOTP factors before enrolling a fresh QR code.
   for (const factor of existing?.all ?? []) {
     if (factor.factor_type === 'totp' && factor.status === 'unverified') {
       await sb.auth.mfa.unenroll({ factorId: factor.id });
@@ -209,12 +281,14 @@ export async function beginTotpEnrollment(): Promise<TotpEnrollment> {
     friendlyName: 'Postcards from Iowa Admin',
   });
   if (error || !data) throw new Error(error?.message ?? 'Could not start TOTP MFA enrollment.');
-  return {
+  const enrollment: TotpEnrollment = {
     factorId: data.id,
-    qrCode: data.totp.qr_code,
+    qrCode: normalizeQrDataUrl(data.totp.qr_code),
     secret: data.totp.secret,
     uri: data.totp.uri,
   };
+  if (userId) writePendingTotp(userId, enrollment);
+  return enrollment;
 }
 
 export async function verifyTotpFactor(factorId: string, code: string): Promise<void> {
@@ -231,9 +305,11 @@ export async function verifyTotpFactor(factorId: string, code: string): Promise<
     code: digits,
   });
   if (verifyErr) throw new Error(verifyErr.message);
+  clearPendingTotp();
 }
 
 export async function signOutAdmin(): Promise<void> {
+  clearPendingTotp();
   if (isAdminDevSandboxActive()) {
     setAdminDevSandboxActive(false);
     return;

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { KeyRound, Lock, LogIn, LogOut, ShieldAlert, ShieldCheck, Wrench } from 'lucide-react';
 import { APP_NAME } from '../../brand';
 import {
@@ -43,6 +43,8 @@ export function AdminAuthGate({
   const [newPassword, setNewPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [enrollment, setEnrollment] = useState<TotpEnrollment | null>(null);
+  const [enrolling, setEnrolling] = useState(false);
+  const enrollInFlightRef = useRef(false);
   const [forgotMode, setForgotMode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: 'error' | 'info'; text: string } | null>(null);
@@ -74,10 +76,11 @@ export function AdminAuthGate({
 
   // Automatically start QR enrollment when entering mfa-enroll phase if not started yet.
   useEffect(() => {
-    if (snapshot.phase !== 'mfa-enroll' || enrollment || busy) return;
+    if (snapshot.phase !== 'mfa-enroll' || enrollment || enrollInFlightRef.current) return;
     let cancelled = false;
-    setBusy(true);
-    void beginTotpEnrollment()
+    enrollInFlightRef.current = true;
+    setEnrolling(true);
+    void beginTotpEnrollment(false)
       .then((payload) => {
         if (!cancelled) setEnrollment(payload);
       })
@@ -90,7 +93,8 @@ export function AdminAuthGate({
         }
       })
       .finally(() => {
-        if (!cancelled) setBusy(false);
+        enrollInFlightRef.current = false;
+        if (!cancelled) setEnrolling(false);
       });
     return () => {
       cancelled = true;
@@ -416,10 +420,33 @@ export function AdminAuthGate({
               />
             </label>
             <div className="adm-action-bar">
-              <button type="submit" className="adm-btn adm-btn-primary" disabled={busy || !enrollment}>
+              <button type="submit" className="adm-btn adm-btn-primary" disabled={busy || enrolling || !enrollment}>
                 <ShieldCheck size={16} /> {busy ? 'Verifying…' : 'Verify & Unlock Console'}
               </button>
-              <button type="button" className="adm-btn adm-btn-ghost" onClick={() => void handleSignOut()} disabled={busy}>
+              <button
+                type="button"
+                className="adm-btn adm-btn-ghost"
+                disabled={busy || enrolling}
+                onClick={async () => {
+                  setEnrolling(true);
+                  setMessage(null);
+                  setTotpCode('');
+                  try {
+                    const fresh = await beginTotpEnrollment(true);
+                    setEnrollment(fresh);
+                  } catch (err) {
+                    setMessage({
+                      kind: 'error',
+                      text: err instanceof Error ? err.message : 'Could not generate a new QR code.',
+                    });
+                  } finally {
+                    setEnrolling(false);
+                  }
+                }}
+              >
+                New QR Code
+              </button>
+              <button type="button" className="adm-btn adm-btn-ghost" onClick={() => void handleSignOut()} disabled={busy || enrolling}>
                 Sign Out
               </button>
             </div>
