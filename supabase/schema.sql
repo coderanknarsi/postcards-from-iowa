@@ -149,6 +149,8 @@ create table if not exists public.community_photos (
   -- Public credit shown on the Polaroid/postcard, e.g. 'Jane from Winterset' (first name + town only).
   credit text not null check (char_length(credit) between 1 and 60),
   photo_path text not null, -- path in the public 'featured' bucket (e.g. gallery/<id>.jpg)
+  width int not null default 1080 check (width between 120 and 8192),
+  height int not null default 1080 check (height between 120 and 8192),
   show_on_home boolean not null default true,
   show_between_levels boolean not null default true,
   active boolean not null default true,
@@ -2162,13 +2164,19 @@ create or replace function public.admin_publish_community_photo(
   p_story text default '',
   p_credit text default '',
   p_photo_path text default '',
+  p_width int default 1080,
+  p_height int default 1080,
   p_show_on_home boolean default true,
-  p_show_between_levels boolean default true
+  p_show_between_levels boolean default true,
+  p_active boolean default true
 ) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
   v_prev public.community_photos;
   v_target_id uuid;
+  v_width int := greatest(120, least(8192, coalesce(p_width, 1080)));
+  v_height int := greatest(120, least(8192, coalesce(p_height, 1080)));
+  v_active boolean := coalesce(p_active, true);
 begin
   if not public.is_admin() then
     raise exception 'Admin MFA (aal2) required.';
@@ -2185,7 +2193,7 @@ begin
 
   insert into public.community_photos (
     id, submission_id, title, town, county, story, credit, photo_path,
-    show_on_home, show_between_levels, active, published_at
+    width, height, show_on_home, show_between_levels, active, published_at
   ) values (
     v_target_id,
     p_submission_id,
@@ -2195,9 +2203,11 @@ begin
     btrim(coalesce(p_story, '')),
     btrim(p_credit),
     btrim(p_photo_path),
+    v_width,
+    v_height,
     coalesce(p_show_on_home, true),
     coalesce(p_show_between_levels, true),
-    true,
+    v_active,
     coalesce(v_prev.published_at, now())
   )
   on conflict (id) do update set
@@ -2208,17 +2218,19 @@ begin
     story = excluded.story,
     credit = excluded.credit,
     photo_path = excluded.photo_path,
+    width = excluded.width,
+    height = excluded.height,
     show_on_home = excluded.show_on_home,
     show_between_levels = excluded.show_between_levels,
-    active = true;
+    active = excluded.active;
 
   if p_submission_id is not null then
     update public.submissions
     set status = 'approved',
-        title = btrim(p_title),
-        town = btrim(coalesce(p_town, '')),
-        county = btrim(p_county),
-        story = btrim(coalesce(p_story, ''))
+        title = left(btrim(p_title), 60),
+        town = left(btrim(coalesce(p_town, '')), 40),
+        county = left(btrim(p_county), 40),
+        story = left(btrim(coalesce(p_story, '')), 280)
     where id = p_submission_id;
   end if;
 
@@ -2241,8 +2253,8 @@ begin
   );
 end;
 $$;
-revoke all on function public.admin_publish_community_photo(uuid, uuid, text, text, text, text, text, text, boolean, boolean) from public, anon;
-grant execute on function public.admin_publish_community_photo(uuid, uuid, text, text, text, text, text, text, boolean, boolean) to authenticated;
+revoke all on function public.admin_publish_community_photo(uuid, uuid, text, text, text, text, text, text, int, int, boolean, boolean, boolean) from public, anon;
+grant execute on function public.admin_publish_community_photo(uuid, uuid, text, text, text, text, text, text, int, int, boolean, boolean, boolean) to authenticated;
 
 create or replace function public.admin_unpublish_community_photo(p_id uuid)
 returns jsonb

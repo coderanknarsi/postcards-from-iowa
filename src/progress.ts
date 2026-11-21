@@ -107,6 +107,8 @@ export interface Progress {
   neighborPostcards: string[];
   /** Neighbor Gallery photo ids already viewed, ordered oldest -> most-recently-seen. */
   seenCommunityPhotos: string[];
+  /** Neighbor Gallery photo ids already shown as a Between-Level Roadside Snapshot card. */
+  seenRoadsidePhotos: string[];
   /** Regular campaign level clears since the last Between-Level Roadside Snapshot card. */
   levelsSinceSnapshot: number;
   /** Diesel (lives): cans in the tank, 0..MAX_DIESEL. A lost road-trip level burns one. */
@@ -198,6 +200,7 @@ export function defaultProgress(now = Date.now()): Progress {
     lastPhotoSubmitDate: null,
     neighborPostcards: [],
     seenCommunityPhotos: [],
+    seenRoadsidePhotos: [],
     levelsSinceSnapshot: 0,
     diesel: MAX_DIESEL,
     dieselRefillAt: null,
@@ -250,6 +253,7 @@ interface StoredProgress {
   lastPhotoSubmitDate?: string | null;
   neighborPostcards?: string[];
   seenCommunityPhotos?: string[];
+  seenRoadsidePhotos?: string[];
   levelsSinceSnapshot?: number;
   diesel?: number;
   dieselRefillAt?: number | null;
@@ -440,6 +444,11 @@ export function loadProgress(now = Date.now()): Progress {
           .filter((id): id is string => typeof id === 'string' && id.length > 0)
           .slice(-120)
       : [],
+    seenRoadsidePhotos: Array.isArray(saved.seenRoadsidePhotos)
+      ? (saved.seenRoadsidePhotos as unknown[])
+          .filter((id): id is string => typeof id === 'string' && id.length > 0)
+          .slice(-120)
+      : [],
     levelsSinceSnapshot: Number.isInteger(saved.levelsSinceSnapshot)
       ? Math.max(0, saved.levelsSinceSnapshot as number)
       : 0,
@@ -483,6 +492,7 @@ export function saveProgress(progress: Progress): void {
     lastPhotoSubmitDate: progress.lastPhotoSubmitDate,
     neighborPostcards: progress.neighborPostcards,
     seenCommunityPhotos: progress.seenCommunityPhotos.slice(-120),
+    seenRoadsidePhotos: progress.seenRoadsidePhotos.slice(-120),
     levelsSinceSnapshot: progress.levelsSinceSnapshot,
     diesel: progress.diesel,
     dieselRefillAt: progress.dieselRefillAt,
@@ -1022,15 +1032,24 @@ export function markCommunityPhotoSeen(progress: Progress, photoId: string): Pro
 }
 
 /** True when clearing `clearedLevelId` qualifies for a Between-Level Roadside Snapshot card. */
-export function shouldShowRoadsideSnapshot(progress: Progress, clearedLevelId: number): boolean {
+export function shouldShowRoadsideSnapshot(
+  progress: Progress,
+  clearedLevelId: number,
+  hasUnseenRoadside = false,
+): boolean {
   const level = levelById(clearedLevelId);
-  return !level.postcard && progress.levelsSinceSnapshot >= ROADSIDE_SNAPSHOT_CADENCE;
+  if (level.postcard) return false;
+  if (hasUnseenRoadside && progress.levelsSinceSnapshot >= 1) return true;
+  return progress.levelsSinceSnapshot >= ROADSIDE_SNAPSHOT_CADENCE;
 }
 
 /** Resets the between-level counter and records the displayed Neighbor Snapshot as seen. */
 export function markRoadsideSnapshotShown(progress: Progress, photoId: string): Progress {
+  const updated = markCommunityPhotoSeen(progress, photoId);
+  const filteredRoadside = updated.seenRoadsidePhotos.filter((id) => id !== photoId);
   return {
-    ...markCommunityPhotoSeen(progress, photoId),
+    ...updated,
+    seenRoadsidePhotos: photoId ? [...filteredRoadside, photoId].slice(-120) : updated.seenRoadsidePhotos,
     levelsSinceSnapshot: 0,
   };
 }

@@ -158,16 +158,25 @@ function loadTsModule(entry, envOverrides = {}) {
   assert.match(subTs, /removedPhotoPath/, 'adminSubmissions.ts must read removedPhotoPath from RPC JSON');
   assert.match(subTs, /admin_publish_community_photo/, 'adminSubmissions.ts must wire admin_publish_community_photo');
 
-  const galleryMigrationSql = fs.readFileSync(
-    path.join(ROOT, 'supabase', 'migrations', '20260402000000_community_photos.sql'),
-    'utf8',
-  );
+  const galleryMigrationSql = [
+    fs.readFileSync(
+      path.join(ROOT, 'supabase', 'migrations', '20260402000000_community_photos.sql'),
+      'utf8',
+    ),
+    fs.readFileSync(
+      path.join(ROOT, 'supabase', 'migrations', '20260402000001_community_photos_dimensions.sql'),
+      'utf8',
+    ),
+  ].join('\n');
   for (const [label, sql] of [
     ['supabase/schema.sql', schemaSql],
-    ['migration 20260402000000', galleryMigrationSql],
+    ['migrations 20260402000000..000001', galleryMigrationSql],
   ]) {
     assert.match(sql, /community_photos/, `${label} must define public.community_photos`);
     assert.match(sql, /admin_publish_community_photo/, `${label} must define admin_publish_community_photo RPC`);
+    assert.match(sql, /p_width\s+int/, `${label} must accept p_width on admin_publish_community_photo`);
+    assert.match(sql, /p_height\s+int/, `${label} must accept p_height on admin_publish_community_photo`);
+    assert.match(sql, /p_active\s+boolean/, `${label} must accept p_active on admin_publish_community_photo`);
     assert.match(sql, /admin_unpublish_community_photo/, `${label} must define admin_unpublish_community_photo RPC`);
     assert.match(sql, /gallery_published/, `${label} must expose gallery_published on submission_statuses`);
   }
@@ -312,17 +321,23 @@ function loadTsModule(entry, envOverrides = {}) {
 
   let prog = progressMod.defaultProgress();
   assert.equal(progressMod.shouldShowRoadsideSnapshot(prog, 1), false);
+  assert.equal(
+    progressMod.shouldShowRoadsideSnapshot({ ...prog, levelsSinceSnapshot: 1 }, 2, true),
+    true,
+    'Unseen neighbor snapshot must show after 1 non-postcard level clear',
+  );
   prog = { ...prog, levelsSinceSnapshot: 3 };
   assert.equal(progressMod.shouldShowRoadsideSnapshot(prog, 2), true, 'Cadence=3 on non-postcard level must trigger');
   const postcardLvl = progressMod.POSTCARD_LEVELS[0].id;
   assert.equal(
-    progressMod.shouldShowRoadsideSnapshot(prog, postcardLvl),
+    progressMod.shouldShowRoadsideSnapshot(prog, postcardLvl, true),
     false,
     'Postcard milestone levels must never be interrupted by a roadside snapshot',
   );
   const afterShown = progressMod.markRoadsideSnapshotShown(prog, 'p-madison');
   assert.equal(afterShown.levelsSinceSnapshot, 0);
   assert.deepEqual(afterShown.seenCommunityPhotos, ['p-madison']);
+  assert.deepEqual(afterShown.seenRoadsidePhotos, ['p-madison']);
 }
 
 console.log(

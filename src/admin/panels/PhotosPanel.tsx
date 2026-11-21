@@ -945,9 +945,14 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
                 type="button"
                 className="adm-btn adm-btn-primary"
                 disabled={!ready || busy}
-                onClick={() => void saveSubmission({ status: 'approved' }, 'Submission approved.')}
+                onClick={() =>
+                  void (canPublishGallery
+                    ? publishToNeighborGallery()
+                    : saveSubmission({ status: 'approved' }, 'Submission approved (queue only).'))
+                }
               >
-                <CheckCircle2 size={15} /> Approve
+                <CheckCircle2 size={15} />{' '}
+                {canPublishGallery ? (linkedGallery ? 'Approve & Update Gallery' : 'Approve & Publish') : 'Approve'}
               </button>
               <button
                 type="button"

@@ -931,9 +931,12 @@ function App() {
     }
     const targetLevelId = upcomingLevel ?? LEVELS[0].id;
     if (!ensureDiesel()) return;
-    if (!roadsideSnapshot && shouldShowRoadsideSnapshot(progress, level.id)) {
+    const hasUnseenRoadside = communityPhotos.some(
+      (item) => item.showBetweenLevels && !progress.seenRoadsidePhotos.includes(item.id),
+    );
+    if (!roadsideSnapshot && shouldShowRoadsideSnapshot(progress, level.id, hasUnseenRoadside)) {
       const targetCounty = nextChapter ? nextChapter.county : chapter.county;
-      const match = pickRoadsideSnapshot(communityPhotos, targetCounty, progress.seenCommunityPhotos);
+      const match = pickRoadsideSnapshot(communityPhotos, targetCounty, progress.seenRoadsidePhotos);
       if (match) {
         sfx.celebrate(progress.settings);
         setRoadsideSnapshot({ match, nextLevelId: targetLevelId });
@@ -1006,37 +1009,58 @@ function App() {
     sfx.win(progress.settings);
   };
 
-  // Refresh featured puzzles, Neighbor Gallery photos, and submission Pop Cans whenever the player is on the farm.
+  // Refresh featured puzzles, Neighbor Gallery photos, and submission Pop Cans on Home and whenever tab regains focus.
   useEffect(() => {
-    if (screen !== 'home') return undefined;
     let cancelled = false;
-    void loadFeatured(todayDateKey()).then((items) => {
-      if (!cancelled) setFeatured(items);
-    });
-    void loadCommunityPhotos().then((items) => {
-      if (!cancelled) setRawCommunityPhotos(items);
-    });
-    void submissionService()
-      .list()
-      .then((items) => {
-        if (cancelled || items.length === 0) return;
-        let photoToast: string | null = null;
-        updateProgress((current) => {
-          const res = reconcilePhotoSubmissionXp(current, items);
-          if (res.notices.length > 0) {
-            const first = res.notices[0];
-            photoToast =
-              first.kind === 'featured'
-                ? `"${first.title}" featured! +${first.xp} Pop Cans`
-                : `"${first.title}" approved! +${first.xp} Pop Cans`;
-          }
-          return res.progress;
-        });
-        if (photoToast) flashToast(photoToast);
-      })
-      .catch(() => undefined);
+    let lastRefreshAt = 0;
+
+    const refreshLiveFeeds = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastRefreshAt < 4000) return;
+      lastRefreshAt = now;
+      void loadFeatured(todayDateKey()).then((items) => {
+        if (!cancelled) setFeatured(items);
+      });
+      void loadCommunityPhotos().then((items) => {
+        if (!cancelled) setRawCommunityPhotos(items);
+      });
+    };
+
+    refreshLiveFeeds(true);
+
+    if (screen === 'home') {
+      void submissionService()
+        .list()
+        .then((items) => {
+          if (cancelled || items.length === 0) return;
+          let photoToast: string | null = null;
+          updateProgress((current) => {
+            const res = reconcilePhotoSubmissionXp(current, items);
+            if (res.notices.length > 0) {
+              const first = res.notices[0];
+              photoToast =
+                first.kind === 'featured'
+                  ? `"${first.title}" featured! +${first.xp} Pop Cans`
+                  : `"${first.title}" approved! +${first.xp} Pop Cans`;
+            }
+            return res.progress;
+          });
+          if (photoToast) flashToast(photoToast);
+        })
+        .catch(() => undefined);
+    }
+
+    const onWindowFocus = () => refreshLiveFeeds(false);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshLiveFeeds(false);
+    };
+    window.addEventListener('focus', onWindowFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+
     return () => {
       cancelled = true;
+      window.removeEventListener('focus', onWindowFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [screen]);
 
