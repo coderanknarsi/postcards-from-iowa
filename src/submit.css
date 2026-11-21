@@ -1264,3 +1264,326 @@
   gap: 10px;
   text-align: left;
 }
+
+/* ---------- Neighbor Snapshots (Home Polaroid Pin & Roadside Between-Levels Card) ---------- */
+
+.status-gallery {
+  color: #1f5f24;
+  background: linear-gradient(180deg, #e8f8dc, #c6eab0);
+  box-shadow: inset 0 0 0 1.5px #7ec462;
+}
+
+.neighbor-polaroid-pin {
+  position: absolute;
+  top: 214px;
+  left: 14px;
+  z-index: 4;
+  width: 68px;
+  display: grid;
+  gap: 3px;
+  padding: 5px 5px 6px;
+  border: 1.5px solid #e6d1a8;
+  border-radius: 5px;
+  font-family: inherit;
+  cursor: pointer;
+  color: #4d2e14;
+  background: linear-gradient(180deg, #fffdf7 0%, #fbf3e1 100%);
+  box-shadow:
+    0 5px 12px rgba(58, 30, 6, 0.28),
+    0 1px 0 rgba(255, 255, 255, 0.9) inset;
+  transform: rotate(-4.5deg);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.neighbor-polaroid-pin.has-sponsor-above {
+  top: 268px;
+}
+
+.neighbor-polaroid-pin:hover,
+.neighbor-polaroid-pin:focus-visible {
+  transform: rotate(-1.5deg) scale(1.05);
+  box-shadow: 0 8px 16px rgba(58, 30, 6, 0.34);
+  outline: none;
+}
+
+.neighbor-polaroid-pin:active {
+  transform: rotate(-3deg) scale(0.97);
+}
+
+.neighbor-polaroid-tape {
+  position: absolute;
+  top: -6px;
+  left: 50%;
+  width: 28px;
+  height: 10px;
+  border-radius: 2px;
+  background: rgba(246, 224, 165, 0.88);
+  border: 1px solid rgba(196, 157, 84, 0.45);
+  box-shadow: 0 1px 2px rgba(70, 40, 10, 0.18);
+  transform: translateX(-50%) rotate(3deg);
+  pointer-events: none;
+}
+
+.neighbor-polaroid-thumb {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 52px;
+  border-radius: 3px;
+  background: #dec59a center / cover no-repeat;
+  box-shadow: inset 0 0 0 1px rgba(80, 45, 12, 0.16);
+}
+
+.neighbor-polaroid-cam {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 17px;
+  height: 17px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #fffaf0;
+  background: rgba(181, 61, 34, 0.92);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+.neighbor-polaroid-caption {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: center;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #5b3719;
+}
+
+/* Shared Polaroid Card Modal (Home & Between-Levels Roadside Snapshot) */
+.neighbor-modal-overlay,
+.overlay-roadside {
+  z-index: 44;
+  padding: 16px;
+}
+
+.neighbor-polaroid-card,
+.roadside-snapshot-card {
+  position: relative;
+  width: min(100%, 354px);
+  display: grid;
+  gap: 10px;
+  padding: 16px 14px 14px;
+  border-radius: 22px;
+  color: #4a2c14;
+  background:
+    radial-gradient(circle at 50% 0%, rgba(255, 248, 228, 0.95), rgba(246, 231, 199, 0.98)),
+    #f7e8ca;
+  border: 3px solid #cfa063;
+  box-shadow:
+    0 8px 0 #7b4a1f,
+    0 18px 34px rgba(34, 16, 4, 0.48),
+    inset 0 2px 0 rgba(255, 255, 255, 0.78);
+  animation: pop 0.28s cubic-bezier(0.24, 1.3, 0.4, 1) both;
+}
+
+.neighbor-card-tape {
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  width: 68px;
+  height: 18px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, rgba(250, 231, 178, 0.92), rgba(235, 206, 138, 0.88));
+  border: 1px solid rgba(182, 140, 68, 0.48);
+  box-shadow: 0 2px 4px rgba(60, 32, 8, 0.2);
+  transform: translateX(-50%) rotate(-1.8deg);
+  pointer-events: none;
+}
+
+.neighbor-card-eyebrow,
+.roadside-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #7c3517;
+  background: #ffefd2;
+  box-shadow: inset 0 0 0 1.5px #dfb074;
+}
+
+.roadside-eyebrow {
+  justify-self: center;
+  max-width: 100%;
+  text-align: center;
+}
+
+.neighbor-polaroid-frame {
+  display: grid;
+  gap: 10px;
+  padding: 10px 10px 13px;
+  border-radius: 10px;
+  background: #fffdf8;
+  border: 1.5px solid #e6d4b3;
+  box-shadow:
+    0 6px 14px rgba(66, 36, 10, 0.18),
+    inset 0 1px 0 #ffffff;
+  transform: rotate(-0.8deg);
+}
+
+.roadside-polaroid-frame {
+  transform: rotate(0.7deg);
+}
+
+.neighbor-polaroid-img-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  max-height: 224px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #3b2614;
+  box-shadow: inset 0 0 0 1px rgba(60, 32, 8, 0.22);
+}
+
+.neighbor-polaroid-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.neighbor-polaroid-img-wrap > svg.postmark-stamp {
+  position: absolute;
+  right: 4px;
+  bottom: 2px;
+  z-index: 2;
+  width: 98px;
+  height: 68px;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 4px rgba(60, 15, 5, 0.3));
+  transform-origin: 38% 50%;
+  animation: stamp-slam 0.44s 0.16s cubic-bezier(0.2, 1.35, 0.35, 1) both;
+}
+
+.neighbor-polaroid-notes {
+  display: grid;
+  gap: 4px;
+  padding: 0 3px;
+  text-align: left;
+}
+
+.neighbor-polaroid-notes h2 {
+  margin: 0;
+  font-size: 19px;
+  line-height: 1.2;
+  color: #3f230d;
+}
+
+.neighbor-polaroid-place {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #8f5626;
+}
+
+.neighbor-polaroid-story {
+  margin: 3px 0 2px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.42;
+  color: #5b3a1e;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.neighbor-polaroid-credit {
+  margin: 2px 0 0;
+  padding-top: 5px;
+  border-top: 1px dashed #e5cfa8;
+  font-size: 12px;
+  font-weight: 600;
+  color: #7d5938;
+}
+
+.neighbor-polaroid-credit b {
+  color: #4a2c14;
+}
+
+.neighbor-polaroid-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.neighbor-pager-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 12px;
+  border: 1.5px solid #cfa063;
+  border-radius: 99px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #5a3516;
+  background: #fff9ec;
+  box-shadow: 0 2px 0 #b88446;
+  cursor: pointer;
+}
+
+.neighbor-pager-btn:active {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #b88446;
+}
+
+.neighbor-pager-count {
+  font-size: 12.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #7c5634;
+}
+
+.neighbor-send-own {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 9px 14px;
+  border: 2px solid #cfa063;
+  border-radius: 14px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  color: #5a3414;
+  background: linear-gradient(180deg, #fffaf0 0%, #f3dfc0 100%);
+  box-shadow: 0 3px 0 #9f6a32;
+  cursor: pointer;
+}
+
+.neighbor-send-own:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #9f6a32;
+}
+
+.roadside-continue-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.roadside-snapshot-card .link-light {
+  color: #6b421f;
+  justify-self: center;
+}

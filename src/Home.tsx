@@ -1,10 +1,13 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Calendar,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Flame,
   Lock,
   Mail,
+  MapPin,
   Settings as SettingsIcon,
   ShieldCheck,
   ShoppingBasket,
@@ -27,7 +30,8 @@ import {
 } from 'lucide-react';
 import { CHAPTERS, dailyChallengeLevel, LEVELS, type Chapter, type Level } from './game';
 import iowaMap from './iowa-map.json';
-import { CREDITS, PostcardPhoto, photoUrl } from './Postcard';
+import { CREDITS, PostcardPhoto, PostmarkStamp, photoUrl } from './Postcard';
+import { homeCommunityPhotos, type CommunityPhoto } from './communityPhotos';
 import { SubmitPhotoModal } from './SubmitPhotoModal';
 import { APP_NAME, APP_VERSION } from './brand';
 import { Logo } from './Logo';
@@ -213,6 +217,8 @@ function HomeTab({
   onOpenRanks,
   onTap,
   featuredToday,
+  pinnedNeighborPhoto,
+  onOpenNeighborPhoto,
 }: {
   progress: Progress;
   onPlay: () => void;
@@ -222,6 +228,9 @@ function HomeTab({
   onTap: () => void;
   /** Today's featured player photo, if one is scheduled. */
   featuredToday: FeaturedPuzzle | null;
+  /** Current Neighbor Gallery snapshot pinned on the farm screen, if any. */
+  pinnedNeighborPhoto: CommunityPhoto | null;
+  onOpenNeighborPhoto: () => void;
 }) {
   const [quipIndex, setQuipIndex] = useState(() => progress.cleared.length % TILLY_QUIPS.length);
   // Tilly only talks when tapped, then the bubble fades away so the farm stays calm.
@@ -337,6 +346,31 @@ function HomeTab({
           onOpenRanks();
         }}
       />
+
+      {pinnedNeighborPhoto && (
+        <button
+          type="button"
+          className={`neighbor-polaroid-pin ${weeklyPresenter ? 'has-sponsor-above' : ''}`}
+          onClick={() => {
+            onTap();
+            onOpenNeighborPhoto();
+          }}
+          aria-label={`Neighbor Snapshot: ${pinnedNeighborPhoto.title} (${pinnedNeighborPhoto.county}). Tap to view postcard.`}
+        >
+          <span className="neighbor-polaroid-tape" aria-hidden="true" />
+          <span
+            className="neighbor-polaroid-thumb"
+            style={{ backgroundImage: `url(${pinnedNeighborPhoto.photo})` }}
+          >
+            <span className="neighbor-polaroid-cam" aria-hidden="true">
+              <Camera size={10} />
+            </span>
+          </span>
+          <span className="neighbor-polaroid-caption">
+            {pinnedNeighborPhoto.town || pinnedNeighborPhoto.county.replace(/ County$/i, '')}
+          </span>
+        </button>
+      )}
 
       <button
         type="button"
@@ -774,6 +808,96 @@ export function PostcardViewer({ level, onClose }: { level: Level; onClose: () =
   );
 }
 
+export function NeighborPhotoModal({
+  photos,
+  index,
+  onChangeIndex,
+  onSendPhoto,
+  onClose,
+}: {
+  photos: CommunityPhoto[];
+  index: number;
+  onChangeIndex: (nextIndex: number) => void;
+  onSendPhoto: () => void;
+  onClose: () => void;
+}) {
+  const photo = photos[index] ?? photos[0];
+  if (!photo) return null;
+  const multiple = photos.length > 1;
+  const placeLabel = photo.town ? `${photo.town} · ${photo.county}` : photo.county;
+  const stampTown = photo.town || photo.county.replace(/ County$/i, '') || 'IOWA';
+
+  return (
+    <div
+      className="overlay neighbor-modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="neighbor-snapshot-title"
+      onClick={onClose}
+    >
+      <div className="neighbor-polaroid-card" onClick={(event) => event.stopPropagation()}>
+        <span className="neighbor-card-tape" aria-hidden="true" />
+        <button className="sheet-close" onClick={onClose} aria-label="Close neighbor snapshot">
+          <X size={18} />
+        </button>
+
+        <div className="neighbor-card-eyebrow">
+          <Camera size={13} /> Neighbor Snapshot
+        </div>
+
+        <div className="neighbor-polaroid-frame">
+          <div className="neighbor-polaroid-img-wrap">
+            <img
+              className="neighbor-polaroid-img"
+              src={photo.photo}
+              alt={`${photo.title} in ${placeLabel}`}
+            />
+            <PostmarkStamp town={stampTown} sublabel="NEIGHBOR" />
+          </div>
+          <div className="neighbor-polaroid-notes">
+            <h2 id="neighbor-snapshot-title">{photo.title}</h2>
+            <p className="neighbor-polaroid-place">
+              <MapPin size={13} /> {placeLabel}
+            </p>
+            {photo.story && <p className="neighbor-polaroid-story">{photo.story}</p>}
+            <p className="neighbor-polaroid-credit">
+              Photo by <b>{photo.credit}</b>
+            </p>
+          </div>
+        </div>
+
+        {multiple && (
+          <div className="neighbor-polaroid-pager" aria-label="Browse neighbor snapshots">
+            <button
+              type="button"
+              className="neighbor-pager-btn"
+              onClick={() => onChangeIndex((index - 1 + photos.length) % photos.length)}
+              aria-label="Previous neighbor photo"
+            >
+              <ChevronLeft size={16} /> Prev
+            </button>
+            <span className="neighbor-pager-count">
+              {index + 1} / {photos.length}
+            </span>
+            <button
+              type="button"
+              className="neighbor-pager-btn"
+              onClick={() => onChangeIndex((index + 1) % photos.length)}
+              aria-label="Next neighbor photo"
+            >
+              Next <ChevronRight size={16} />
+            </button>
+          </div>
+        )}
+
+        <button type="button" className="neighbor-send-own" onClick={onSendPhoto}>
+          <Mail size={14} /> Send a photo from your town
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function SettingsModal({
   settings,
   sponsorBundle,
@@ -978,6 +1102,8 @@ export function HomeScreen({
   onPhotoSubmitted,
   featured,
   featuredToday,
+  communityPhotos,
+  onViewCommunityPhoto,
   onPlayNeighbor,
   onOpenDiesel,
   onProfileSaved,
@@ -997,6 +1123,10 @@ export function HomeScreen({
   /** Featured player-photo puzzles (newest first) and today's, if any. */
   featured: FeaturedPuzzle[];
   featuredToday: FeaturedPuzzle | null;
+  /** Approved Neighbor Gallery snapshots (merged with neighbor Daily Puzzles). */
+  communityPhotos: CommunityPhoto[];
+  /** Marks a Neighbor Gallery photo as viewed for smart rotation. */
+  onViewCommunityPhoto: (photoId: string) => void;
   onPlayNeighbor: (puzzle: FeaturedPuzzle) => void;
   /** Opens the Fuel Stop (diesel lives) sheet. */
   onOpenDiesel: () => void;
@@ -1008,12 +1138,23 @@ export function HomeScreen({
   const [rulesOpen, setRulesOpen] = useState(false);
   const [offersOpen, setOffersOpen] = useState(false);
   const [viewing, setViewing] = useState<Level | null>(null);
+  const [neighborModal, setNeighborModal] = useState<{ list: CommunityPhoto[]; index: number } | null>(null);
   const sponsorBundle = useLiveSponsors();
+  const homePhotos = useMemo(
+    () => homeCommunityPhotos(communityPhotos, progress.seenCommunityPhotos),
+    [communityPhotos, progress.seenCommunityPhotos],
+  );
   // undefined = closed; '' = open without a county; otherwise the county tapped on the map.
   const [sendCounty, setSendCounty] = useState<string | undefined>(undefined);
   const go = (next: Tab) => {
     onTap();
     setTab(next);
+  };
+
+  const openNeighborModal = () => {
+    if (homePhotos.length === 0) return;
+    setNeighborModal({ list: homePhotos, index: 0 });
+    onViewCommunityPhoto(homePhotos[0].id);
   };
 
   return (
@@ -1053,6 +1194,8 @@ export function HomeScreen({
             onOpenRanks={() => go('ranks')}
             onTap={onTap}
             featuredToday={featuredToday}
+            pinnedNeighborPhoto={homePhotos[0] ?? null}
+            onOpenNeighborPhoto={openNeighborModal}
           />
         )}
         {tab === 'shop' && <ShopTab progress={progress} onBuyBooster={onBuyBooster} />}
@@ -1120,6 +1263,24 @@ export function HomeScreen({
         <OfficialRulesModal currentPopCans={progress.popCans} initialTab="guide" onClose={() => setRulesOpen(false)} />
       )}
       {viewing && <PostcardViewer level={viewing} onClose={() => setViewing(null)} />}
+      {neighborModal && (
+        <NeighborPhotoModal
+          photos={neighborModal.list}
+          index={neighborModal.index}
+          onChangeIndex={(nextIdx) => {
+            onTap();
+            const target = neighborModal.list[nextIdx];
+            setNeighborModal({ list: neighborModal.list, index: nextIdx });
+            if (target) onViewCommunityPhoto(target.id);
+          }}
+          onSendPhoto={() => {
+            onTap();
+            setNeighborModal(null);
+            setSendCounty('');
+          }}
+          onClose={() => setNeighborModal(null)}
+        />
+      )}
       {sendCounty !== undefined && (
         <SubmitPhotoModal
           initialCounty={sendCounty || undefined}

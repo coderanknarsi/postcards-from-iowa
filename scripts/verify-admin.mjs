@@ -55,6 +55,8 @@ function loadTsModule(entry, envOverrides = {}) {
     'sponsor_private',
     'admin_audit_log',
     'admin_schedule_featured_puzzle',
+    'admin_publish_community_photo',
+    'admin_unpublish_community_photo',
     'admin_import_offer_codes',
     'forfeit_or_dq_award',
   ];
@@ -154,6 +156,21 @@ function loadTsModule(entry, envOverrides = {}) {
   const subTs = fs.readFileSync(path.join(ROOT, 'src', 'admin', 'services', 'adminSubmissions.ts'), 'utf8');
   assert.match(subTs, /previousPhotoPath/, 'adminSubmissions.ts must read previousPhotoPath from RPC JSON');
   assert.match(subTs, /removedPhotoPath/, 'adminSubmissions.ts must read removedPhotoPath from RPC JSON');
+  assert.match(subTs, /admin_publish_community_photo/, 'adminSubmissions.ts must wire admin_publish_community_photo');
+
+  const galleryMigrationSql = fs.readFileSync(
+    path.join(ROOT, 'supabase', 'migrations', '20260402000000_community_photos.sql'),
+    'utf8',
+  );
+  for (const [label, sql] of [
+    ['supabase/schema.sql', schemaSql],
+    ['migration 20260402000000', galleryMigrationSql],
+  ]) {
+    assert.match(sql, /community_photos/, `${label} must define public.community_photos`);
+    assert.match(sql, /admin_publish_community_photo/, `${label} must define admin_publish_community_photo RPC`);
+    assert.match(sql, /admin_unpublish_community_photo/, `${label} must define admin_unpublish_community_photo RPC`);
+    assert.match(sql, /gallery_published/, `${label} must expose gallery_published on submission_statuses`);
+  }
 }
 
 // 5. Verify isolated playtest engine causes zero localStorage / player side effects + strict coupon batch validation
@@ -229,6 +246,83 @@ function loadTsModule(entry, envOverrides = {}) {
   const snap = await prodLb.leaderboardService().fetchBoard('week', 'prize_eligible', progressMod.loadProgress());
   assert.equal(snap.prize, null, 'Release builds without Supabase must not invent fictional prizes');
   assert.equal(snap.rows.length, 0, 'Release builds without Supabase must not invent fictional neighbor standings');
+
+  const prodCommunity = await loadTsModule('src/communityPhotos.ts', {
+    'import.meta.env.DEV': 'false',
+    'import.meta.env.VITE_SUPABASE_URL': '""',
+    'import.meta.env.VITE_SUPABASE_ANON_KEY': '""',
+  });
+  assert.equal(
+    (await prodCommunity.loadCommunityPhotos()).length,
+    0,
+    'Release builds without Supabase must return 0 fictional community photos',
+  );
+  assert.equal(
+    prodCommunity.cachedCommunityPhotos().length,
+    0,
+    'Empty cache must return 0 community photos',
+  );
+
+  // Verify Neighbor Snapshots county-prioritized rotation & 3-level cadence
+  const sampleGallery = [
+    {
+      id: 'p-polk',
+      photo: 'https://example.com/polk.jpg',
+      title: 'Capitol Dome Sunset',
+      county: 'Polk County',
+      town: 'Des Moines',
+      story: 'Golden hour over downtown.',
+      credit: 'Sam · Des Moines',
+      width: 1080,
+      height: 810,
+      showOnHome: true,
+      showBetweenLevels: true,
+      publishedAt: '2026-04-02T12:00:00.000Z',
+    },
+    {
+      id: 'p-madison',
+      photo: 'https://example.com/madison.jpg',
+      title: 'Cedar Bridge Frost',
+      county: 'Madison County',
+      town: 'Winterset',
+      story: 'First frost on the timber roof.',
+      credit: 'Jules · Winterset',
+      width: 1080,
+      height: 810,
+      showOnHome: false,
+      showBetweenLevels: true,
+      publishedAt: '2026-04-01T12:00:00.000Z',
+    },
+  ];
+  const homeOrdered = prodCommunity.homeCommunityPhotos(sampleGallery, []);
+  assert.equal(homeOrdered.length, 1, 'homeCommunityPhotos must filter to photos with showOnHome=true');
+  assert.equal(homeOrdered[0].id, 'p-polk');
+
+  const matchCounty = prodCommunity.pickRoadsideSnapshot(sampleGallery, 'Madison County', []);
+  assert.equal(matchCounty?.photo.id, 'p-madison', 'pickRoadsideSnapshot must prioritize unseen touring-county photo');
+  assert.equal(matchCounty?.countyMatched, true);
+
+  const matchFallback = prodCommunity.pickRoadsideSnapshot(sampleGallery, 'Madison County', ['p-madison']);
+  assert.equal(
+    matchFallback?.photo.id,
+    'p-polk',
+    'Once touring-county photos are seen, pickRoadsideSnapshot must show unseen statewide photos before repeating',
+  );
+  assert.equal(matchFallback?.countyMatched, false);
+
+  let prog = progressMod.defaultProgress();
+  assert.equal(progressMod.shouldShowRoadsideSnapshot(prog, 1), false);
+  prog = { ...prog, levelsSinceSnapshot: 3 };
+  assert.equal(progressMod.shouldShowRoadsideSnapshot(prog, 2), true, 'Cadence=3 on non-postcard level must trigger');
+  const postcardLvl = progressMod.POSTCARD_LEVELS[0].id;
+  assert.equal(
+    progressMod.shouldShowRoadsideSnapshot(prog, postcardLvl),
+    false,
+    'Postcard milestone levels must never be interrupted by a roadside snapshot',
+  );
+  const afterShown = progressMod.markRoadsideSnapshotShown(prog, 'p-madison');
+  assert.equal(afterShown.levelsSinceSnapshot, 0);
+  assert.deepEqual(afterShown.seenCommunityPhotos, ['p-madison']);
 }
 
 console.log(

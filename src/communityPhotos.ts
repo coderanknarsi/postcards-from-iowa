@@ -1,0 +1,311 @@
+/*
+ * Neighbor Gallery ("Neighbor Snapshots"): admin-approved hometown Iowa photos shared by players.
+ *
+ * Unlike Featured Daily Puzzles (src/featured.ts), Neighbor Snapshots are real photographs—not quantized
+ * pixel-grid levels—surfaced in two warm moments:
+ * 1. A tilted Polaroid pin on the Home screen (`showOnHome`).
+ * 2. A quick "Roadside Snapshot" postcard card every ~3 campaign clears (`showBetweenLevels`), prioritizing
+ *    photos from the Iowa county the player is currently touring.
+ *
+ * Source: Supabase (`community_photos` table + public `featured` bucket) when configured. Dev builds also
+ * read this device's IndexedDB `GALLERY_STORE` so the whole flow can be tested offline in the Admin Dev
+ * Sandbox. Release builds without Supabase return `[]` (never serving fictional neighbor photos).
+ */
+import { STORAGE_PREFIX } from './brand';
+import type { FeaturedPuzzle } from './featured';
+import { GALLERY_STORE, withStore } from './submissions';
+import { getSupabase, supabaseConfigured, withTimeout } from './supabase';
+
+export interface CommunityPhoto {
+  id: string;
+  submissionId?: string;
+  title: string;
+  town: string;
+  county: string;
+  story: string;
+  /** Sanitized public credit, e.g. 'Jane from Winterset'. */
+  credit: string;
+  /** Public https URL (or JPEG data URL in local dev IndexedDB). */
+  photo: string;
+  width: number;
+  height: number;
+  showOnHome: boolean;
+  showBetweenLevels: boolean;
+  publishedAt: string;
+}
+
+interface CommunityRow {
+  id: string;
+  submission_id: string | null;
+  title: string;
+  town: string;
+  county: string;
+  story: string;
+  credit: string;
+  photo_path: string;
+  width: number;
+  height: number;
+  show_on_home: boolean;
+  show_between_levels: boolean;
+  active: boolean;
+  published_at: string;
+}
+
+interface CommunitySource {
+  list(): Promise<CommunityPhoto[]>;
+}
+
+export function normalizeCommunityCountyKey(county: string | null | undefined): string {
+  return (county ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+county$/i, '')
+    .trim();
+}
+
+export function formatCommunityCountyLabel(county: string): string {
+  const trimmed = county.trim();
+  if (!trimmed) return 'Iowa';
+  if (/county$/i.test(trimmed) || /^iowa$/i.test(trimmed) || /outside iowa/i.test(trimmed)) {
+    return trimmed;
+  }
+  return `${trimmed} County`;
+}
+
+class LocalCommunitySource implements CommunitySource {
+  async list(): Promise<CommunityPhoto[]> {
+    try {
+      const all = await withStore<(CommunityPhoto & { active?: boolean })[]>(
+        GALLERY_STORE,
+        'readonly',
+        (store) => store.getAll(),
+      );
+      return all
+        .filter((item) => item.active !== false && Boolean(item.photo))
+        .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
+    } catch {
+      return [];
+    }
+  }
+}
+
+class SupabaseCommunitySource implements CommunitySource {
+  private async toPhoto(row: CommunityRow): Promise<CommunityPhoto> {
+    const supabase = await getSupabase();
+    return {
+      id: row.id,
+      submissionId: row.submission_id ?? undefined,
+      title: row.title,
+      town: row.town,
+      county: formatCommunityCountyLabel(row.county),
+      story: row.story,
+      credit: row.credit,
+      photo: supabase.storage.from('featured').getPublicUrl(row.photo_path).data.publicUrl,
+      width: row.width || 1080,
+      height: row.height || 1080,
+      showOnHome: row.show_on_home,
+      showBetweenLevels: row.show_between_levels,
+      publishedAt: row.published_at,
+    };
+  }
+
+  async list(): Promise<CommunityPhoto[]> {
+    const supabase = await getSupabase();
+    const { data, error } = await withTimeout(
+      supabase
+        .from('community_photos')
+        .select('*')
+        .eq('active', true)
+        .order('published_at', { ascending: false })
+        .limit(120),
+    );
+    if (error) throw new Error(error.message);
+    return Promise.all(((data ?? []) as CommunityRow[]).map((row) => this.toPhoto(row)));
+  }
+}
+
+const isDevBuild = Boolean(import.meta.env?.DEV);
+
+const remoteSource: CommunitySource | null = supabaseConfigured ? new SupabaseCommunitySource() : null;
+const localDevSource: CommunitySource | null = isDevBuild ? new LocalCommunitySource() : null;
+
+export const communityPhotosAvailable = remoteSource !== null || localDevSource !== null;
+
+const CACHE_KEY = `${STORAGE_PREFIX}:community-photos-cache:v1`;
+
+function readCache(): CommunityPhoto[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(CACHE_KEY) ?? '[]');
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCache(items: CommunityPhoto[]): void {
+  try {
+    // Keep only HTTPS URLs in localStorage so dev data URLs never blow storage quota.
+    localStorage.setItem(
+      CACHE_KEY,
+      JSON.stringify(items.filter((item) => !item.photo.startsWith('data:')).slice(0, 60)),
+    );
+  } catch {
+    // Storage full or unavailable.
+  }
+}
+
+function dedupeCommunityPhotos(items: CommunityPhoto[]): CommunityPhoto[] {
+  const seenIds = new Set<string>();
+  const seenSubmissions = new Set<string>();
+  const seenUrls = new Set<string>();
+  const result: CommunityPhoto[] = [];
+
+  for (const item of items) {
+    if (!item.photo) continue;
+    if (seenIds.has(item.id)) continue;
+    if (item.submissionId && seenSubmissions.has(item.submissionId)) continue;
+    if (!item.photo.startsWith('data:') && seenUrls.has(item.photo)) continue;
+
+    seenIds.add(item.id);
+    if (item.submissionId) seenSubmissions.add(item.submissionId);
+    if (!item.photo.startsWith('data:')) seenUrls.add(item.photo);
+    result.push(item);
+  }
+  return result;
+}
+
+/** Cached Neighbor Gallery photos available synchronously before network response. */
+export function cachedCommunityPhotos(): CommunityPhoto[] {
+  if (!communityPhotosAvailable) return [];
+  return readCache();
+}
+
+/**
+ * Loads active Neighbor Gallery photos, newest first.
+ * Release builds (`import.meta.env.DEV === false`) without Supabase always return `[]`.
+ */
+export async function loadCommunityPhotos(): Promise<CommunityPhoto[]> {
+  if (!remoteSource && !localDevSource) return [];
+
+  let remoteItems: CommunityPhoto[] = [];
+  if (remoteSource) {
+    try {
+      remoteItems = await remoteSource.list();
+      writeCache(remoteItems);
+    } catch {
+      remoteItems = readCache();
+    }
+  }
+
+  const localItems = localDevSource ? await localDevSource.list() : [];
+  return dedupeCommunityPhotos([...localItems, ...remoteItems]).sort((a, b) =>
+    b.publishedAt.localeCompare(a.publishedAt),
+  );
+}
+
+/**
+ * Merges dedicated Neighbor Gallery photos with already-published unsponsored neighbor Daily Puzzles
+ * (`day <= today`) so featured neighbor postcards automatically enrich the gallery without duplicate uploads.
+ */
+export function mergeCommunityWithFeatured(
+  galleryPhotos: CommunityPhoto[],
+  featuredPuzzles: FeaturedPuzzle[],
+): CommunityPhoto[] {
+  const fromFeatured: CommunityPhoto[] = featuredPuzzles
+    .filter((puzzle) => !puzzle.sponsorId && !puzzle.sponsorName && Boolean(puzzle.photo))
+    .map((puzzle) => ({
+      id: puzzle.submissionId ? `featured-sub-${puzzle.submissionId}` : `featured-${puzzle.day}`,
+      submissionId: puzzle.submissionId,
+      title: puzzle.title,
+      town: puzzle.town,
+      county: formatCommunityCountyLabel(puzzle.county),
+      story: puzzle.story,
+      credit: puzzle.credit,
+      photo: puzzle.photo,
+      width: 1080,
+      height: 1080,
+      showOnHome: true,
+      showBetweenLevels: true,
+      publishedAt: `${puzzle.day}T12:00:00.000Z`,
+    }));
+
+  return dedupeCommunityPhotos([...galleryPhotos, ...fromFeatured]);
+}
+
+/**
+ * Orders candidate photos so unseen items come first, followed by seen items in least-recently-seen order.
+ */
+function orderByUnseenFirst(candidates: CommunityPhoto[], seenIds: string[]): CommunityPhoto[] {
+  if (candidates.length <= 1) return candidates;
+  const seenOrder = new Map<string, number>();
+  seenIds.forEach((id, idx) => seenOrder.set(id, idx));
+  const unseen = candidates.filter((item) => !seenOrder.has(item.id));
+  const seen = candidates
+    .filter((item) => seenOrder.has(item.id))
+    .sort((a, b) => (seenOrder.get(a.id) ?? 0) - (seenOrder.get(b.id) ?? 0));
+  return [...unseen, ...seen];
+}
+
+/** Returns Home Polaroid candidates (`showOnHome`), unseen newest first. */
+export function homeCommunityPhotos(allPhotos: CommunityPhoto[], seenIds: string[] = []): CommunityPhoto[] {
+  return orderByUnseenFirst(
+    allPhotos.filter((photo) => photo.showOnHome),
+    seenIds,
+  );
+}
+
+export interface RoadsideSnapshotMatch {
+  photo: CommunityPhoto;
+  countyMatched: boolean;
+}
+
+/**
+ * Picks the best Between-Levels "Roadside Snapshot" for the county the player is currently touring:
+ * 1. Unseen photo from `touringCounty`
+ * 2. Unseen photo from anywhere in Iowa
+ * 3. Least-recently-seen photo from `touringCounty`
+ * 4. Least-recently-seen photo from anywhere in Iowa
+ */
+export function pickRoadsideSnapshot(
+  allPhotos: CommunityPhoto[],
+  touringCounty: string | null | undefined,
+  seenIds: string[] = [],
+): RoadsideSnapshotMatch | null {
+  const pool = allPhotos.filter((photo) => photo.showBetweenLevels);
+  if (pool.length === 0) return null;
+
+  const targetCountyKey = normalizeCommunityCountyKey(touringCounty);
+  const seenSet = new Set(seenIds);
+
+  if (targetCountyKey) {
+    const countyPool = pool.filter((photo) => normalizeCommunityCountyKey(photo.county) === targetCountyKey);
+    const unseenCounty = countyPool.find((photo) => !seenSet.has(photo.id));
+    if (unseenCounty) {
+      return { photo: unseenCounty, countyMatched: true };
+    }
+  }
+
+  const unseenStatewide = pool.find((photo) => !seenSet.has(photo.id));
+  if (unseenStatewide) {
+    return {
+      photo: unseenStatewide,
+      countyMatched:
+        Boolean(targetCountyKey) && normalizeCommunityCountyKey(unseenStatewide.county) === targetCountyKey,
+    };
+  }
+
+  if (targetCountyKey) {
+    const countyPool = pool.filter((photo) => normalizeCommunityCountyKey(photo.county) === targetCountyKey);
+    if (countyPool.length > 0) {
+      const orderedCounty = orderByUnseenFirst(countyPool, seenIds);
+      return { photo: orderedCounty[0], countyMatched: true };
+    }
+  }
+
+  const orderedAll = orderByUnseenFirst(pool, seenIds);
+  const chosen = orderedAll[0];
+  return {
+    photo: chosen,
+    countyMatched: Boolean(targetCountyKey) && normalizeCommunityCountyKey(chosen.county) === targetCountyKey,
+  };
+}

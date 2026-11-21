@@ -48,6 +48,8 @@ export interface PhotoSubmission extends NewPhotoSubmission {
   slug?: string;
   /** YYYY-MM-DD when this photo is (or was) the featured Daily Puzzle. */
   featuredOn?: string;
+  /** True when published to the live Neighbor Gallery (Home Polaroid / Roadside Snapshots). */
+  galleryPublished?: boolean;
 }
 
 export interface SubmissionService {
@@ -64,6 +66,8 @@ export const SUBMISSIONS_STORE = 'submissions';
 const STORE = SUBMISSIONS_STORE;
 /** Featured Daily Puzzles saved on this device (dev/offline stand-in for Supabase; see featured.ts). */
 export const FEATURED_STORE = 'featured';
+/** Approved Neighbor Gallery snapshots saved on this device (dev/offline stand-in; see communityPhotos.ts). */
+export const GALLERY_STORE = 'community_photos';
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -71,11 +75,12 @@ function openDb(): Promise<IDBDatabase> {
       reject(new Error('Photo storage is not available on this device.'));
       return;
     }
-    const request = indexedDB.open(DB_NAME, 2);
+    const request = indexedDB.open(DB_NAME, 3);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });
       if (!db.objectStoreNames.contains(FEATURED_STORE)) db.createObjectStore(FEATURED_STORE, { keyPath: 'day' });
+      if (!db.objectStoreNames.contains(GALLERY_STORE)) db.createObjectStore(GALLERY_STORE, { keyPath: 'id' });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error('Could not open photo storage.'));
@@ -200,11 +205,22 @@ export class SupabaseSubmissionAdapter implements SubmissionService {
       try {
         const supabase = await getSupabase();
         const { data } = await withTimeout(supabase.rpc('submission_statuses', { ids: sent.slice(0, 50) }));
-        for (const row of (data ?? []) as { id: string; status: SubmissionStatus; featured_on: string | null }[]) {
+        for (const row of (data ?? []) as {
+          id: string;
+          status: SubmissionStatus;
+          featured_on: string | null;
+          gallery_published?: boolean | null;
+        }[]) {
           const item = items.find((entry) => entry.id === row.id);
           const featuredOn = row.featured_on ?? undefined;
-          if (item && (item.status !== row.status || item.featuredOn !== featuredOn)) {
-            await this.local.update(row.id, { status: row.status, featuredOn });
+          const galleryPublished = row.gallery_published ? true : undefined;
+          if (
+            item &&
+            (item.status !== row.status ||
+              item.featuredOn !== featuredOn ||
+              item.galleryPublished !== galleryPublished)
+          ) {
+            await this.local.update(row.id, { status: row.status, featuredOn, galleryPublished });
             changed = true;
           }
         }

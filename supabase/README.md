@@ -70,7 +70,8 @@ Run steps 2–8 below on Staging first, verify end-to-end, then repeat on Produc
 |---|---|---|
 | `submissions` table | Insert a new *pending* row for a photo they uploaded. Can't read, change or delete anything. | Read, update, delete |
 | `submissions` bucket (private) | Upload to `pending/<id>.jpg` | Read (short-lived signed URLs), delete |
-| Submission status | Look up the status of their own submissions by id (`submission_statuses`) | — |
+| Submission status | Look up the status of their own submissions by id (`submission_statuses`, including Neighbor Gallery publish flag) | — |
+| `community_photos` table | Read active Neighbor Gallery snapshots (`active = true`) | Atomic publish/unpublish via `admin_publish_community_photo` / `admin_unpublish_community_photo` (`aal2` MFA) |
 | `featured_puzzles` table | Read puzzles dated up to tomorrow (future days stay hidden) | Atomic schedule/unschedule via `admin_schedule_featured_puzzle` / `admin_unschedule_featured_puzzle` |
 | `featured` bucket (public) | Read photos (random file names, so future photos can't be guessed) | Write & replace |
 | `sponsors` table & `sponsors` bucket | Read cleared public sponsor metadata; PNG/WebP logos `<= 128 KB` (no SVG) | Full access |

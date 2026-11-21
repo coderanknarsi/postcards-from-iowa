@@ -6,6 +6,7 @@ import {
   isComplete,
   levelHomePoints,
   SIM_STEP_SECONDS,
+  type Collector,
   type GameAction,
   type GameState,
   type SlotStatus,
@@ -38,9 +39,9 @@ export function shades(hex: string): Shades {
   if (!entry) {
     entry = {
       base: hex,
-      light: mixHex(hex, 255, 0.42),
-      dark: mixHex(hex, 0, 0.3),
-      ink: mixHex(hex, 0, 0.52),
+      light: mixHex(hex, 255, 0.36),
+      dark: mixHex(hex, 0, 0.34),
+      ink: mixHex(hex, 0, 0.58),
     };
     shadeCache.set(hex, entry);
   }
@@ -89,21 +90,21 @@ function rr(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: n
   ctx.roundRect(x, y, w, h, r);
 }
 
-function seeded(seed: number) {
-  let t = seed;
-  return () => {
-    t = (t + 0x6d2b79f5) | 0;
-    let v = Math.imul(t ^ (t >>> 15), 1 | t);
-    v = (v + Math.imul(v ^ (v >>> 7), 61 | v)) ^ v;
-    return ((v ^ (v >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 function makeLayer(): HTMLCanvasElement {
   const layer = document.createElement('canvas');
   layer.width = CANVAS_W * SCALE;
   layer.height = CANVAS_H * SCALE;
   return layer;
+}
+
+function seeded(seed: number): () => number {
+  let s = seed | 0;
+  return () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 function drawBackdrop(layer: HTMLCanvasElement, size: number) {
@@ -112,60 +113,63 @@ function drawBackdrop(layer: HTMLCanvasElement, size: number) {
   ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
   ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
 
-  // Card plate with a chunky 3D edge.
+  // Warm country wood-and-cream postcard frame holding the gravel tractor loop + crisp mosaic board.
   ctx.save();
-  ctx.shadowColor = 'rgba(122, 52, 10, .35)';
-  ctx.shadowBlur = 18;
-  ctx.shadowOffsetY = 10;
-  ctx.fillStyle = '#d98d4a';
-  rr(ctx, CARD.x, CARD.y + CARD.depth, CARD.w, CARD.h, CARD.r);
+  ctx.shadowColor = 'rgba(78, 36, 8, .32)';
+  ctx.shadowBlur = 16;
+  ctx.shadowOffsetY = 8;
+  ctx.fillStyle = '#a86228';
+  rr(ctx, CARD.x, CARD.y + CARD.depth - 2, CARD.w, CARD.h, CARD.r);
   ctx.fill();
   ctx.restore();
-  const edge = ctx.createLinearGradient(0, CARD.y + CARD.h - 20, 0, CARD.y + CARD.h + CARD.depth);
-  edge.addColorStop(0, '#e9a560');
-  edge.addColorStop(1, '#c97a3a');
+
+  const edge = ctx.createLinearGradient(0, CARD.y + CARD.h - 20, 0, CARD.y + CARD.h + CARD.depth - 2);
+  edge.addColorStop(0, '#dc9650');
+  edge.addColorStop(1, '#b4692b');
   ctx.fillStyle = edge;
-  rr(ctx, CARD.x, CARD.y + CARD.depth, CARD.w, CARD.h, CARD.r);
+  rr(ctx, CARD.x, CARD.y + CARD.depth - 2, CARD.w, CARD.h, CARD.r);
   ctx.fill();
+
   const face = ctx.createLinearGradient(0, CARD.y, 0, CARD.y + CARD.h);
   face.addColorStop(0, '#fffaf0');
-  face.addColorStop(1, '#fbe6c3');
+  face.addColorStop(1, '#f7e0bc');
   ctx.fillStyle = face;
   rr(ctx, CARD.x, CARD.y, CARD.w, CARD.h, CARD.r);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,.95)';
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
   ctx.lineWidth = 2;
-  rr(ctx, CARD.x + 3, CARD.y + 3, CARD.w - 6, CARD.h - 6, CARD.r - 3);
+  rr(ctx, CARD.x + 2.5, CARD.y + 2.5, CARD.w - 5, CARD.h - 5, CARD.r - 2.5);
   ctx.stroke();
 
-  // Soft pasture-grass shoulder framing the 4-sided Iowa country gravel road around the puzzle.
+  // Pasture-grass shoulder + 4-sided Iowa crushed-limestone gravel road where tractors travel.
   const roadW = ROAD_RIGHT_X - ROAD_LEFT_X;
   const roadH = ROAD_BOTTOM_Y - ROAD_TOP_Y;
   ctx.save();
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
-  ctx.strokeStyle = '#9bcf68';
+  ctx.strokeStyle = '#92c65e';
   ctx.lineWidth = ROAD_WIDTH + 7;
   rr(ctx, ROAD_LEFT_X, ROAD_TOP_Y, roadW, roadH, 12);
   ctx.stroke();
 
-  ctx.strokeStyle = '#b09872';
+  ctx.strokeStyle = '#ae956e';
   ctx.lineWidth = ROAD_WIDTH + 2.2;
   rr(ctx, ROAD_LEFT_X, ROAD_TOP_Y, roadW, roadH, 11);
   ctx.stroke();
 
-  ctx.strokeStyle = '#cbb99c';
+  ctx.strokeStyle = '#ccb99a';
   ctx.lineWidth = ROAD_WIDTH;
   rr(ctx, ROAD_LEFT_X, ROAD_TOP_Y, roadW, roadH, 11);
   ctx.stroke();
 
-  ctx.strokeStyle = '#d9cab0';
+  ctx.strokeStyle = '#dccdb2';
   ctx.lineWidth = ROAD_WIDTH * 0.52;
   rr(ctx, ROAD_LEFT_X, ROAD_TOP_Y, roadW, roadH, 10);
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(150, 126, 92, 0.42)';
+  ctx.strokeStyle = 'rgba(146, 120, 86, 0.44)';
   ctx.lineWidth = 2;
   for (const offset of [-3.8, 3.8]) {
     rr(
@@ -207,66 +211,86 @@ function drawBackdrop(layer: HTMLCanvasElement, size: number) {
   }
   ctx.restore();
 
-  // Recessed barnwood well that shows through as tiles are collected.
-  ctx.fillStyle = '#c98d52';
+  // Warm cedar inner curb framing the crisp matte mosaic puzzle board.
+  ctx.fillStyle = '#8b572a';
   rr(ctx, GRID_LEFT - 3, GRID_TOP - 3, GRID_PX + 6, GRID_PX + 6, 7);
   ctx.fill();
   ctx.save();
-  rr(ctx, GRID_LEFT, GRID_TOP, GRID_PX, GRID_PX, 4);
+  rr(ctx, GRID_LEFT, GRID_TOP, GRID_PX, GRID_PX, 5);
   ctx.clip();
-  const random = seeded(size * 97);
-  const plankColors = ['#ecd2a4', '#e6c995', '#efd8ae'];
-  const plankHeight = cell * 2;
-  for (let p = 0; p * plankHeight < GRID_PX; p += 1) {
-    const y = GRID_TOP + p * plankHeight;
-    ctx.fillStyle = plankColors[p % plankColors.length];
-    ctx.fillRect(GRID_LEFT, y, GRID_PX, plankHeight);
-    ctx.strokeStyle = 'rgba(150, 98, 48, .16)';
-    ctx.lineWidth = 0.7;
-    for (let g = 0; g < 3; g += 1) {
-      const gy = y + plankHeight * (0.25 + g * 0.25) + (random() - 0.5) * 3;
-      ctx.beginPath();
-      ctx.moveTo(GRID_LEFT, gy);
-      ctx.bezierCurveTo(
-        GRID_LEFT + GRID_PX * 0.3, gy + (random() - 0.5) * 4,
-        GRID_LEFT + GRID_PX * 0.7, gy + (random() - 0.5) * 4,
-        GRID_LEFT + GRID_PX, gy,
-      );
-      ctx.stroke();
-    }
-    const joint = GRID_LEFT + 40 + random() * (GRID_PX - 80);
-    ctx.strokeStyle = 'rgba(140, 88, 40, .32)';
-    ctx.lineWidth = 1;
+  const wellGrad = ctx.createLinearGradient(0, GRID_TOP, 0, GRID_TOP + GRID_PX);
+  wellGrad.addColorStop(0, '#7c83a3');
+  wellGrad.addColorStop(1, '#848baa');
+  ctx.fillStyle = wellGrad;
+  ctx.fillRect(GRID_LEFT, GRID_TOP, GRID_PX, GRID_PX);
+
+  ctx.strokeStyle = 'rgba(44, 49, 74, 0.12)';
+  ctx.lineWidth = 0.6;
+  for (let i = 1; i < size; i += 1) {
+    const gx = GRID_LEFT + i * cell;
+    const gy = GRID_TOP + i * cell;
     ctx.beginPath();
-    ctx.moveTo(joint, y);
-    ctx.lineTo(joint, y + plankHeight);
+    ctx.moveTo(gx, GRID_TOP);
+    ctx.lineTo(gx, GRID_TOP + GRID_PX);
+    ctx.moveTo(GRID_LEFT, gy);
+    ctx.lineTo(GRID_LEFT + GRID_PX, gy);
     ctx.stroke();
-    ctx.fillStyle = 'rgba(140, 88, 40, .2)';
-    ctx.beginPath();
-    ctx.ellipse(GRID_LEFT + random() * GRID_PX, y + plankHeight / 2, 3.5, 1.6, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(120, 72, 32, .3)';
-    ctx.fillRect(GRID_LEFT, y + plankHeight - 0.8, GRID_PX, 0.8);
   }
-  const inner = ctx.createLinearGradient(0, GRID_TOP, 0, GRID_TOP + 10);
-  inner.addColorStop(0, 'rgba(90, 50, 20, .25)');
-  inner.addColorStop(1, 'rgba(90, 50, 20, 0)');
+
+  const inner = ctx.createLinearGradient(0, GRID_TOP, 0, GRID_TOP + 8);
+  inner.addColorStop(0, 'rgba(30, 34, 58, .22)');
+  inner.addColorStop(1, 'rgba(30, 34, 58, 0)');
   ctx.fillStyle = inner;
-  ctx.fillRect(GRID_LEFT, GRID_TOP, GRID_PX, 10);
+  ctx.fillRect(GRID_LEFT, GRID_TOP, GRID_PX, 8);
   ctx.restore();
 }
 
-function drawCubeAt(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, color: Shades) {
-  const radius = Math.max(1.4, size * 0.2);
+/**
+ * Draws a crisp, untextured 3D glossy/matte puzzle block in `color`:
+ * smooth saturated top face, subtle upper bevel highlight, and distinct darker extruded 3D lip.
+ */
+function drawBlockTileAt(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  color: Shades,
+) {
+  const minDim = Math.min(w, h);
+  const radius = Math.max(1.5, minDim * 0.2);
+  const depth = Math.max(1.25, h * 0.17);
+  const topH = Math.max(1.5, h - depth);
+
+  ctx.save();
+  // 1. Extruded 3D dark base lip.
   ctx.fillStyle = color.dark;
-  rr(ctx, x, y, size, size, radius);
+  rr(ctx, x, y, w, h, radius);
   ctx.fill();
+
+  // 2. Smooth saturated top face.
   ctx.fillStyle = color.base;
-  rr(ctx, x, y, size, size - Math.max(1.6, size * 0.16), radius);
+  rr(ctx, x, y, w, topH, radius);
   ctx.fill();
-  ctx.fillStyle = color.light;
-  rr(ctx, x + size * 0.14, y + size * 0.1, size * 0.42, Math.max(1, size * 0.12), size * 0.06);
-  ctx.fill();
+
+  // 3. Crisp top specular bevel along the upper edge.
+  ctx.save();
+  rr(ctx, x, y, w, topH, radius);
+  ctx.clip();
+  const gloss = ctx.createLinearGradient(0, y, 0, y + topH);
+  gloss.addColorStop(0, 'rgba(255, 255, 255, 0.32)');
+  gloss.addColorStop(0.28, 'rgba(255, 255, 255, 0.08)');
+  gloss.addColorStop(1, 'rgba(0, 0, 0, 0.04)');
+  ctx.fillStyle = gloss;
+  ctx.fillRect(x, y, w, topH);
+  ctx.restore();
+
+  // 4. Hairline seam so neighboring blocks of the same color stay crisp and distinct.
+  ctx.strokeStyle = 'rgba(18, 22, 38, 0.16)';
+  ctx.lineWidth = Math.max(0.45, minDim * 0.032);
+  rr(ctx, x + 0.15, y + 0.15, w - 0.3, h - 0.3, radius);
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawTileLayer(
@@ -278,40 +302,40 @@ function drawTileLayer(
   const ctx = layer.getContext('2d')!;
   const size = board.length;
   const cell = GRID_PX / size;
-  const gap = cell * 0.06;
+  const gap = Math.max(0.45, cell * 0.048);
   const face = cell - gap * 2;
   ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
   ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
 
-  ctx.fillStyle = 'rgba(92, 48, 14, .26)';
+  ctx.fillStyle = 'rgba(24, 28, 48, .26)';
   board.forEach((row, r) =>
     row.forEach((tile, c) => {
       if (tile.state === 'EMPTY') return;
-      rr(ctx, GRID_LEFT + c * cell + gap + 0.4, GRID_TOP + r * cell + gap + 1.6, face, face, 3);
+      rr(ctx, GRID_LEFT + c * cell + gap + 0.25, GRID_TOP + r * cell + gap + 1.35, face, face, Math.max(1.5, face * 0.2));
       ctx.fill();
     }),
   );
-  const hiddenShade = shades('#7d8796');
+  const hiddenShade = shades('#c29560');
   board.forEach((row, r) =>
     row.forEach((tile, c) => {
       if (tile.state === 'EMPTY') return;
       const x = GRID_LEFT + c * cell + gap;
       const y = GRID_TOP + r * cell + gap;
       if (tile.isHidden) {
-        drawCubeAt(ctx, x, y, face, hiddenShade);
+        drawBlockTileAt(ctx, x, y, face, face, hiddenShade);
         ctx.save();
         ctx.font = `800 ${Math.max(8, face * 0.62)}px system-ui, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.strokeStyle = 'rgba(42, 48, 60, 0.85)';
+        ctx.strokeStyle = 'rgba(66, 36, 14, 0.92)';
         ctx.lineWidth = Math.max(1.2, face * 0.12);
-        ctx.strokeText('?', x + face / 2, y + face * 0.48);
+        ctx.strokeText('?', x + face / 2, y + face * 0.46);
         ctx.fillStyle = '#ffffff';
-        ctx.fillText('?', x + face / 2, y + face * 0.48);
+        ctx.fillText('?', x + face / 2, y + face * 0.46);
         ctx.restore();
         return;
       }
-      drawCubeAt(ctx, x, y, face, shades(palette[tile.colorId]));
+      drawBlockTileAt(ctx, x, y, face, face, shades(palette[tile.colorId]));
       if (showAccessible && tile.isAccessible) {
         ctx.fillStyle = 'rgba(255,255,255,.95)';
         ctx.strokeStyle = 'rgba(0,0,0,.35)';
@@ -434,187 +458,546 @@ function drawBarn(ctx: CanvasRenderingContext2D, x: number, y: number, barnScale
   ctx.restore();
 }
 
+function wrapAngle(angle: number): number {
+  return Math.atan2(Math.sin(angle), Math.cos(angle));
+}
+
+/**
+ * Evaluates a C1-smooth corner-rounded screen position along `collector.path`.
+ * Pulls the target endpoint back by `grappleStandOffPx` so the tractor's front bale-grapple
+ * lands directly over the target hay bale and transitions into `returning` with zero position jump.
+ */
+function smoothCollectorSample(
+  collector: Collector,
+  progressAt: number,
+  size: number,
+  grappleStandOffPx: number,
+): { x: number; y: number; fromBarn: number; s: number; maxS: number } {
+  const path = collector.path;
+  const maxS = path.length - 1;
+  if (maxS <= 0) {
+    const only = boardPointToCanvas(path[0]?.x ?? 0, path[0]?.y ?? 0, size);
+    return { x: only.x, y: only.y, fromBarn: 1, s: 0, maxS: 0 };
+  }
+
+  const wp = (k: number): { x: number; y: number } => {
+    const pt = boardPointToCanvas(path[k].x, path[k].y, size);
+    if (grappleStandOffPx > 0) {
+      if (collector.phase === 'outbound' && k === maxS) {
+        const prev = boardPointToCanvas(path[maxS - 1].x, path[maxS - 1].y, size);
+        const dx = prev.x - pt.x;
+        const dy = prev.y - pt.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 0.01) {
+          const pull = Math.min(dist * 0.65, grappleStandOffPx);
+          return { x: pt.x + (dx / dist) * pull, y: pt.y + (dy / dist) * pull };
+        }
+      } else if (collector.phase === 'returning' && k === 0) {
+        const next = boardPointToCanvas(path[1].x, path[1].y, size);
+        const dx = next.x - pt.x;
+        const dy = next.y - pt.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 0.01) {
+          const pull = Math.min(dist * 0.65, grappleStandOffPx);
+          return { x: pt.x + (dx / dist) * pull, y: pt.y + (dy / dist) * pull };
+        }
+      }
+    }
+    return pt;
+  };
+
+  const s = Math.max(0, Math.min(maxS, progressAt));
+  const cornerR = 0.42;
+  const nearK = Math.round(s);
+  let bx = 0;
+  let by = 0;
+
+  if (nearK >= 1 && nearK <= maxS - 1 && Math.abs(s - nearK) < cornerR) {
+    const dx1 = path[nearK].x - path[nearK - 1].x;
+    const dy1 = path[nearK].y - path[nearK - 1].y;
+    const dx2 = path[nearK + 1].x - path[nearK].x;
+    const dy2 = path[nearK + 1].y - path[nearK].y;
+    if (dx1 !== dx2 || dy1 !== dy2) {
+      const pPrev = wp(nearK - 1);
+      const pCorner = wp(nearK);
+      const pNext = wp(nearK + 1);
+      const ax = pPrev.x + (pCorner.x - pPrev.x) * (1 - cornerR);
+      const ay = pPrev.y + (pCorner.y - pPrev.y) * (1 - cornerR);
+      const cx = pCorner.x + (pNext.x - pCorner.x) * cornerR;
+      const cy = pCorner.y + (pNext.y - pCorner.y) * cornerR;
+      const u = (s - (nearK - cornerR)) / (2 * cornerR);
+      const om = 1 - u;
+      bx = om * om * ax + 2 * om * u * pCorner.x + u * u * cx;
+      by = om * om * ay + 2 * om * u * pCorner.y + u * u * cy;
+    } else {
+      const seg = Math.min(Math.floor(s), maxS - 1);
+      const frac = s - seg;
+      const p0 = wp(seg);
+      const p1 = wp(seg + 1);
+      bx = p0.x + (p1.x - p0.x) * frac;
+      by = p0.y + (p1.y - p0.y) * frac;
+    }
+  } else {
+    const seg = Math.min(Math.floor(s), maxS - 1);
+    const frac = s - seg;
+    const p0 = wp(seg);
+    const p1 = wp(seg + 1);
+    bx = p0.x + (p1.x - p0.x) * frac;
+    by = p0.y + (p1.y - p0.y) * frac;
+  }
+
+  const fromBarn = collector.phase === 'outbound' ? s : maxS - s;
+  const uBarn = Math.max(0, Math.min(1, fromBarn / 0.55));
+  const doorDip = (1 - uBarn) * (1 - uBarn) * 14;
+  return { x: bx, y: by + doorDip, fromBarn, s, maxS };
+}
+
+/**
+ * Top-down American Goldfinch (Dev Tools sprite option), consistent in all 360° travel directions.
+ */
 function drawGoldfinch(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   scale: number,
-  facing: number,
+  heading: number,
   time: number,
   id: number,
   carry: Shades | null,
 ) {
-  const step = time * 0.016 + id * 1.7;
-  const hop = Math.abs(Math.sin(step)) * 2.2 * scale;
+  const flap = Math.sin(time * 0.028 + id * 1.7);
+  // World-space drop shadow beneath bird.
   ctx.save();
+  ctx.translate(x + 1.4 * scale, y + 2.4 * scale);
+  ctx.rotate(heading);
+  ctx.scale(scale, scale);
   ctx.fillStyle = 'rgba(70, 35, 10, .22)';
   ctx.beginPath();
-  ctx.ellipse(x, y + 6 * scale, 6.5 * scale, 2 * scale, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, 6.2, 4.4 + Math.abs(flap) * 1.4, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.translate(x, y - hop);
-  ctx.scale(facing * scale, scale);
-
-  ctx.fillStyle = '#1f2229';
-  ctx.beginPath();
-  ctx.moveTo(-5, -1);
-  ctx.lineTo(-11, -4.5);
-  ctx.lineTo(-9.6, 0.3);
-  ctx.lineTo(-11, 3);
-  ctx.lineTo(-5, 1.6);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.fillStyle = '#ffd21f';
-  ctx.strokeStyle = '#c99400';
-  ctx.lineWidth = 0.8;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 7, 5.4, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#fff07e';
-  ctx.beginPath();
-  ctx.ellipse(1.6, 2, 4.2, 2.5, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.save();
-  ctx.translate(-1.5, -0.6);
-  ctx.rotate(-0.25 + Math.sin(step * 2) * 0.22);
-  ctx.fillStyle = '#1f2229';
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 4.8, 2.8, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(-3, -0.4, 4.2, 0.9);
   ctx.restore();
 
-  ctx.fillStyle = '#ffd21f';
-  ctx.strokeStyle = '#c99400';
-  ctx.beginPath();
-  ctx.arc(4.6, -3.4, 3.7, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(heading);
+  ctx.scale(scale, scale);
+
+  if (carry) {
+    drawBlockTileAt(ctx, 6.6, -2.6, 4.8, 5.2, carry);
+  }
+
+  // Forked black tail feathers.
   ctx.fillStyle = '#1f2229';
   ctx.beginPath();
-  ctx.arc(4.6, -3.4, 3.7, Math.PI * 1.02, Math.PI * 1.62);
-  ctx.lineTo(4.6, -3.4);
-  ctx.closePath();
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(6.1, -3.7, 1, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.arc(6.4, -4, 0.38, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#ff8a1f';
-  ctx.beginPath();
-  ctx.moveTo(7.9, -3.6);
-  ctx.lineTo(10.8, -2.5);
-  ctx.lineTo(7.9, -1.4);
+  ctx.moveTo(-3.8, -1.6);
+  ctx.lineTo(-9.6, -3.4);
+  ctx.lineTo(-7.8, 0);
+  ctx.lineTo(-9.6, 3.4);
+  ctx.lineTo(-3.8, 1.6);
   ctx.closePath();
   ctx.fill();
 
-  ctx.strokeStyle = '#e07a1f';
-  ctx.lineWidth = 0.9;
-  const leg = Math.sin(step) * 0.9;
+  // Flapping black-and-white wings on left & right.
+  for (const side of [-1, 1] as const) {
+    ctx.save();
+    ctx.scale(1, side);
+    ctx.translate(-0.6, 2.3);
+    ctx.rotate(0.28 + flap * 0.36);
+    ctx.fillStyle = '#1f2229';
+    ctx.beginPath();
+    ctx.ellipse(0, 2.6, 3.2, 4.4, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-1.8, 1.9, 3.5, 1.0);
+    ctx.restore();
+  }
+
+  // Plump yellow body & head from above.
+  ctx.fillStyle = '#ffd21f';
+  ctx.strokeStyle = '#b98500';
+  ctx.lineWidth = 0.75;
   ctx.beginPath();
-  ctx.moveTo(0, 5);
-  ctx.lineTo(-0.6 + leg, 7);
-  ctx.moveTo(2.2, 5);
-  ctx.lineTo(2.8 - leg, 7);
+  ctx.ellipse(0, 0, 5.6, 4.1, 0, 0, Math.PI * 2);
+  ctx.fill();
   ctx.stroke();
 
-  if (carry) drawCubeAt(ctx, 8.6, -2.2, 5.2, carry);
+  ctx.fillStyle = '#fff07e';
+  ctx.beginPath();
+  ctx.ellipse(-0.4, 0, 3.4, 2.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Head + black forehead cap + conical orange beak.
+  ctx.fillStyle = '#ffd21f';
+  ctx.beginPath();
+  ctx.arc(4.2, 0, 3.0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#1f2229';
+  ctx.beginPath();
+  ctx.arc(4.8, 0, 2.6, -Math.PI * 0.44, Math.PI * 0.44);
+  ctx.quadraticCurveTo(3.6, 0, 4.8 - Math.cos(Math.PI * 0.44) * 2.6, -Math.sin(Math.PI * 0.44) * 2.6);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#ff8a1f';
+  ctx.beginPath();
+  ctx.moveTo(6.8, -1.25);
+  ctx.lineTo(9.5, 0);
+  ctx.lineTo(6.8, 1.25);
+  ctx.closePath();
+  ctx.fill();
   ctx.restore();
 }
 
+/**
+ * Overhead / top-down farm tractor with a front-end hydraulic hay-bale grapple attachment.
+ * Rotates smoothly through all 360° like Colony Flow's ants, steering its front tires into
+ * corners, spreading its grapple jaws to grab puzzle hay bales, and hauling them into the barn.
+ */
 function drawTractor(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   scale: number,
-  facing: number,
+  heading: number,
+  steer: number,
+  wheelPhase: number,
+  grappleOpen: number,
   time: number,
   id: number,
   carry: Shades | null,
   body: Shades,
-  pitch = 0,
   speed = 1,
 ) {
-  const bounce = Math.abs(Math.sin(time * 0.017 * speed + id)) * 0.65 * scale;
+  const rumble = Math.sin(time * 0.055 * speed + id * 2.3) * 0.13;
+
+  // 1. World-space ground shadow (light from top-left regardless of travel heading).
   ctx.save();
-  ctx.fillStyle = 'rgba(70, 35, 10, .22)';
-  ctx.beginPath();
-  ctx.ellipse(x, y + 6.8 * scale, 9 * scale, 2.3 * scale, 0, 0, Math.PI * 2);
+  ctx.translate(x + 1.35 * scale, y + 2.3 * scale);
+  ctx.rotate(heading);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = 'rgba(58, 28, 8, 0.25)';
+  rr(ctx, -7.6, -6.4, 14.4, 12.8, 3.6);
   ctx.fill();
-  ctx.translate(x, y - bounce);
-  if (pitch !== 0) ctx.rotate(pitch);
-  ctx.scale(facing * scale, scale);
+  rr(ctx, 5.4, -4.4, carry ? 7.8 : 5.8, 8.8, 2.4);
+  ctx.fill();
+  ctx.restore();
 
-  ctx.fillStyle = '#3d3d3d';
-  ctx.fillRect(3.2, -8.2, 1.2, 5);
-  ctx.fillStyle = '#2a2a2a';
-  ctx.fillRect(2.9, -8.6, 1.8, 0.8);
-  ctx.strokeStyle = 'rgba(40, 25, 15, .45)';
-  ctx.lineWidth = 0.8;
-  rr(ctx, -6.4, -3.6, 11.5, 5.6, 1.6);
-  ctx.stroke();
-  rr(ctx, -6.6, -9, 6.2, 6, 1.2);
-  ctx.stroke();
-  ctx.fillStyle = body.dark;
-  rr(ctx, -6.4, -3.6, 11.5, 5.6, 1.6);
-  ctx.fill();
-  ctx.fillStyle = body.base;
-  rr(ctx, 0.2, -2.9, 7, 4.2, 1.4);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,.85)';
-  ctx.fillRect(0.6, -0.2, 6.2, 0.9);
-  ctx.fillStyle = body.ink;
-  ctx.fillRect(6.4, -2.4, 0.9, 3.2);
-  ctx.fillStyle = body.base;
-  rr(ctx, -6.6, -9, 6.2, 6, 1.2);
-  ctx.fill();
-  ctx.fillStyle = body.light;
-  rr(ctx, -7.2, -10, 7.4, 1.6, 0.6);
-  ctx.fill();
-  ctx.fillStyle = '#c9ecff';
-  rr(ctx, -5.6, -7.9, 4.2, 3, 0.6);
-  ctx.fill();
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(heading);
+  ctx.scale(scale, scale);
+  ctx.translate(0, rumble);
 
-  const spin = time * 0.0075 * speed * facing;
-  const wheel = (wx: number, wy: number, radius: number) => {
-    ctx.fillStyle = '#26282c';
+  // 2. Twin front-end loader boom arms & hydraulic rams extending ahead of the hood.
+  for (const side of [-1, 1] as const) {
+    // Silver hydraulic piston cylinder.
+    ctx.strokeStyle = '#cfd7e3';
+    ctx.lineWidth = 0.85;
     ctx.beginPath();
-    ctx.arc(wx, wy, radius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#3b3e44';
-    ctx.lineWidth = 0.9;
-    ctx.setLineDash([1.2, 1.1]);
-    ctx.beginPath();
-    ctx.arc(wx, wy, radius - 0.5, 0, Math.PI * 2);
+    ctx.moveTo(2.2, side * 2.35);
+    ctx.lineTo(6.9, side * 2.85);
     ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = '#e8e4da';
-    ctx.beginPath();
-    ctx.arc(wx, wy, radius * 0.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#8d8f94';
-    ctx.lineWidth = 0.7;
-    ctx.beginPath();
-    ctx.moveTo(wx + Math.cos(spin) * radius * 0.45, wy + Math.sin(spin) * radius * 0.45);
-    ctx.lineTo(wx - Math.cos(spin) * radius * 0.45, wy - Math.sin(spin) * radius * 0.45);
-    ctx.stroke();
-  };
-  wheel(-3.8, 2.4, 4.4);
-  wheel(5.2, 3.6, 2.6);
 
-  if (carry) {
-    ctx.fillStyle = '#5c5f66';
-    ctx.fillRect(5.5, -1.6, 3.6, 1);
-    ctx.fillStyle = '#8d8f94';
-    ctx.fillRect(8.4, -1.8, 1, 3.4);
-    drawCubeAt(ctx, 8.6, -6.2, 5.4, carry);
+    // Heavy steel loader boom arm.
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#1b1e24';
+    ctx.lineWidth = 2.05;
+    ctx.beginPath();
+    ctx.moveTo(0.6, side * 3.0);
+    ctx.lineTo(7.25, side * 3.15);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#4e5563';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(0.6, side * 3.0);
+    ctx.lineTo(7.25, side * 3.15);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#9aa3b2';
+    ctx.lineWidth = 0.42;
+    ctx.beginPath();
+    ctx.moveTo(1.1, side * 2.85);
+    ctx.lineTo(6.9, side * 3.0);
+    ctx.stroke();
+
+    // Tractor-painted loader mounting bracket on chassis flank.
+    ctx.fillStyle = body.dark;
+    ctx.strokeStyle = body.ink;
+    ctx.lineWidth = 0.55;
+    rr(ctx, 0.1, side > 0 ? 2.35 : -3.65, 2.1, 1.3, 0.45);
+    ctx.fill();
+    ctx.stroke();
   }
+
+  // Heavy steel grapple crossbar / hay-bale cradle backstop.
+  ctx.fillStyle = '#323741';
+  ctx.strokeStyle = '#181b20';
+  ctx.lineWidth = 0.7;
+  rr(ctx, 6.75, -4.3, 1.35, 8.6, 0.6);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#7c8596';
+  ctx.fillRect(7.05, -3.7, 0.45, 7.4);
+
+  // 3. Carried 3D puzzle block nestled cleanly on the front loader forks.
+  if (carry) {
+    drawBlockTileAt(ctx, 7.55, -3.45, 5.8, 6.9, carry);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+    ctx.lineWidth = 0.48;
+    rr(ctx, 7.65, -3.35, 5.6, 6.7, 1.25);
+    ctx.stroke();
+  }
+
+  // 4. Clean front-loader clamp arms.
+  const jawAngle = carry
+    ? 0.03 + Math.sin(time * 0.022 + id) * 0.01
+    : 0.1 + grappleOpen * 0.42;
+  for (const side of [-1, 1] as const) {
+    ctx.save();
+    ctx.translate(7.5, side * 3.9);
+    ctx.scale(1, side);
+    ctx.rotate(jawAngle);
+
+    ctx.beginPath();
+    ctx.moveTo(-0.2, -0.55);
+    ctx.lineTo(4.8, -0.45);
+    ctx.quadraticCurveTo(5.6, -0.45, 5.6, -1.2);
+    ctx.lineTo(0.1, -1.25);
+    ctx.closePath();
+    ctx.fillStyle = '#474e5c';
+    ctx.fill();
+    ctx.strokeStyle = '#181b21';
+    ctx.lineWidth = 0.65;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    ctx.strokeStyle = '#b4bfd1';
+    ctx.lineWidth = 0.45;
+    ctx.beginPath();
+    ctx.moveTo(0.35, -0.7);
+    ctx.lineTo(4.7, -0.62);
+    ctx.stroke();
+
+    ctx.fillStyle = '#f5be36';
+    ctx.strokeStyle = '#23262d';
+    ctx.lineWidth = 0.5;
+    ctx.beginPath();
+    ctx.arc(0, -0.35, 0.78, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 5. Rear drawbar hitch & front/rear steel axles.
+  ctx.fillStyle = '#3d434f';
+  ctx.strokeStyle = '#1a1d22';
+  ctx.lineWidth = 0.6;
+  rr(ctx, -8.15, -1.05, 1.5, 2.1, 0.5);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#262a32';
+  ctx.fillRect(-4.9, -5.8, 1.8, 11.6);
+  ctx.fillRect(3.55, -4.65, 1.1, 9.3);
+
+  // 6. Four agricultural tires from above (steerable front wheels + wide chevron-lugged rear wheels).
+  for (const side of [-1, 1] as const) {
+    // Steerable front wheel.
+    ctx.save();
+    ctx.translate(4.1, side * 4.65);
+    ctx.rotate(steer);
+    ctx.fillStyle = '#1f2228';
+    ctx.strokeStyle = '#101216';
+    ctx.lineWidth = 0.65;
+    rr(ctx, -2.15, -1.05, 4.3, 2.1, 0.72);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.save();
+    rr(ctx, -1.95, -0.9, 3.9, 1.8, 0.55);
+    ctx.clip();
+    ctx.strokeStyle = '#474e5c';
+    ctx.lineWidth = 0.7;
+    const frontShift = ((wheelPhase * 1.2) % 1.4 + 1.4) % 1.4;
+    for (let tx = -2.4 + frontShift; tx <= 2.4; tx += 1.4) {
+      ctx.beginPath();
+      ctx.moveTo(tx, -1.0);
+      ctx.lineTo(tx - 0.25 * side, 1.0);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Yellow outer wheel rim peek.
+    ctx.fillStyle = '#f2c438';
+    ctx.fillRect(-0.95, side > 0 ? 0.68 : -0.95, 1.9, 0.28);
+    ctx.restore();
+
+    // Wide rear tractor tire with angled chevron lugs.
+    ctx.save();
+    ctx.translate(-4.05, side * 5.6);
+    ctx.fillStyle = '#1e2127';
+    ctx.strokeStyle = '#0f1115';
+    ctx.lineWidth = 0.75;
+    rr(ctx, -3.45, -1.52, 6.9, 3.04, 1.05);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.save();
+    rr(ctx, -3.2, -1.35, 6.4, 2.7, 0.85);
+    ctx.clip();
+    ctx.strokeStyle = '#49505e';
+    ctx.lineWidth = 0.88;
+    const rearShift = ((wheelPhase * 1.45) % 1.75 + 1.75) % 1.75;
+    for (let tx = -4.0 + rearShift; tx <= 4.2; tx += 1.75) {
+      ctx.beginPath();
+      ctx.moveTo(tx + 0.35, 0);
+      ctx.lineTo(tx - 0.3, -1.4);
+      ctx.moveTo(tx + 0.35, 0);
+      ctx.lineTo(tx - 0.3, 1.4);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Classic yellow rear wheel dish edge on outer face.
+    ctx.fillStyle = '#f2c438';
+    rr(ctx, -1.65, side > 0 ? 1.06 : -1.42, 3.3, 0.36, 0.18);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 7. Painted rear fenders flanking the cab.
+  for (const side of [-1, 1] as const) {
+    ctx.fillStyle = body.dark;
+    ctx.strokeStyle = body.ink;
+    ctx.lineWidth = 0.72;
+    rr(ctx, -6.95, side > 0 ? 2.7 : -4.85, 5.8, 2.15, 0.85);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = body.base;
+    rr(ctx, -6.45, side > 0 ? 2.9 : -4.45, 4.8, 1.35, 0.55);
+    ctx.fill();
+  }
+
+  // 8. Tapered tractor engine hood, racing stripe, grille vents, headlights & exhaust stack.
+  ctx.beginPath();
+  ctx.moveTo(-1.35, -3.05);
+  ctx.lineTo(5.15, -2.35);
+  ctx.quadraticCurveTo(6.45, -2.2, 6.45, -1.15);
+  ctx.lineTo(6.45, 1.15);
+  ctx.quadraticCurveTo(6.45, 2.2, 5.15, 2.35);
+  ctx.lineTo(-1.35, 3.05);
+  ctx.closePath();
+  ctx.fillStyle = body.dark;
+  ctx.fill();
+  ctx.strokeStyle = body.ink;
+  ctx.lineWidth = 0.82;
+  ctx.stroke();
+
+  // Raised center hood crown.
+  ctx.beginPath();
+  ctx.moveTo(-1.15, -2.35);
+  ctx.lineTo(5.35, -1.75);
+  ctx.quadraticCurveTo(6.1, -1.65, 6.1, 0);
+  ctx.quadraticCurveTo(6.1, 1.65, 5.35, 1.75);
+  ctx.lineTo(-1.15, 2.35);
+  ctx.closePath();
+  ctx.fillStyle = body.base;
+  ctx.fill();
+
+  ctx.fillStyle = body.light;
+  ctx.globalAlpha = 0.45;
+  rr(ctx, -0.85, -1.2, 6.1, 2.4, 0.9);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Cream-gold farm hood stripe.
+  ctx.fillStyle = 'rgba(255, 246, 206, 0.9)';
+  rr(ctx, -0.75, -0.44, 5.45, 0.88, 0.42);
+  ctx.fill();
+
+  // Front grille louver vents.
+  ctx.strokeStyle = body.ink;
+  ctx.lineWidth = 0.58;
+  for (const gx of [4.85, 5.45]) {
+    ctx.beginPath();
+    ctx.moveTo(gx, -1.35);
+    ctx.lineTo(gx, 1.35);
+    ctx.stroke();
+  }
+
+  // Twin warm front headlights.
+  for (const side of [-1, 1] as const) {
+    ctx.fillStyle = 'rgba(255, 244, 180, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(7.0, side * 1.55, 1.3, 0.75, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#fff6b8';
+    ctx.strokeStyle = '#4a3610';
+    ctx.lineWidth = 0.45;
+    ctx.beginPath();
+    ctx.ellipse(6.15, side * 1.52, 0.55, 0.72, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Vertical exhaust stack cap seen from above.
+  ctx.fillStyle = '#5c6472';
+  ctx.strokeStyle = '#171a20';
+  ctx.lineWidth = 0.55;
+  ctx.beginPath();
+  ctx.arc(2.55, -1.78, 1.02, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#1b1e24';
+  ctx.beginPath();
+  ctx.arc(2.55, -1.78, 0.52, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 9. Overhead operator cab: wraparound tinted glass + painted ribbed roof canopy.
+  ctx.fillStyle = '#a4e1ff';
+  ctx.strokeStyle = '#25313f';
+  ctx.lineWidth = 0.78;
+  rr(ctx, -6.75, -3.65, 6.2, 7.3, 1.5);
+  ctx.fill();
+  ctx.stroke();
+
+  // Front windshield reflection glint.
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.lineWidth = 0.65;
+  ctx.beginPath();
+  ctx.moveTo(-1.05, -2.55);
+  ctx.lineTo(-1.05, -0.55);
+  ctx.stroke();
+
+  // Painted cab roof canopy.
+  ctx.fillStyle = body.base;
+  ctx.strokeStyle = body.ink;
+  ctx.lineWidth = 0.8;
+  rr(ctx, -6.3, -3.08, 4.95, 6.16, 1.25);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = body.light;
+  ctx.globalAlpha = 0.5;
+  rr(ctx, -5.75, -2.45, 3.85, 4.9, 0.9);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Stamped longitudinal cab roof ribs.
+  ctx.strokeStyle = body.dark;
+  ctx.lineWidth = 0.65;
+  ctx.lineCap = 'round';
+  for (const ry of [-1.15, 1.15]) {
+    ctx.beginPath();
+    ctx.moveTo(-5.35, ry);
+    ctx.lineTo(-2.25, ry);
+    ctx.stroke();
+  }
+
   ctx.restore();
 }
 
@@ -664,7 +1047,7 @@ export function GameBoard({
     let celebrated = false;
     const prevReturning = new Map<number, { x: number; y: number; color: string }>();
     const particles: Particle[] = [];
-    const facing = new Map<number, number>();
+    const headings = new Map<number, { angle: number; spinBias: 1 | -1 }>();
     let previous = performance.now();
     let accum = 0;
     let frame = 0;
@@ -719,7 +1102,7 @@ export function GameBoard({
                   GRID_TOP + (r + 0.5) * cell,
                   level.palette[tile.colorId],
                   6,
-                  55,
+                  54,
                 );
               }
             }),
@@ -753,7 +1136,7 @@ export function GameBoard({
       const barnScale = homes.length > 1 ? 0.82 : 1;
       for (const home of homes) {
         const pt = boardPointToCanvas(home.x, home.y, size);
-        ctx.fillStyle = '#cbb99c';
+        ctx.fillStyle = '#626989';
         rr(ctx, pt.x - 13 * barnScale, ROAD_BOTTOM_Y, 26 * barnScale, 26, 5);
         ctx.fill();
         drawBarn(ctx, pt.x, ROAD_BOTTOM_Y + 4, barnScale);
@@ -762,7 +1145,7 @@ export function GameBoard({
       const activeIds = new Set(current.game.collectors.map((c) => c.id));
       for (const [id, info] of prevReturning) {
         if (!activeIds.has(id)) {
-          burst(info.x, info.y, info.color, 4, 42);
+          burst(info.x, info.y, info.color, 5, 44);
           prevReturning.delete(id);
         }
       }
@@ -778,48 +1161,103 @@ export function GameBoard({
         }
       }
 
-      const scale = Math.min(1.22, Math.max(0.84, (cell / 14.5) * 1.0));
-      const dustColors = ['#fffdf7', '#f7eed8', '#ead9ba', '#d6be96'];
+      const scale = Math.min(1.2, Math.max(0.82, (cell / 15) * 1.0));
+      const tractorScale = scale * 1.04;
+      const grappleStandOffPx = current.sprite === 'tractor' ? 9.8 * tractorScale : 7.5 * scale;
+      const dustColors = ['#ffffff', '#e8ecfa', '#cfd6ee', '#b7c0de'];
       const ordered = current.game.collectors
-        .map((collector) => ({ collector, position: collectorPosition(collector, renderOffset) }))
-        .sort((a, b) => a.position.y - b.position.y);
+        .map((collector) => {
+          const prog = collector.progress + renderOffset;
+          return {
+            collector,
+            position: collectorPosition(collector, renderOffset),
+            sample: smoothCollectorSample(collector, prog, size, grappleStandOffPx),
+            prog,
+          };
+        })
+        .sort((a, b) => a.sample.y - b.sample.y);
 
-      const collectorScreenPoint = (collector: typeof ordered[number]['collector'], pos: { x: number; y: number }) => {
-        const base = boardPointToCanvas(pos.x, pos.y, size);
-        const fromBarn =
-          collector.phase === 'outbound' ? collector.progress : collector.path.length - 1 - collector.progress;
-        const doorDip = fromBarn < 0.85 ? (1 - fromBarn / 0.85) * 22 : 0;
-        return { x: base.x, y: base.y + doorDip, fromBarn };
-      };
+      const poses = ordered.map((entry) => {
+        const { collector, sample, prog } = entry;
+        const eps = 0.045;
+        const ptBack = smoothCollectorSample(collector, Math.max(0, prog - eps), size, grappleStandOffPx);
+        const ptFwd = smoothCollectorSample(collector, Math.min(sample.maxS, prog + eps), size, grappleStandOffPx);
+        const vx = ptFwd.x - ptBack.x;
+        const vy = ptFwd.y - ptBack.y;
+        const prevState = headings.get(collector.id);
+        const targetAngle = Math.hypot(vx, vy) > 0.001 ? Math.atan2(vy, vx) : prevState?.angle ?? -Math.PI / 2;
+
+        let state = prevState;
+        if (!state) {
+          state = { angle: targetAngle, spinBias: collector.id % 2 === 0 ? 1 : -1 };
+          headings.set(collector.id, state);
+        } else if (!paused && realDelta > 0) {
+          let diff = wrapAngle(targetAngle - state.angle);
+          if (Math.abs(diff) > 2.65) {
+            diff = state.spinBias * Math.abs(diff);
+          }
+          const blend = 1 - Math.exp(-realDelta * 18 * speed);
+          const maxTurn = realDelta * 22 * speed;
+          const stepAngle =
+            Math.abs(diff) > 1.15
+              ? Math.sign(diff) * Math.min(Math.abs(diff), Math.max(Math.abs(diff) * blend, maxTurn * 0.78))
+              : diff * blend;
+          state.angle = wrapAngle(state.angle + stepAngle);
+        }
+
+        const ptLook = smoothCollectorSample(collector, Math.min(sample.maxS, prog + 0.34), size, grappleStandOffPx);
+        const lx = ptLook.x - sample.x;
+        const ly = ptLook.y - sample.y;
+        const lookAngle = Math.hypot(lx, ly) > 0.08 ? Math.atan2(ly, lx) : targetAngle;
+        const steerRaw = wrapAngle(lookAngle - state.angle) * 0.85;
+        const steer = Math.max(-0.48, Math.min(0.48, steerRaw));
+
+        let grappleOpen = 0.05;
+        if (collector.phase === 'outbound') {
+          const distToTarget = Math.max(0, sample.maxS - sample.s);
+          if (distToTarget >= 1.35) {
+            grappleOpen = 0.24;
+          } else if (distToTarget >= 0.18) {
+            const tOpen = 1 - (distToTarget - 0.18) / (1.35 - 0.18);
+            grappleOpen = 0.24 + 0.76 * Math.sin(tOpen * Math.PI * 0.5);
+          } else {
+            const tSnap = 1 - distToTarget / 0.18;
+            grappleOpen = 1.0 - 0.92 * tSnap;
+          }
+        }
+
+        const wheelPhase =
+          collector.phase === 'outbound' ? prog * 2.5 : (sample.maxS + prog) * 2.5;
+
+        return { ...entry, heading: state.angle, steer, grappleOpen, wheelPhase };
+      });
 
       if (!paused && realDelta > 0) {
-        for (const { collector, position } of ordered) {
+        for (const { collector, position, sample, heading } of poses) {
           const onRoad =
             position.x < -0.28 ||
             position.x > size - 0.72 ||
             position.y < -0.28 ||
             position.y > size - 0.72;
-          if (!onRoad || particles.length > 320) continue;
-          const ptNow = collectorScreenPoint(collector, position);
-          if (ptNow.fromBarn < 0.45) continue;
-          const ptAhead = collectorScreenPoint(collector, collectorPosition(collector, renderOffset + 0.18));
-          const pdx = ptAhead.x - ptNow.x;
-          const pdy = ptAhead.y - ptNow.y;
-          const mag = Math.hypot(pdx, pdy);
-          if (mag < 0.05) continue;
-          const ux = pdx / mag;
-          const uy = pdy / mag;
+          if (!onRoad || particles.length > 320 || sample.fromBarn < 0.45) continue;
+          const ux = Math.cos(heading);
+          const uy = Math.sin(heading);
+          const nx = -uy;
+          const ny = ux;
           const puffs = Math.random() < Math.min(0.95, realDelta * speed * 22) ? (speed === 2 ? 2 : 1) : 0;
           for (let p = 0; p < puffs; p += 1) {
             const isPebble = Math.random() < 0.18;
+            const tireSide = (collector.id + p) % 2 === 0 ? -1 : 1;
+            const rearBack = 6.6 * tractorScale;
+            const rearSpread = 4.6 * tractorScale * tireSide;
             particles.push({
-              x: ptNow.x - ux * 7.5 * scale + (Math.random() - 0.5) * 4.5,
-              y: ptNow.y - uy * 7.5 * scale + (Math.random() - 0.5) * 4.5,
-              vx: -ux * (16 + Math.random() * 20) + (Math.random() - 0.5) * 15,
-              vy: -uy * (14 + Math.random() * 18) - (3 + Math.random() * 9),
+              x: sample.x - ux * rearBack + nx * rearSpread + (Math.random() - 0.5) * 2.4,
+              y: sample.y - uy * rearBack + ny * rearSpread + (Math.random() - 0.5) * 2.4,
+              vx: -ux * (16 + Math.random() * 20) + (Math.random() - 0.5) * 14,
+              vy: -uy * (14 + Math.random() * 18) - (2 + Math.random() * 7),
               life: 0,
               maxLife: isPebble ? 0.3 + Math.random() * 0.2 : 0.62 + Math.random() * 0.42,
-              size: isPebble ? 1.5 + Math.random() * 0.9 : 3.2 + Math.random() * 2.6,
+              size: isPebble ? 1.5 + Math.random() * 0.9 : 3.0 + Math.random() * 2.4,
               color: isPebble ? '#8f7755' : dustColors[(collector.id + p) % dustColors.length],
               kind: isPebble ? 'spark' : 'dust',
             });
@@ -850,37 +1288,32 @@ export function GameBoard({
       }
       ctx.globalAlpha = 1;
 
-      for (const { collector, position } of ordered) {
-        const ptNow = collectorScreenPoint(collector, position);
-        const ptAhead = collectorScreenPoint(
-          collector,
-          collectorPosition(collector, collector.phase === 'returning' ? Math.max(0, renderOffset - 0.01) + 0.16 : renderOffset + 0.16),
-        );
-        const pdx = ptAhead.x - ptNow.x;
-        const pdy = ptAhead.y - ptNow.y;
-        let face = facing.get(collector.id) ?? 1;
-        let pitch = 0;
-        if (Math.hypot(pdx, pdy) > 0.04) {
-          const safeDx = Math.abs(pdx) > 0.04 ? pdx : ptNow.x < CANVAS_W / 2 ? 0.05 : -0.05;
-          const theta = Math.atan2(pdy, safeDx);
-          if (Math.cos(theta) >= 0) {
-            face = 1;
-            pitch = theta;
-          } else {
-            face = -1;
-            pitch = theta - Math.PI;
-          }
-          facing.set(collector.id, face);
-        }
+      for (const { collector, sample, heading, steer, grappleOpen, wheelPhase } of poses) {
         const carry = collector.phase === 'returning' ? shades(level.palette[collector.colorId]) : null;
-        ctx.globalAlpha = Math.max(0, Math.min(1, ptNow.fromBarn / 0.55));
-        if (current.sprite === 'goldfinch') drawGoldfinch(ctx, ptNow.x, ptNow.y, scale, face, now, collector.id, carry);
-        else drawTractor(ctx, ptNow.x, ptNow.y, scale * 1.06, face, now, collector.id, carry, shades(level.palette[collector.colorId]), pitch, speed);
+        ctx.globalAlpha = Math.max(0, Math.min(1, sample.fromBarn / 0.55));
+        if (current.sprite === 'goldfinch') {
+          drawGoldfinch(ctx, sample.x, sample.y, scale, heading, now, collector.id, carry);
+        } else {
+          drawTractor(
+            ctx,
+            sample.x,
+            sample.y,
+            tractorScale,
+            heading,
+            steer,
+            wheelPhase,
+            grappleOpen,
+            now,
+            collector.id,
+            carry,
+            shades(level.palette[collector.colorId]),
+            speed,
+          );
+        }
         ctx.globalAlpha = 1;
       }
-      if (facing.size > 400) {
-        const active = new Set(current.game.collectors.map((collector) => collector.id));
-        for (const id of facing.keys()) if (!active.has(id)) facing.delete(id);
+      if (headings.size > 400) {
+        for (const id of headings.keys()) if (!activeIds.has(id)) headings.delete(id);
       }
 
       if (!celebrated && isComplete(current.game)) {
@@ -925,7 +1358,7 @@ export function GameBoard({
     <canvas
       ref={canvasRef}
       className="board-canvas"
-      aria-label="Puzzle board: tractors painted in each tile color drive out of the barn to collect matching tiles"
+      aria-label="Puzzle board: top-down collectors roll out from the barn to clear matching 3D puzzle blocks"
     />
   );
 }
@@ -951,7 +1384,7 @@ export function Cube({
   return (
     <span
       className={`cube ${mystery ? 'cube-mystery' : ''} ${locked ? 'cube-locked' : ''} ${status ? `cube-${status.toLowerCase()}` : ''} ${reachable && !concealed ? 'cube-reachable' : ''}`}
-      style={cubeVars(locked ? '#4b5262' : mystery ? '#7d8796' : color)}
+      style={cubeVars(locked ? '#63574d' : mystery ? '#c89b66' : color)}
     >
       {locked ? (
         <svg className="cube-padlock" viewBox="0 0 36 40" aria-hidden="true">
@@ -973,14 +1406,18 @@ export function Cube({
         <span className="cube-number">{count}</span>
       )}
       {status === 'SPAWNING' && (
-        <svg className="cube-tractor" viewBox="0 0 28 20" aria-hidden="true">
-          <rect x="4" y="8" width="18" height="7" rx="2.5" fill="var(--c)" stroke="#2b1b10" strokeWidth="1.2" />
-          <rect x="5" y="2" width="9" height="8" rx="2" fill="var(--c-dark)" stroke="#2b1b10" strokeWidth="1.2" />
-          <rect x="7" y="4" width="5" height="4" rx="1" fill="#c9ecff" />
-          <circle cx="9" cy="15.5" r="4" fill="#26282c" />
-          <circle cx="9" cy="15.5" r="1.6" fill="#ffd23f" />
-          <circle cx="20" cy="16.5" r="3" fill="#26282c" />
-          <circle cx="20" cy="16.5" r="1.2" fill="#ffd23f" />
+        <svg className="cube-tractor" viewBox="0 0 32 22" aria-hidden="true">
+          {/* Top-down mini tractor with front hay-bale grapple */}
+          <path d="M21 5 L27 5 Q30 5 30 8.5 M21 17 L27 17 Q30 17 30 13.5" fill="none" stroke="#474e5c" strokeWidth="2.1" strokeLinecap="round" />
+          <rect x="20" y="4" width="2.2" height="14" rx="1" fill="#2f343e" />
+          <rect x="3" y="2" width="9" height="4" rx="1.6" fill="#1e2127" />
+          <rect x="3" y="16" width="9" height="4" rx="1.6" fill="#1e2127" />
+          <rect x="14" y="3.2" width="5.5" height="2.8" rx="1.2" fill="#1e2127" />
+          <rect x="14" y="16" width="5.5" height="2.8" rx="1.2" fill="#1e2127" />
+          <rect x="4" y="5" width="16.5" height="12" rx="3" fill="var(--c)" stroke="#2b1b10" strokeWidth="1.2" />
+          <rect x="12" y="10.2" width="7.5" height="1.6" rx="0.8" fill="#fff6ce" opacity="0.9" />
+          <rect x="4.8" y="6.2" width="7" height="9.6" rx="1.8" fill="#a4e1ff" stroke="#25313f" strokeWidth="0.9" />
+          <rect x="5.6" y="7.1" width="5.2" height="7.8" rx="1.4" fill="var(--c-light)" stroke="#2b1b10" strokeWidth="0.8" />
         </svg>
       )}
       {status === 'PARKED' && (
@@ -1046,21 +1483,22 @@ export function HitchLinks({
           Math.min(
             Math.abs(ux) > 0.2 ? ra.width / 2 / Math.abs(ux) : ra.width,
             Math.abs(uy) > 0.2 ? ra.height / 2 / Math.abs(uy) : ra.height,
-          ) - 3,
+          ) - 4.5,
         );
         const edgeB = Math.max(
           0,
           Math.min(
             Math.abs(ux) > 0.2 ? rb.width / 2 / Math.abs(ux) : rb.width,
             Math.abs(uy) > 0.2 ? rb.height / 2 / Math.abs(uy) : rb.height,
-          ) - 3,
+          ) - 4.5,
         );
+        const faceLift = Math.abs(uy) < 0.35 ? -2 : 0;
         next.push({
           key,
           x1: cx1 + ux * edgeA,
-          y1: cy1 + uy * edgeA,
+          y1: cy1 + uy * edgeA + faceLift,
           x2: cx2 - ux * edgeB,
-          y2: cy2 - uy * edgeB,
+          y2: cy2 - uy * edgeB + faceLift,
           colorA: a.dataset.linkColor ?? '#d9963c',
           colorB: b.dataset.linkColor ?? '#d9963c',
         });
@@ -1068,9 +1506,23 @@ export function HitchLinks({
       setLines(next);
     };
     measure();
+    let raf = 0;
+    const until = performance.now() + 380;
+    const follow = (now: number) => {
+      measure();
+      if (now < until) raf = requestAnimationFrame(follow);
+    };
+    raf = requestAnimationFrame(follow);
+    root.addEventListener('animationend', measure);
+    root.addEventListener('transitionend', measure);
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
     observer?.observe(root);
-    return () => observer?.disconnect();
+    return () => {
+      cancelAnimationFrame(raf);
+      root.removeEventListener('animationend', measure);
+      root.removeEventListener('transitionend', measure);
+      observer?.disconnect();
+    };
   }, [rootRef, watch, palette]);
 
   if (lines.length === 0) return null;
@@ -1081,10 +1533,14 @@ export function HitchLinks({
         const my = (line.y1 + line.y2) / 2;
         return (
           <g key={line.key}>
-            <line x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} stroke="#4a2810" strokeWidth="14" strokeLinecap="round" />
-            <line x1={line.x1} y1={line.y1} x2={mx} y2={my} stroke={line.colorA} strokeWidth="9" strokeLinecap="round" />
-            <line x1={mx} y1={my} x2={line.x2} y2={line.y2} stroke={line.colorB} strokeWidth="9" strokeLinecap="round" />
-            <circle cx={mx} cy={my} r="5.5" fill="#f5d17a" stroke="#6b3e14" strokeWidth="1.8" />
+            <line x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} stroke="#3b200d" strokeWidth="15" strokeLinecap="round" />
+            <line x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} stroke="#fffaf0" strokeWidth="11.2" strokeLinecap="round" />
+            <line x1={line.x1} y1={line.y1} x2={mx} y2={my} stroke={line.colorA} strokeWidth="7.4" strokeLinecap="round" />
+            <line x1={mx} y1={my} x2={line.x2} y2={line.y2} stroke={line.colorB} strokeWidth="7.4" strokeLinecap="round" />
+            <circle cx={line.x1} cy={line.y1} r="2.3" fill="#ffe08a" stroke="#3b200d" strokeWidth="1.2" />
+            <circle cx={line.x2} cy={line.y2} r="2.3" fill="#ffe08a" stroke="#3b200d" strokeWidth="1.2" />
+            <circle cx={mx} cy={my} r="4.6" fill="#fffaf0" stroke="#3b200d" strokeWidth="1.8" />
+            <circle cx={mx} cy={my} r="2" fill="#d4922a" />
           </g>
         );
       })}

@@ -205,8 +205,9 @@ export function SubmitPhotoModal({
                 <Mail size={30} />
               </span>
               <p>
-                Got a great photo of your hometown? A covered bridge, water tower, county fair or barn quilt? Send it in
-                and it could become a Daily Puzzle for players all over Iowa, with your first name and town on the postcard!
+                Got a great photo from around Iowa? A covered bridge, hometown mural, water tower, county fair, or barn
+                quilt? Approved photos can appear as Neighbor Snapshots on the Home screen and between levels—or become
+                a featured Daily Puzzle—with your first name and town on the postcard!
               </p>
             </div>
             {initialCounty && (
@@ -244,6 +245,11 @@ export function SubmitPhotoModal({
                       <span className="submit-status status-featured">
                         <Star size={12} fill="currentColor" />
                         {item.featuredOn <= todayDateKey() ? 'Featured' : 'Coming'} {formatDay(item.featuredOn)}!
+                      </span>
+                    ) : item.galleryPublished ? (
+                      <span className="submit-status status-gallery">
+                        <Camera size={12} />
+                        In Neighbor Gallery!
                       </span>
                     ) : (
                       <span className={`submit-status status-${item.status}`}>
@@ -371,7 +377,10 @@ export function SubmitPhotoModal({
               <Check size={34} strokeWidth={3} />
             </span>
             <h3>Postcard sent!</h3>
-            <p>Thanks, neighbor! We'll review your photo for the Iowa Road Trip.</p>
+            <p>
+              Thanks, neighbor! Once reviewed, your photo can appear in the Neighbor Gallery on Home &amp; between
+              levels—or as a featured Daily Puzzle.
+            </p>
             {paid > 0 && (
               <p className="coin-reward">
                 <span className="coin-dot" /> +{paid} coins

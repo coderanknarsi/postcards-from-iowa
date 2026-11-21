@@ -105,6 +105,10 @@ export interface Progress {
   lastPhotoSubmitDate: string | null;
   /** Days (YYYY-MM-DD) of featured Neighbors' Postcards the player has cleared. */
   neighborPostcards: string[];
+  /** Neighbor Gallery photo ids already viewed, ordered oldest -> most-recently-seen. */
+  seenCommunityPhotos: string[];
+  /** Regular campaign level clears since the last Between-Level Roadside Snapshot card. */
+  levelsSinceSnapshot: number;
   /** Diesel (lives): cans in the tank, 0..MAX_DIESEL. A lost road-trip level burns one. */
   diesel: number;
   /** Epoch ms when the next can refills, or null while the tank is full. */
@@ -143,16 +147,23 @@ export const DAILY_BONUS_COINS = 35;
 export const COUNTY_BONUS_COINS = 50;
 export const COUNTY_BONUS_DIESEL = 1;
 export const TOTAL_IOWA_COUNTIES = 99;
+export const ROADSIDE_SNAPSHOT_CADENCE = 3;
 /** Chance of finding 1 free unlocked booster on a first-time clean (3-star) campaign clear (spec §3.5, tunable). */
 export const CLEAN_BOOSTER_DROP_CHANCE = 0.25;
 /** Thank-you coins for sending a photo, paid at most once per day so uploads can't be farmed. */
 export const SUBMISSION_BONUS_COINS = 25;
 const MINUTE = 60 * 1000;
-/** Free boost time for new players. */
-export const FREE_SPEED_MS = 30 * MINUTE;
-/** Time added by one rewarded ad or one coin purchase. */
-export const SPEED_TOPUP_MS = 30 * MINUTE;
-export const SPEED_COIN_COST = 60;
+/** Free 2x Speed Boost time for new players (15 minutes). */
+export const FREE_SPEED_MS = 15 * MINUTE;
+/** Legacy placeholder value before the 15-minute timed boost launched. */
+const LEGACY_FREE_SPEED_MS = 30 * MINUTE;
+const SPEED_TIMER_MIGRATION_TAG = 'speed-timer-v1';
+/** Time added to 2x Speed Boost by watching one rewarded video ad (+8 minutes). */
+export const SPEED_AD_TOPUP_MS = 8 * MINUTE;
+/** Time added to 2x Speed Boost by one coin purchase (+25 minutes). */
+export const SPEED_COIN_TOPUP_MS = 25 * MINUTE;
+export const SPEED_TOPUP_MS = SPEED_COIN_TOPUP_MS;
+export const SPEED_COIN_COST = 100;
 
 /* ---------- Diesel (lives) ---------- */
 /** Cans in a full tank. */
@@ -177,7 +188,7 @@ export function defaultProgress(now = Date.now()): Progress {
     cleared: [],
     settings: { sound: true, vibration: true },
     speedBoostMs: FREE_SPEED_MS,
-    seenFeatures: [],
+    seenFeatures: [SPEED_TIMER_MIGRATION_TAG],
     boosters: emptyBoosters(),
     stars: {},
     bestTimes: {},
@@ -186,6 +197,8 @@ export function defaultProgress(now = Date.now()): Progress {
     lastDailyDate: null,
     lastPhotoSubmitDate: null,
     neighborPostcards: [],
+    seenCommunityPhotos: [],
+    levelsSinceSnapshot: 0,
     diesel: MAX_DIESEL,
     dieselRefillAt: null,
     unlimitedDieselUntil: 0,
@@ -236,6 +249,8 @@ interface StoredProgress {
   lastDailyDate?: string | null;
   lastPhotoSubmitDate?: string | null;
   neighborPostcards?: string[];
+  seenCommunityPhotos?: string[];
+  levelsSinceSnapshot?: number;
   diesel?: number;
   dieselRefillAt?: number | null;
   unlimitedDieselUntil?: number;
@@ -385,6 +400,15 @@ export function loadProgress(now = Date.now()): Progress {
   const xpDay = chicagoDateKey(now);
   const sameXpDay = saved.xpDay === xpDay;
 
+  const rawSeenFeatures = Array.isArray(saved.seenFeatures)
+    ? (saved.seenFeatures as unknown[]).filter((item): item is string => typeof item === 'string')
+    : [];
+  const hasSpeedMigration = rawSeenFeatures.includes(SPEED_TIMER_MIGRATION_TAG);
+  const seenFeatures = hasSpeedMigration ? rawSeenFeatures : [...rawSeenFeatures, SPEED_TIMER_MIGRATION_TAG];
+  const rawSpeedBoostMs = Number.isFinite(saved.speedBoostMs) ? Math.max(0, saved.speedBoostMs as number) : base.speedBoostMs;
+  const speedBoostMs =
+    !hasSpeedMigration && rawSpeedBoostMs === LEGACY_FREE_SPEED_MS ? FREE_SPEED_MS : rawSpeedBoostMs;
+
   // Refills that happened while the app was closed are applied by settleDiesel below.
   const loaded: Progress = {
     unlockedLevel: firstUnclearedId(cleared),
@@ -394,10 +418,8 @@ export function loadProgress(now = Date.now()): Progress {
       sound: settings.sound ?? base.settings.sound,
       vibration: settings.vibration ?? base.settings.vibration,
     },
-    speedBoostMs: Number.isFinite(saved.speedBoostMs) ? Math.max(0, saved.speedBoostMs as number) : base.speedBoostMs,
-    seenFeatures: Array.isArray(saved.seenFeatures)
-      ? (saved.seenFeatures as unknown[]).filter((item): item is string => typeof item === 'string')
-      : [],
+    speedBoostMs,
+    seenFeatures,
     boosters: Object.fromEntries(
       BOOSTERS.map((booster) => {
         const value = (saved.boosters as Record<string, unknown> | undefined)?.[booster.id];
@@ -413,6 +435,14 @@ export function loadProgress(now = Date.now()): Progress {
     neighborPostcards: Array.isArray(saved.neighborPostcards)
       ? (saved.neighborPostcards as unknown[]).filter((day): day is string => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day))
       : [],
+    seenCommunityPhotos: Array.isArray(saved.seenCommunityPhotos)
+      ? (saved.seenCommunityPhotos as unknown[])
+          .filter((id): id is string => typeof id === 'string' && id.length > 0)
+          .slice(-120)
+      : [],
+    levelsSinceSnapshot: Number.isInteger(saved.levelsSinceSnapshot)
+      ? Math.max(0, saved.levelsSinceSnapshot as number)
+      : 0,
     diesel: Number.isInteger(saved.diesel) ? Math.max(0, Math.min(MAX_DIESEL, saved.diesel as number)) : base.diesel,
     dieselRefillAt: Number.isFinite(saved.dieselRefillAt) ? (saved.dieselRefillAt as number) : null,
     unlimitedDieselUntil: Number.isFinite(saved.unlimitedDieselUntil) ? (saved.unlimitedDieselUntil as number) : 0,
@@ -452,6 +482,8 @@ export function saveProgress(progress: Progress): void {
     lastDailyDate: progress.lastDailyDate,
     lastPhotoSubmitDate: progress.lastPhotoSubmitDate,
     neighborPostcards: progress.neighborPostcards,
+    seenCommunityPhotos: progress.seenCommunityPhotos.slice(-120),
+    levelsSinceSnapshot: progress.levelsSinceSnapshot,
     diesel: progress.diesel,
     dieselRefillAt: progress.dieselRefillAt,
     unlimitedDieselUntil: progress.unlimitedDieselUntil,
@@ -746,6 +778,7 @@ export function recordWin(
     coins: settled.coins + reward + (countyJustCompleted ? COUNTY_BONUS_COINS : 0),
     cleared: alreadyCleared ? settled.cleared : [...settled.cleared, levelId].sort((a, b) => a - b),
     unlockedLevel: next && next > settled.unlockedLevel ? next : settled.unlockedLevel,
+    levelsSinceSnapshot: level.postcard ? settled.levelsSinceSnapshot : settled.levelsSinceSnapshot + 1,
     boosters,
     stars,
     bestTimes,
@@ -978,6 +1011,30 @@ export function recordPhotoSubmission(progress: Progress, dateKey: string): Prog
   return { ...progress, coins: progress.coins + coins, lastPhotoSubmitDate: dateKey };
 }
 
+/** Marks a Neighbor Gallery photo as recently seen (moving it to the end of the ring buffer). */
+export function markCommunityPhotoSeen(progress: Progress, photoId: string): Progress {
+  if (!photoId) return progress;
+  const filtered = progress.seenCommunityPhotos.filter((id) => id !== photoId);
+  return {
+    ...progress,
+    seenCommunityPhotos: [...filtered, photoId].slice(-120),
+  };
+}
+
+/** True when clearing `clearedLevelId` qualifies for a Between-Level Roadside Snapshot card. */
+export function shouldShowRoadsideSnapshot(progress: Progress, clearedLevelId: number): boolean {
+  const level = levelById(clearedLevelId);
+  return !level.postcard && progress.levelsSinceSnapshot >= ROADSIDE_SNAPSHOT_CADENCE;
+}
+
+/** Resets the between-level counter and records the displayed Neighbor Snapshot as seen. */
+export function markRoadsideSnapshotShown(progress: Progress, photoId: string): Progress {
+  return {
+    ...markCommunityPhotoSeen(progress, photoId),
+    levelsSinceSnapshot: 0,
+  };
+}
+
 /** Adds a featured day to the Neighbors' Postcards album (+100 Pop Cans the first time that day is collected). */
 export function recordNeighborPostcard(
   progress: Progress,
@@ -1068,7 +1125,7 @@ export interface PhotoXpNotice {
  */
 export function reconcilePhotoSubmissionXp(
   progress: Progress,
-  submissions: ReadonlyArray<{ id: string; title: string; status: string; featuredOn?: string }>,
+  submissions: ReadonlyArray<{ id: string; title: string; status: string; featuredOn?: string; galleryPublished?: boolean }>,
   now = Date.now(),
 ): { progress: Progress; notices: PhotoXpNotice[] } {
   let updated = settleXpPeriods(progress, now);
@@ -1079,7 +1136,7 @@ export function reconcilePhotoSubmissionXp(
     const approvedKey = `photo_approved:${item.id}`;
     const featuredKey = `photo_featured:${item.id}`;
     const isFeatured = Boolean(item.featuredOn);
-    const isApproved = item.status === 'approved' || isFeatured;
+    const isApproved = item.status === 'approved' || Boolean(item.galleryPublished) || isFeatured;
     let gained = 0;
 
     if (isApproved && !updated.claimedMilestones.includes(approvedKey)) {

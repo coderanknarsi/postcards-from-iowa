@@ -1,8 +1,13 @@
+import {
+  formatCommunityCountyLabel,
+  type CommunityPhoto,
+} from '../../communityPhotos';
 import type { ScheduleInput, FeaturedPuzzle } from '../../featured';
 import type { ArtFile } from '../../levels';
 import type { StudioSettings } from '../../photoToLevel';
 import {
   FEATURED_STORE,
+  GALLERY_STORE,
   SUBMISSIONS_STORE,
   withStore,
   type NewPhotoSubmission,
@@ -52,6 +57,39 @@ interface FeaturedRow {
   sponsor_tagline?: string | null;
   sponsor_url?: string | null;
   sponsor_logo_url?: string | null;
+}
+
+interface CommunityPhotoRow {
+  id: string;
+  submission_id: string | null;
+  title: string;
+  town: string;
+  county: string;
+  story: string;
+  credit: string;
+  photo_path: string;
+  width: number;
+  height: number;
+  show_on_home: boolean;
+  show_between_levels: boolean;
+  active: boolean;
+  published_at: string;
+}
+
+export interface PublishCommunityPhotoInput {
+  id?: string;
+  submissionId?: string;
+  title: string;
+  town: string;
+  county: string;
+  story: string;
+  credit: string;
+  /** Normalized JPEG data URL to upload into the public `featured` bucket (`gallery/<id>.jpg`). */
+  photoData: string;
+  width: number;
+  height: number;
+  showOnHome: boolean;
+  showBetweenLevels: boolean;
 }
 
 const newUuid = () =>
@@ -340,6 +378,174 @@ export async function unscheduleAdminFeaturedPuzzle(day: string): Promise<void> 
   }
 }
 
+export async function listAdminCommunityPhotos(): Promise<CommunityPhoto[]> {
+  if (isAdminDevSandboxActive()) {
+    const all = await withStore<(CommunityPhoto & { active?: boolean })[]>(
+      GALLERY_STORE,
+      'readonly',
+      (store) => store.getAll(),
+    );
+    return all
+      .filter((item) => item.active !== false)
+      .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
+  }
+
+  const sb = getAdminSupabase();
+  const { data, error } = await withTimeout(
+    sb
+      .from('community_photos')
+      .select('*')
+      .eq('active', true)
+      .order('published_at', { ascending: false })
+      .limit(200),
+  );
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as CommunityPhotoRow[]).map((row) => ({
+    id: row.id,
+    submissionId: row.submission_id ?? undefined,
+    title: row.title,
+    town: row.town,
+    county: formatCommunityCountyLabel(row.county),
+    story: row.story,
+    credit: row.credit,
+    photo: sb.storage.from('featured').getPublicUrl(row.photo_path).data.publicUrl,
+    width: row.width || 1080,
+    height: row.height || 1080,
+    showOnHome: row.show_on_home,
+    showBetweenLevels: row.show_between_levels,
+    publishedAt: row.published_at,
+  }));
+}
+
+export async function publishAdminCommunityPhoto(
+  input: PublishCommunityPhotoInput,
+): Promise<CommunityPhoto> {
+  const normalizedCounty = formatCommunityCountyLabel(input.county);
+
+  if (isAdminDevSandboxActive()) {
+    const existingAll = await withStore<CommunityPhoto[]>(GALLERY_STORE, 'readonly', (store) =>
+      store.getAll(),
+    );
+    const existing = existingAll.find(
+      (entry) =>
+        (input.id && entry.id === input.id) ||
+        (input.submissionId && entry.submissionId === input.submissionId),
+    );
+    const id = existing?.id ?? input.id ?? newUuid();
+    const saved: CommunityPhoto = {
+      id,
+      submissionId: input.submissionId,
+      title: input.title.trim(),
+      town: input.town.trim(),
+      county: normalizedCounty,
+      story: input.story.trim(),
+      credit: input.credit.trim(),
+      photo: input.photoData,
+      width: input.width || 1080,
+      height: input.height || 1080,
+      showOnHome: input.showOnHome,
+      showBetweenLevels: input.showBetweenLevels,
+      publishedAt: existing?.publishedAt ?? new Date().toISOString(),
+    };
+    await withStore(GALLERY_STORE, 'readwrite', (store) => store.put(saved));
+    if (input.submissionId) {
+      await updateAdminSubmission(input.submissionId, {
+        status: 'approved',
+        galleryPublished: true,
+      }).catch(() => undefined);
+    }
+    recordSandboxAudit('community_photo.publish', 'community_photo', id, {
+      submissionId: input.submissionId ?? null,
+      county: normalizedCounty,
+      showOnHome: input.showOnHome,
+      showBetweenLevels: input.showBetweenLevels,
+    });
+    return saved;
+  }
+
+  const sb = getAdminSupabase();
+  const baseId = input.id ?? input.submissionId ?? newUuid();
+  const path = `gallery/${baseId}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+  const upload = await withTimeout(
+    sb.storage
+      .from('featured')
+      .upload(path, dataUrlToBlob(input.photoData), { contentType: 'image/jpeg' }),
+    20_000,
+  );
+  if (upload.error) throw new Error(upload.error.message);
+
+  try {
+    const { data, error } = await withTimeout(
+      sb.rpc('admin_publish_community_photo', {
+        p_id: input.id ?? null,
+        p_submission_id: input.submissionId ?? null,
+        p_title: input.title.trim(),
+        p_town: input.town.trim(),
+        p_county: normalizedCounty,
+        p_story: input.story.trim(),
+        p_credit: input.credit.trim(),
+        p_photo_path: path,
+        p_width: input.width || 1080,
+        p_height: input.height || 1080,
+        p_show_on_home: input.showOnHome,
+        p_show_between_levels: input.showBetweenLevels,
+        p_active: true,
+      }),
+    );
+    if (error) throw new Error(error.message);
+    const result = (data ?? {}) as { id?: string; previousPhotoPath?: string | null };
+    if (result.previousPhotoPath && result.previousPhotoPath !== path) {
+      await sb.storage.from('featured').remove([result.previousPhotoPath]).catch(() => undefined);
+    }
+    return {
+      id: result.id ?? input.id ?? baseId,
+      submissionId: input.submissionId,
+      title: input.title.trim(),
+      town: input.town.trim(),
+      county: normalizedCounty,
+      story: input.story.trim(),
+      credit: input.credit.trim(),
+      photo: sb.storage.from('featured').getPublicUrl(path).data.publicUrl,
+      width: input.width || 1080,
+      height: input.height || 1080,
+      showOnHome: input.showOnHome,
+      showBetweenLevels: input.showBetweenLevels,
+      publishedAt: new Date().toISOString(),
+    };
+  } catch (err) {
+    await sb.storage.from('featured').remove([path]).catch(() => undefined);
+    throw err;
+  }
+}
+
+export async function unpublishAdminCommunityPhoto(id: string): Promise<void> {
+  if (isAdminDevSandboxActive()) {
+    const existing = await withStore<CommunityPhoto | undefined>(
+      GALLERY_STORE,
+      'readonly',
+      (store) => store.get(id),
+    );
+    await withStore(GALLERY_STORE, 'readwrite', (store) => store.delete(id));
+    if (existing?.submissionId) {
+      await updateAdminSubmission(existing.submissionId, {
+        galleryPublished: undefined,
+      }).catch(() => undefined);
+    }
+    recordSandboxAudit('community_photo.unpublish', 'community_photo', id, {});
+    return;
+  }
+
+  const sb = getAdminSupabase();
+  const { data, error } = await withTimeout(
+    sb.rpc('admin_unpublish_community_photo', { p_id: id }),
+  );
+  if (error) throw new Error(error.message);
+  const res = (data ?? {}) as { removedPhotoPath?: string | null };
+  if (res.removedPhotoPath) {
+    await sb.storage.from('featured').remove([res.removedPhotoPath]).catch(() => undefined);
+  }
+}
+
 export {
   listAdminSubmissions as adminListSubmissions,
   submitAdminStudioPhoto as adminImportPhotoSubmission,
@@ -348,4 +554,7 @@ export {
   listScheduledFeaturedPuzzles as adminListScheduledFeatured,
   scheduleAdminFeaturedPuzzle as adminScheduleFeaturedPuzzle,
   unscheduleAdminFeaturedPuzzle as adminUnscheduleFeaturedPuzzle,
+  listAdminCommunityPhotos as adminListCommunityPhotos,
+  publishAdminCommunityPhoto as adminPublishCommunityPhoto,
+  unpublishAdminCommunityPhoto as adminUnpublishCommunityPhoto,
 };

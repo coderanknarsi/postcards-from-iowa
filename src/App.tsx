@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Award,
   Bird,
+  Camera,
   Eye,
   Flame,
   Gift,
@@ -41,10 +42,18 @@ import {
   type ScoreBreakdown,
 } from './game';
 import { Cube, cubeVars, GameBoard, HitchLinks, type Sprite } from './BoardRenderer';
-import { PixelPostcard, PostcardPhoto, photoUrl } from './Postcard';
+import { PixelPostcard, PostcardPhoto, PostmarkStamp, photoUrl } from './Postcard';
 import { HomeScreen } from './Home';
 import { DieselCan, DieselSheet, dieselStatus } from './diesel';
 import { cachedFeatured, featuredKey, featuredLevel, loadFeatured, type FeaturedPuzzle } from './featured';
+import {
+  cachedCommunityPhotos,
+  loadCommunityPhotos,
+  mergeCommunityWithFeatured,
+  pickRoadsideSnapshot,
+  type CommunityPhoto,
+  type RoadsideSnapshotMatch,
+} from './communityPhotos';
 import { leaderboardService } from './leaderboard';
 import { PopCan, PopCanRewardPill } from './PopCan';
 import { OfficialRulesModal } from './RanksTab';
@@ -77,14 +86,21 @@ import {
   canStartWithDiesel,
   DIESEL_TANK_COST,
   formatCountdown,
+  FREE_SPEED_MS,
   hasUnlimitedDiesel,
   MAX_DIESEL,
   rollCleanBoosterDrop,
   settleDiesel,
+  SPEED_AD_TOPUP_MS,
+  SPEED_COIN_COST,
+  SPEED_COIN_TOPUP_MS,
   spendDiesel,
   recordPhotoSubmission,
   recordWin,
   saveProgress,
+  markCommunityPhotoSeen,
+  markRoadsideSnapshotShown,
+  shouldShowRoadsideSnapshot,
   todayDateKey,
   TOTAL_IOWA_COUNTIES,
   willCompleteChapter,
@@ -184,31 +200,166 @@ interface WinSummary {
   xpSummary?: XpGrantSummary;
 }
 
-function PostmarkStamp({ town, countyNumber }: { town: string; countyNumber?: number }) {
-  const shortTown = town.length > 15 ? `${town.slice(0, 14).trim()}…` : town;
+function SpeedCoinIcon({ size = 26 }: { size?: number }) {
   return (
-    <svg className="postmark-stamp" viewBox="0 0 132 92" aria-hidden="true">
-      <g transform="translate(45, 46)">
-        <circle r="38" fill="rgba(255, 251, 242, 0.86)" stroke="#c9362b" strokeWidth="2.8" />
-        <circle r="32.5" fill="none" stroke="#c9362b" strokeWidth="1.35" strokeDasharray="3.5 2.5" />
-        <text y="-12" textAnchor="middle" fill="#b42920" fontSize="8.2" fontWeight="800" letterSpacing="0.9">
-          {shortTown.toUpperCase()}
-        </text>
-        <line x1="-24" y1="-6" x2="24" y2="-6" stroke="#c9362b" strokeWidth="1.25" />
-        <text y="5.5" textAnchor="middle" fill="#b42920" fontSize="10.2" fontWeight="900" letterSpacing="1.3">
-          IOWA ★ USA
-        </text>
-        <line x1="-24" y1="11" x2="24" y2="11" stroke="#c9362b" strokeWidth="1.25" />
-        <text y="21.5" textAnchor="middle" fill="#b42920" fontSize="7.6" fontWeight="800" letterSpacing="0.8">
-          {countyNumber ? `COUNTY ${countyNumber}/99` : 'POSTCARD'}
-        </text>
-      </g>
-      <g stroke="#c9362b" strokeWidth="2.1" strokeLinecap="round" fill="none" opacity="0.88">
-        <path d="M 86 31 Q 97 27, 108 31 T 128 31" />
-        <path d="M 88 44 Q 99 40, 110 44 T 128 44" />
-        <path d="M 86 57 Q 97 53, 108 57 T 128 57" />
+    <svg className="speed-coin-svg" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
+      <circle cx="16" cy="17.5" r="13.5" fill="#c27e0e" />
+      <circle cx="16" cy="15" r="13.5" fill="#ffc83a" stroke="#8c4f08" strokeWidth="1.4" />
+      <circle cx="16" cy="15" r="9.8" fill="#ffdf75" stroke="#e59e14" strokeWidth="1.5" />
+      <path d="M16 8.8l1.9 4.1 4.4.5-3.2 3 0.9 4.4L16 18.5l-4 2.3 0.9-4.4-3.2-3 4.4-.5z" fill="#ef9c12" />
+    </svg>
+  );
+}
+
+function ClapperAdIcon() {
+  return (
+    <svg className="speed-clapper-svg" width="28" height="28" viewBox="0 0 32 32" aria-hidden="true">
+      <g transform="rotate(-10 16 16)">
+        <rect x="4" y="11" width="24" height="16" rx="3.2" fill="#4f8ef7" stroke="#1f3f7a" strokeWidth="2" />
+        <rect x="4" y="6" width="24" height="6.5" rx="2.2" fill="#eef4ff" stroke="#1f3f7a" strokeWidth="2" />
+        <path d="M8 6.5 L11.5 12 M15 6.5 L18.5 12 M22 6.5 L25.5 12" stroke="#1f3f7a" strokeWidth="2.4" strokeLinecap="round" />
+        <path d="M13.5 15.2 L21 19.2 L13.5 23.2 Z" fill="#ffffff" stroke="#1f3f7a" strokeWidth="1.4" strokeLinejoin="round" />
       </g>
     </svg>
+  );
+}
+
+function SpeedUpModal({
+  coins,
+  onWatchAd,
+  onBuyWithCoins,
+  onClose,
+}: {
+  coins: number;
+  onWatchAd: () => void;
+  onBuyWithCoins: () => void;
+  onClose: () => void;
+}) {
+  const adMinutes = Math.round(SPEED_AD_TOPUP_MS / 60_000);
+  const coinMinutes = Math.round(SPEED_COIN_TOPUP_MS / 60_000);
+  const canAfford = coins >= SPEED_COIN_COST;
+  return (
+    <div className="overlay speed-up-overlay" role="dialog" aria-modal="true" aria-labelledby="speed-up-title">
+      <div className="speed-up-coins" aria-label={`${coins} coins`}>
+        <SpeedCoinIcon size={30} />
+        <span>{coins.toLocaleString()}</span>
+      </div>
+
+      <div className="speed-up-card">
+        <div className="speed-up-ribbon">
+          <h2 id="speed-up-title">Speed Up</h2>
+        </div>
+        <button className="speed-up-close" onClick={onClose} aria-label="Close">
+          <X size={20} strokeWidth={3.4} />
+        </button>
+
+        <div className="speed-up-scene">
+          <svg viewBox="0 0 300 186" className="speed-up-art" aria-hidden="true">
+            <defs>
+              <linearGradient id="speedRoadBg" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#f8e7c8" />
+                <stop offset="52%" stopColor="#eed5ab" />
+                <stop offset="100%" stopColor="#dfc090" />
+              </linearGradient>
+              <linearGradient id="speedGrass" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stopColor="#8bc858" />
+                <stop offset="100%" stopColor="#6cab3c" />
+              </linearGradient>
+            </defs>
+            <rect width="300" height="186" fill="url(#speedRoadBg)" />
+            {/* Sunlit gravel tiles / country lane lines */}
+            <g stroke="rgba(165, 122, 68, 0.22)" strokeWidth="1.5">
+              <line x1="0" y1="44" x2="300" y2="28" />
+              <line x1="0" y1="94" x2="300" y2="74" />
+              <line x1="0" y1="146" x2="300" y2="124" />
+              <line x1="58" y1="0" x2="26" y2="186" />
+              <line x1="138" y1="0" x2="106" y2="186" />
+              <line x1="218" y1="0" x2="186" y2="186" />
+              <line x1="292" y1="0" x2="260" y2="186" />
+            </g>
+            {/* Country pasture corner & wooden fence rail */}
+            <path d="M0 0 H112 Q84 26 0 42 Z" fill="url(#speedGrass)" opacity="0.85" />
+            <path d="M210 0 H300 V34 Q250 24 210 0 Z" fill="#e8b878" opacity="0.55" />
+
+            {/* Dust puffs & red turbo speed lines */}
+            <g opacity="0.9">
+              <circle cx="58" cy="116" r="11" fill="#fff7e6" opacity="0.7" />
+              <circle cx="42" cy="121" r="8" fill="#fff7e6" opacity="0.55" />
+              <line x1="26" y1="68" x2="88" y2="68" stroke="#eb4d3d" strokeWidth="4" strokeLinecap="round" opacity="0.85" />
+              <line x1="16" y1="88" x2="72" y2="88" stroke="#eb4d3d" strokeWidth="3.5" strokeLinecap="round" opacity="0.7" />
+              <line x1="34" y1="106" x2="78" y2="106" stroke="#eb4d3d" strokeWidth="3.5" strokeLinecap="round" opacity="0.75" />
+            </g>
+
+            {/* Ground shadow */}
+            <ellipse cx="156" cy="131" rx="76" ry="13" fill="rgba(92, 52, 18, 0.22)" />
+
+            {/* Tilly the Tractor zooming right carrying a 3D blue puzzle block */}
+            <g transform="translate(68 24) rotate(-4 90 70)">
+              {/* Exhaust stack + puff */}
+              <circle cx="72" cy="8" r="6" fill="#ffffff" opacity="0.75" />
+              <circle cx="58" cy="4" r="8" fill="#ffffff" opacity="0.5" />
+              <rect x="82" y="14" width="7" height="28" rx="3" fill="#464b53" />
+              {/* Tractor cab & hood */}
+              <rect x="20" y="12" width="52" height="50" rx="9" fill="#2d8a3e" stroke="#1b5827" strokeWidth="2" />
+              <rect x="15" y="6" width="62" height="10" rx="5" fill="#ffd23f" stroke="#9e6b08" strokeWidth="1.8" />
+              <rect x="28" y="21" width="35" height="25" rx="5" fill="#bfe8ff" />
+              <path d="M31 24h10L29 42V28z" fill="#ffffff" opacity="0.65" />
+              <rect x="24" y="52" width="108" height="40" rx="12" fill="#2e8b3e" stroke="#1b5827" strokeWidth="2" />
+              <rect x="66" y="56" width="68" height="32" rx="10" fill="#45ad52" />
+              <rect x="70" y="74" width="60" height="5" rx="2.5" fill="#ffd23f" />
+              {/* Determined speedy eyes */}
+              <circle cx="114" cy="66" r="6.8" fill="#ffffff" />
+              <circle cx="130" cy="66" r="6.8" fill="#ffffff" />
+              <circle cx="116" cy="66.5" r="3.4" fill="#1e2a32" />
+              <circle cx="132" cy="66.5" r="3.4" fill="#1e2a32" />
+              <path d="M108 58 L120 61 M136 58 L125 61" stroke="#1b5827" strokeWidth="2.6" strokeLinecap="round" />
+              {/* Front grapple arms */}
+              <path d="M130 74 H152 M130 86 H152" stroke="#5b3818" strokeWidth="5" strokeLinecap="round" />
+              {/* Rear & front wheels */}
+              <circle cx="44" cy="96" r="26" fill="#26282c" stroke="#15171a" strokeWidth="2" />
+              <circle cx="44" cy="96" r="21" fill="none" stroke="#42464f" strokeWidth="4" strokeDasharray="5 4" />
+              <circle cx="44" cy="96" r="12" fill="#ffd23f" />
+              <circle cx="44" cy="96" r="4.5" fill="#c7880e" />
+              <circle cx="118" cy="103" r="16.5" fill="#26282c" stroke="#15171a" strokeWidth="2" />
+              <circle cx="118" cy="103" r="8" fill="#ffd23f" />
+
+              {/* Glossy 3D isometric blue puzzle cube carried at high speed */}
+              <g transform="translate(142 44)">
+                <path d="M28 4 L56 17 L56 49 L28 63 L0 49 L0 17 Z" fill="#2a6fdb" stroke="#163f87" strokeWidth="2.2" strokeLinejoin="round" />
+                <path d="M28 4 L56 17 L28 30 L0 17 Z" fill="#5aa2ff" />
+                <path d="M0 17 L28 30 L28 63 L0 49 Z" fill="#3982f0" />
+                <path d="M28 30 L56 17 L56 49 L28 63 Z" fill="#215ec2" />
+                <path d="M28 7 L51 17.5 L28 27.5 L5 17.5 Z" fill="#7bb8ff" opacity="0.55" />
+              </g>
+            </g>
+          </svg>
+          <span className="speed-up-hero-label">x2 Speed</span>
+        </div>
+
+        <div className="speed-up-options">
+          <div className="speed-up-col">
+            <span className="speed-up-plus speed-up-plus-ad">+{adMinutes}m</span>
+            <button className="speed-up-btn speed-up-btn-ad" onClick={onWatchAd}>
+              <ClapperAdIcon />
+              <span>Free</span>
+            </button>
+          </div>
+
+          <div className="speed-up-col">
+            <span className="speed-up-plus speed-up-plus-coins">+{coinMinutes}m</span>
+            <button
+              className="speed-up-btn speed-up-btn-coins"
+              onClick={onBuyWithCoins}
+              disabled={!canAfford}
+              aria-label={`Buy ${coinMinutes} minutes of 2x Speed for ${SPEED_COIN_COST} coins`}
+            >
+              <SpeedCoinIcon size={26} />
+              <span>{SPEED_COIN_COST}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -250,6 +401,16 @@ function App() {
   const [screen, setScreen] = useState<'home' | 'game'>('home');
   // Featured Daily Puzzles (player photos), newest first. Cached copies show instantly; the network refreshes them.
   const [featured, setFeatured] = useState<FeaturedPuzzle[]>(() => cachedFeatured(todayDateKey()));
+  // Neighbor Gallery snapshots (real full-resolution approved photos for Home Polaroid & Roadside Snapshots).
+  const [rawCommunityPhotos, setRawCommunityPhotos] = useState<CommunityPhoto[]>(cachedCommunityPhotos);
+  const communityPhotos = useMemo(
+    () => mergeCommunityWithFeatured(rawCommunityPhotos, featured),
+    [rawCommunityPhotos, featured],
+  );
+  const [roadsideSnapshot, setRoadsideSnapshot] = useState<{
+    match: RoadsideSnapshotMatch;
+    nextLevelId: number;
+  } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [reward, setReward] = useState(0);
   const [winSummary, setWinSummary] = useState<WinSummary | null>(null);
@@ -260,6 +421,7 @@ function App() {
   const [leaveIntent, setLeaveIntent] = useState<'restart' | 'home' | null>(null);
   const [game, dispatch] = useReducer(gameReducer, undefined, () => createGame(currentLevelId(loadProgress())));
   const [speed, setSpeed] = useState<1 | 2>(1);
+  const [speedOfferOpen, setSpeedOfferOpen] = useState(false);
   const [adRequest, setAdRequest] = useState<{ placement: AdPlacement; resolve: (result: RewardedResult) => void } | null>(null);
   const [paused, setPaused] = useState(false);
   const [showAccessible, setShowAccessible] = useState(false);
@@ -352,6 +514,8 @@ function App() {
   const frozen =
     paused ||
     adRequest !== null ||
+    speedOfferOpen ||
+    roadsideSnapshot !== null ||
     activeFeatureIntro !== null ||
     boosterIntro !== null ||
     boosterOffer !== null ||
@@ -362,11 +526,57 @@ function App() {
   useEffect(() => {
     if (frozen || gameOver || screen !== 'game') return undefined;
     // Fallback deterministic stepping only while the browser tab is hidden and requestAnimationFrame pauses.
+    // Run at 1x while hidden so backgrounded tabs never burn paid/ad-earned 2x timer minutes.
     const timer = window.setInterval(() => {
-      if (document.hidden) dispatch({ type: 'STEP', steps: speed === 1 ? 7 : 14 });
+      if (document.hidden) dispatch({ type: 'STEP', steps: 7 });
     }, 140);
     return () => window.clearInterval(timer);
-  }, [speed, frozen, gameOver, screen]);
+  }, [frozen, gameOver, screen]);
+
+  // Drain 2x Speed Boost time only while actively playing an unpaused level in the foreground.
+  useEffect(() => {
+    if (screen !== 'game' || speed !== 2 || frozen || complete || gameOver) return undefined;
+    let last = performance.now();
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      if (document.hidden) {
+        last = now;
+        return;
+      }
+      const delta = Math.min(1500, Math.max(0, now - last));
+      last = now;
+      if (delta <= 0) return;
+      setProgress((current) => {
+        if (current.speedBoostMs <= 0) return current;
+        const nextMs = Math.max(0, current.speedBoostMs - delta);
+        const next = { ...current, speedBoostMs: nextMs };
+        if (nextMs === 0 || Math.floor(nextMs / 1000) !== Math.floor(current.speedBoostMs / 1000)) {
+          saveProgress(next);
+        }
+        return next;
+      });
+    }, 200);
+    return () => {
+      const elapsed = document.hidden ? 0 : Math.min(1500, Math.max(0, performance.now() - last));
+      window.clearInterval(timer);
+      if (elapsed > 0) {
+        setProgress((current) => {
+          if (current.speedBoostMs <= 0) return current;
+          const next = { ...current, speedBoostMs: Math.max(0, current.speedBoostMs - elapsed) };
+          saveProgress(next);
+          return next;
+        });
+      }
+    };
+  }, [screen, speed, frozen, complete, gameOver]);
+
+  // Automatically drop back to 1x as soon as the 2x timer runs out.
+  useEffect(() => {
+    if (speed === 2 && progress.speedBoostMs <= 0) {
+      setSpeed(1);
+      flashToast('2x Speed time is up — tap 2x for more!');
+    }
+  }, [speed, progress.speedBoostMs]);
 
   useEffect(() => {
     registerAdPresenter((placement) => new Promise((resolve) => setAdRequest({ placement, resolve })));
@@ -392,6 +602,8 @@ function App() {
   const restart = (levelId = game.levelId, customLevel?: Level) => {
     setArmed(null);
     setBoosterOffer(null);
+    setSpeedOfferOpen(false);
+    setRoadsideSnapshot(null);
     setUsedBooster(false);
     setFailStep('rescue');
     setPeekingBoard(false);
@@ -399,8 +611,7 @@ function App() {
     setWinSummary(null);
     setDismissedPostcard(false);
     setPaused(false);
-    // Speed toggle resets to 1x on entering each level (spec §3.3).
-    setSpeed(1);
+    setSpeed((current) => (current === 2 && progress.speedBoostMs > 0 ? 2 : 1));
     setAttempt((value) => value + 1);
     dispatch({ type: 'RESTART', levelId, customLevel });
   };
@@ -714,8 +925,32 @@ function App() {
   const dieselNow = dieselStatus(progress, Date.now());
 
   const startNext = () => {
-    if (isCustom) goHome();
-    else if (ensureDiesel()) restart(upcomingLevel ?? LEVELS[0].id);
+    if (isCustom) {
+      goHome();
+      return;
+    }
+    const targetLevelId = upcomingLevel ?? LEVELS[0].id;
+    if (!ensureDiesel()) return;
+    if (!roadsideSnapshot && shouldShowRoadsideSnapshot(progress, level.id)) {
+      const targetCounty = nextChapter ? nextChapter.county : chapter.county;
+      const match = pickRoadsideSnapshot(communityPhotos, targetCounty, progress.seenCommunityPhotos);
+      if (match) {
+        sfx.celebrate(progress.settings);
+        setRoadsideSnapshot({ match, nextLevelId: targetLevelId });
+        updateProgress((current) => markRoadsideSnapshotShown(current, match.photo.id));
+        return;
+      }
+    }
+    restart(targetLevelId);
+  };
+
+  const continueFromRoadside = () => {
+    if (!roadsideSnapshot) return;
+    sfx.tap(progress.settings);
+    if (!ensureDiesel()) return;
+    const target = roadsideSnapshot.nextLevelId;
+    setRoadsideSnapshot(null);
+    restart(target);
   };
 
   const play = () => {
@@ -753,6 +988,7 @@ function App() {
   const goHome = () => {
     sfx.tap(progress.settings);
     setPaused(false);
+    setRoadsideSnapshot(null);
     setScreen('home');
   };
 
@@ -770,12 +1006,15 @@ function App() {
     sfx.win(progress.settings);
   };
 
-  // Refresh featured puzzles and check approved/featured photo Pop Cans whenever the player is back on the farm.
+  // Refresh featured puzzles, Neighbor Gallery photos, and submission Pop Cans whenever the player is on the farm.
   useEffect(() => {
     if (screen !== 'home') return undefined;
     let cancelled = false;
     void loadFeatured(todayDateKey()).then((items) => {
       if (!cancelled) setFeatured(items);
+    });
+    void loadCommunityPhotos().then((items) => {
+      if (!cancelled) setRawCommunityPhotos(items);
     });
     void submissionService()
       .list()
@@ -821,10 +1060,39 @@ function App() {
     };
   }, [progress.leaderboardProfile, progress.pendingXpQueue.length]);
 
-  // Free quality-of-life 1x / 2x toggle; resets to 1x per level (spec §3.3, §3.9).
+  // Timed 2x Speed Boost: toggles on/off (pausing the clock) while time remains; opens Speed Up modal when 0:00.
   const toggleSpeed = () => {
     sfx.tap(progress.settings);
+    if (progress.speedBoostMs <= 0) {
+      setSpeed(1);
+      setSpeedOfferOpen(true);
+      return;
+    }
     setSpeed((current) => (current === 2 ? 1 : 2));
+  };
+
+  const speedWithAd = async () => {
+    if ((await showRewarded('speed-boost')) !== 'rewarded') return;
+    creditRewardedAdXp();
+    updateProgress((current) => ({
+      ...current,
+      speedBoostMs: current.speedBoostMs + SPEED_AD_TOPUP_MS,
+    }));
+    setSpeedOfferOpen(false);
+    setSpeed(2);
+    sfx.win(progress.settings);
+  };
+
+  const speedWithCoins = () => {
+    if (progress.coins < SPEED_COIN_COST) return;
+    updateProgress((current) => ({
+      ...current,
+      coins: current.coins - SPEED_COIN_COST,
+      speedBoostMs: current.speedBoostMs + SPEED_COIN_TOPUP_MS,
+    }));
+    setSpeedOfferOpen(false);
+    setSpeed(2);
+    sfx.win(progress.settings);
   };
 
   const changeSettings = (settings: Settings) => {
@@ -884,6 +1152,10 @@ function App() {
             onPhotoSubmitted={payPhotoSubmission}
             featured={featured}
             featuredToday={featuredToday}
+            communityPhotos={communityPhotos}
+            onViewCommunityPhoto={(photoId) =>
+              updateProgress((current) => markCommunityPhotoSeen(current, photoId))
+            }
             onPlayNeighbor={playNeighbor}
             onOpenDiesel={() => {
               sfx.tap(progress.settings);
@@ -905,7 +1177,7 @@ function App() {
 
   return (
     <div className="stage">
-      <main className="phone">
+      <main className="phone phone-game">
         <header className="hud">
           <button className="hud-button hud-pause" onClick={() => setPaused(true)} aria-label="Pause">
             <Pause size={20} fill="currentColor" />
@@ -933,12 +1205,31 @@ function App() {
           </div>
           <div className="speed-box">
             <button
-              className={`hud-speed ${speed === 2 ? 'is-fast' : ''}`}
+              className={`hud-speed ${speed === 2 ? 'is-fast' : ''} ${progress.speedBoostMs <= 0 ? 'is-empty' : ''}`}
               onClick={toggleSpeed}
-              aria-label={`Speed ${speed}x. Tap to switch to ${speed === 2 ? '1x' : '2x'}.`}
+              aria-label={
+                progress.speedBoostMs <= 0
+                  ? '2x Speed Boost out of time. Tap to get more 2x time.'
+                  : speed === 2
+                    ? `2x Speed active, ${formatCountdown(progress.speedBoostMs)} remaining. Tap to pause 2x speed.`
+                    : `2x Speed paused, ${formatCountdown(progress.speedBoostMs)} remaining. Tap to turn on 2x speed.`
+              }
             >
-              <FastForward size={15} fill="currentColor" />
-              <span>{speed === 2 ? '2x' : '1x'}</span>
+              <span className="hud-speed-top">
+                <FastForward size={14} fill="currentColor" />
+                <span>2x</span>
+              </span>
+              <span
+                className={`speed-timer ${
+                  progress.speedBoostMs <= 0 ? 'is-empty' : speed === 2 ? 'is-running' : 'is-paused'
+                }`}
+              >
+                {progress.speedBoostMs <= 0
+                  ? '0:00 +'
+                  : speed === 2
+                    ? formatCountdown(progress.speedBoostMs)
+                    : `⏸ ${formatCountdown(progress.speedBoostMs)}`}
+              </span>
             </button>
           </div>
         </header>
@@ -1027,7 +1318,7 @@ function App() {
                     type="button"
                     key={block.id}
                     data-link-id={hasPartner ? block.linkId : undefined}
-                    data-link-color={hasPartner ? (hidden || locked ? '#7d8796' : level.palette[block.colorId]) : undefined}
+                    data-link-color={hasPartner ? (hidden || locked ? '#b58958' : level.palette[block.colorId]) : undefined}
                     disabled={!selectable && !(rowIndex === 0 && locked && !armed)}
                     className={`tray-block row-${rowIndex} ${hasPartner ? 'is-hitched' : ''} ${locked ? 'is-locked' : ''}`}
                     onClick={() => {
@@ -1037,7 +1328,7 @@ function App() {
                       }
                       if (locked) {
                         sfx.fail(progress.settings);
-                        flashToast('Padlocked! Dispatch a box from another column (or Shuffle) to pop it open.');
+                        flashToast('Padlocked! Dispatch a block from another column (or Farm Windmill) to pop it open.');
                         return;
                       }
                       if (hasPartner && game.slots.length + 2 > game.slotCapacity) {
@@ -1050,12 +1341,12 @@ function App() {
                     }}
                     aria-label={
                       locked
-                        ? 'Padlocked crate: play another column or use Weather Vane to unlock'
+                        ? 'Padlocked block: play another column or use Farm Windmill to unlock'
                         : hidden
-                          ? `Mystery box${selectable ? ', tap to reveal in a slot' : ''}`
+                          ? `Mystery block${selectable ? ', tap to reveal in a slot' : ''}`
                           : selectable
                             ? `Send ${block.count} collectors${hasPartner ? ' (hitched pair, uses 2 slots)' : ''}`
-                            : `Queued box with ${block.count} tiles`
+                            : `Queued block with ${block.count} tiles`
                     }
                   >
                     <Cube
@@ -1168,11 +1459,70 @@ function App() {
                 </button>
               </div>
               <div className="dev-row">
+                <span>Roadside snapshot</span>
+                <button
+                  className="dev-reset"
+                  onClick={() => {
+                    const targetLevelId = upcomingLevel ?? level.id;
+                    const targetCounty = nextChapter ? nextChapter.county : chapter.county;
+                    const liveMatch = pickRoadsideSnapshot(
+                      communityPhotos,
+                      targetCounty,
+                      progress.seenCommunityPhotos,
+                    );
+                    if (liveMatch) {
+                      setRoadsideSnapshot({ match: liveMatch, nextLevelId: targetLevelId });
+                      return;
+                    }
+                    setRoadsideSnapshot({
+                      nextLevelId: targetLevelId,
+                      match: {
+                        countyMatched: true,
+                        photo: {
+                          id: 'dev-preview-snapshot',
+                          photo: photoUrl(level) ?? '/postcards/roseman-bridge.jpg',
+                          title: `${level.name} (Dev Preview)`,
+                          county: chapter.county,
+                          town: level.location,
+                          story:
+                            'Publish any player submission in Admin → Photos → Neighbor Gallery to showcase real neighbor snapshots here every 3 levels!',
+                          credit: 'Neighbor Preview',
+                          width: 1080,
+                          height: 810,
+                          showOnHome: true,
+                          showBetweenLevels: true,
+                          publishedAt: new Date().toISOString(),
+                        },
+                      },
+                    });
+                  }}
+                >
+                  Preview
+                </button>
+              </div>
+              <div className="dev-row">
                 <span>Diesel: {dieselNow.cans}/{MAX_DIESEL}</span>
                 <span className="segmented">
                   <button onClick={() => updateProgress((current) => ({ ...current, diesel: 0, dieselRefillAt: Date.now() + 60_000 }))}>Empty</button>
                   <button onClick={() => updateProgress((current) => spendDiesel(current))}>−1</button>
                   <button onClick={() => updateProgress((current) => addDiesel(current, MAX_DIESEL))}>Fill</button>
+                </span>
+              </div>
+              <div className="dev-row">
+                <span>2x Timer: {formatCountdown(progress.speedBoostMs)}</span>
+                <span className="segmented">
+                  <button
+                    onClick={() => {
+                      setSpeed(1);
+                      updateProgress((current) => ({ ...current, speedBoostMs: 0 }));
+                    }}
+                  >
+                    Empty
+                  </button>
+                  <button onClick={() => updateProgress((current) => ({ ...current, speedBoostMs: 15_000 }))}>15s</button>
+                  <button onClick={() => updateProgress((current) => ({ ...current, speedBoostMs: FREE_SPEED_MS }))}>
+                    15m
+                  </button>
                 </span>
               </div>
               <div className="dev-row">
@@ -1263,13 +1613,13 @@ function App() {
                 <>
                   <div className="feature-art">
                     <span className="feature-cube">
-                      <Cube color="#4b5262" count={0} locked />
+                      <Cube color="#63574d" count={0} locked />
                     </span>
-                    <b>Padlocked Crate</b>
+                    <b>Padlocked Block</b>
                   </div>
                   <p className="feature-text">
-                    Locked tight! Once it reaches the top row, dispatch a box from another column (or spin the Weather
-                    Vane) to pop the padlock.
+                    Locked tight! Once it reaches the top row, dispatch a block from another column (or spin the Farm
+                    Windmill) to pop the padlock.
                   </p>
                 </>
               )}
@@ -1288,8 +1638,8 @@ function App() {
                     <b>Hitched Pair</b>
                   </div>
                   <p className="feature-text">
-                    Tied together with baling twine — side-by-side or stacked! Tapping sends both boxes into 2 holding
-                    slots at once.
+                    Coupled together — side-by-side or stacked! Tapping sends both blocks into 2 holding slots at
+                    once.
                   </p>
                 </>
               )}
@@ -1369,6 +1719,14 @@ function App() {
           </div>
         )}
 
+        {speedOfferOpen && (
+          <SpeedUpModal
+            coins={progress.coins}
+            onWatchAd={() => void speedWithAd()}
+            onBuyWithCoins={speedWithCoins}
+            onClose={() => setSpeedOfferOpen(false)}
+          />
+        )}
         {dieselSheetView}
         {adView}
 
@@ -1444,12 +1802,12 @@ function App() {
                 </button>
                 {canPickUpRescue && (
                   <button className="chunky chunky-blue" onClick={rescueWithPickUp}>
-                    Pitchfork 1 Box ({progress.boosters.pickUp})
+                    Pitchfork 1 Block ({progress.boosters.pickUp})
                   </button>
                 )}
                 {canExtraSlotRescue && (
                   <button className="chunky chunky-blue" onClick={rescueWithExtraSlot}>
-                    <Plus size={18} strokeWidth={3} /> Hitch Hay Wagon ({progress.boosters.extraSlot})
+                    <Plus size={18} strokeWidth={3} /> Picnic Basket +1 Slot ({progress.boosters.extraSlot})
                   </button>
                 )}
               </div>
@@ -1509,13 +1867,13 @@ function App() {
           </div>
         )}
 
-        {complete && dismissedPostcard && (
+        {complete && dismissedPostcard && !roadsideSnapshot && (
           <button className="postcard-reopen" onClick={() => setDismissedPostcard(false)}>
             <Sparkles size={15} /> {level.postcard ? 'View postcard' : 'Show victory'}
           </button>
         )}
 
-        {complete && !dismissedPostcard && !level.postcard && (
+        {complete && !dismissedPostcard && !roadsideSnapshot && !level.postcard && (
           <div className="overlay overlay-victory" role="dialog" aria-modal="true" aria-labelledby="victory-title">
             <div className="confetti" aria-hidden="true">
               {Array.from({ length: 22 }, (_, index) => (
@@ -1584,7 +1942,7 @@ function App() {
           </div>
         )}
 
-        {complete && !dismissedPostcard && level.postcard && (
+        {complete && !dismissedPostcard && !roadsideSnapshot && level.postcard && (
           <div className="overlay overlay-celebrate" role="dialog" aria-modal="true" aria-labelledby="celebrate-heading">
             <div className="celebrate-rays" aria-hidden="true" />
             <div className="confetti confetti-grand" aria-hidden="true">
@@ -1767,6 +2125,62 @@ function App() {
                   )}
                 </div>
               </div>
+            </div>
+          </div>
+        )}
+        {roadsideSnapshot && (
+          <div
+            className="overlay overlay-roadside"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="roadside-snapshot-title"
+          >
+            <div className="roadside-snapshot-card">
+              <span className="neighbor-card-tape" aria-hidden="true" />
+              <div className="roadside-eyebrow">
+                <Camera size={13} />
+                {roadsideSnapshot.match.countyMatched
+                  ? `Spotted along the road in ${roadsideSnapshot.match.photo.county}`
+                  : 'Neighbor Snapshot · Iowa Road Trip'}
+              </div>
+              <div className="neighbor-polaroid-frame roadside-polaroid-frame">
+                <div className="neighbor-polaroid-img-wrap">
+                  <img
+                    className="neighbor-polaroid-img"
+                    src={roadsideSnapshot.match.photo.photo}
+                    alt={`${roadsideSnapshot.match.photo.title} in ${roadsideSnapshot.match.photo.county}`}
+                  />
+                  <PostmarkStamp
+                    town={
+                      roadsideSnapshot.match.photo.town ||
+                      roadsideSnapshot.match.photo.county.replace(/ County$/i, '') ||
+                      'IOWA'
+                    }
+                    sublabel="ROADSIDE"
+                  />
+                </div>
+                <div className="neighbor-polaroid-notes">
+                  <h2 id="roadside-snapshot-title">{roadsideSnapshot.match.photo.title}</h2>
+                  <p className="neighbor-polaroid-place">
+                    <MapPin size={13} />{' '}
+                    {roadsideSnapshot.match.photo.town
+                      ? `${roadsideSnapshot.match.photo.town} · ${roadsideSnapshot.match.photo.county}`
+                      : roadsideSnapshot.match.photo.county}
+                  </p>
+                  {roadsideSnapshot.match.photo.story && (
+                    <p className="neighbor-polaroid-story">{roadsideSnapshot.match.photo.story}</p>
+                  )}
+                  <p className="neighbor-polaroid-credit">
+                    Photo by <b>{roadsideSnapshot.match.photo.credit}</b>
+                  </p>
+                </div>
+              </div>
+              <button className="chunky chunky-green roadside-continue-btn" onClick={continueFromRoadside}>
+                Continue to Level {roadsideSnapshot.nextLevelId} <ArrowRight size={18} />
+              </button>
+              <button className="link-button link-light" onClick={goHome}>
+                <HomeIcon size={15} /> Back to the farm
+              </button>
             </div>
           </div>
         )}

@@ -55,3 +55,41 @@ export function PostcardPhoto({ level }: { level: Level }) {
   );
 }
 
+export function PostmarkStamp({
+  town,
+  countyNumber,
+  sublabel,
+}: {
+  town: string;
+  countyNumber?: number;
+  sublabel?: string;
+}) {
+  const label = (town || 'IOWA').trim();
+  const shortTown = label.length > 15 ? `${label.slice(0, 14).trim()}…` : label;
+  const bottomLabel = sublabel ?? (countyNumber ? `COUNTY ${countyNumber}/99` : 'POSTCARD');
+  return (
+    <svg className="postmark-stamp" viewBox="0 0 132 92" aria-hidden="true">
+      <g transform="translate(45, 46)">
+        <circle r="38" fill="rgba(255, 251, 242, 0.86)" stroke="#c9362b" strokeWidth="2.8" />
+        <circle r="32.5" fill="none" stroke="#c9362b" strokeWidth="1.35" strokeDasharray="3.5 2.5" />
+        <text y="-12" textAnchor="middle" fill="#b42920" fontSize="8.2" fontWeight="800" letterSpacing="0.9">
+          {shortTown.toUpperCase()}
+        </text>
+        <line x1="-24" y1="-6" x2="24" y2="-6" stroke="#c9362b" strokeWidth="1.25" />
+        <text y="5.5" textAnchor="middle" fill="#b42920" fontSize="10.2" fontWeight="900" letterSpacing="1.3">
+          IOWA ★ USA
+        </text>
+        <line x1="-24" y1="11" x2="24" y2="11" stroke="#c9362b" strokeWidth="1.25" />
+        <text y="21.5" textAnchor="middle" fill="#b42920" fontSize="7.6" fontWeight="800" letterSpacing="0.8">
+          {bottomLabel}
+        </text>
+      </g>
+      <g stroke="#c9362b" strokeWidth="2.1" strokeLinecap="round" fill="none" opacity="0.88">
+        <path d="M 86 31 Q 97 27, 108 31 T 128 31" />
+        <path d="M 88 44 Q 99 40, 110 44 T 128 44" />
+        <path d="M 86 57 Q 97 53, 108 57 T 128 57" />
+      </g>
+    </svg>
+  );
+}
+

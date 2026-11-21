@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
   CalendarPlus,
+  Camera,
   CheckCircle2,
   Copy,
   Download,
@@ -14,6 +15,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { STORAGE_PREFIX } from '../../brand';
+import type { CommunityPhoto } from '../../communityPhotos';
 import { formatDay, nextOpenSunday, publicCredit, type FeaturedPuzzle } from '../../featured';
 import { parSeconds, type Level, type Tier } from '../../game';
 import { tuneSeed, type LevelCheck } from '../../levelCheck';
@@ -43,9 +45,12 @@ import { isAdminDevSandboxActive } from '../supabaseAdmin';
 import {
   adminDeleteSubmission,
   adminImportPhotoSubmission,
+  adminListCommunityPhotos,
   adminListScheduledFeatured,
   adminListSubmissions,
+  adminPublishCommunityPhoto,
   adminScheduleFeaturedPuzzle,
+  adminUnpublishCommunityPhoto,
   adminUnscheduleFeaturedPuzzle,
   adminUpdateSubmission,
 } from '../services/adminSubmissions';
@@ -115,6 +120,7 @@ function downloadJson(name: string, text: string) {
 export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
   const [items, setItems] = useState<PhotoSubmission[]>([]);
   const [scheduled, setScheduled] = useState<FeaturedPuzzle[]>([]);
+  const [galleryPhotos, setGalleryPhotos] = useState<CommunityPhoto[]>([]);
   const [clearedSponsors, setClearedSponsors] = useState<SponsorAdminRecord[]>([]);
   const [featureSponsorId, setFeatureSponsorId] = useState('');
   const [filter, setFilter] = useState<SubmissionStatus>('pending');
@@ -134,6 +140,7 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
   const [playtestLevel, setPlaytestLevel] = useState<Level | null>(null);
   const [humanVerifiedSeed, setHumanVerifiedSeed] = useState<number | null>(null);
   const [confirmUnscheduleDay, setConfirmUnscheduleDay] = useState<string | null>(null);
+  const [confirmUnpublishGallery, setConfirmUnpublishGallery] = useState<CommunityPhoto | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -141,19 +148,32 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
   const today = todayDateKey();
   const [featureDay, setFeatureDay] = useState('');
   const [featureCredit, setFeatureCredit] = useState('');
+  const [galleryCredit, setGalleryCredit] = useState('');
+  const [galleryHome, setGalleryHome] = useState(true);
+  const [galleryBetween, setGalleryBetween] = useState(true);
 
   const selected = items.find((item) => item.id === selectedId) ?? null;
   const takenDays = useMemo(() => scheduled.map((s: FeaturedPuzzle) => s.day), [scheduled]);
+  const galleryBySubmissionId = useMemo(() => {
+    const map = new Map<string, CommunityPhoto>();
+    for (const gp of galleryPhotos) {
+      if (gp.submissionId) map.set(gp.submissionId, gp);
+    }
+    return map;
+  }, [galleryPhotos]);
+  const linkedGallery = selected ? (galleryBySubmissionId.get(selected.id) ?? null) : null;
 
   const refreshAll = async () => {
     try {
-      const [subs, sched, sps] = await Promise.all([
+      const [subs, sched, gal, sps] = await Promise.all([
         adminListSubmissions(),
         adminListScheduledFeatured(today),
+        adminListCommunityPhotos().catch(() => [] as CommunityPhoto[]),
         adminListSponsors().catch(() => [] as SponsorAdminRecord[]),
       ]);
       setItems(subs);
       setScheduled(sched);
+      setGalleryPhotos(gal);
       setClearedSponsors(sps.filter((s) => isSponsorClearedToPublish(s, s.privateInfo)));
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not load photo submissions.');
@@ -165,6 +185,7 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
   }, []);
 
   const select = (item: PhotoSubmission) => {
+    const existingGallery = galleryBySubmissionId.get(item.id);
     setSelectedId(item.id);
     setSettings(item.studio ?? { ...DEFAULT_STUDIO, focusX: item.focusX, focusY: item.focusY, zoom: item.zoom });
     setMeta({
@@ -178,6 +199,9 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
     setNote(item.reviewNote ?? '');
     setFeatureCredit('');
     setFeatureDay(item.featuredOn ?? '');
+    setGalleryCredit(existingGallery?.credit ?? '');
+    setGalleryHome(existingGallery ? existingGallery.showOnHome : true);
+    setGalleryBetween(existingGallery ? existingGallery.showBetweenLevels : true);
     setTuned(null);
     setHumanVerifiedSeed(null);
     setImage(null);
@@ -317,6 +341,57 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
   const defaultDay = nextOpenSunday(today, takenDays);
   const dayToFeature = featureDay || defaultDay;
   const creditToFeature = featureCredit.trim() || publicCredit(meta.credit, meta.town);
+  const creditForGallery = galleryCredit.trim() || publicCredit(meta.credit, meta.town);
+  const canPublishGallery = Boolean(
+    selected &&
+      selected.rightsConfirmed &&
+      meta.title.trim() &&
+      meta.county &&
+      creditForGallery &&
+      (galleryHome || galleryBetween),
+  );
+
+  const publishToNeighborGallery = async () => {
+    if (!selected || !canPublishGallery) return;
+    setBusy(true);
+    try {
+      const photoData = await toDataUrl(selected.photo);
+      await adminPublishCommunityPhoto({
+        id: linkedGallery?.id,
+        submissionId: selected.id,
+        title: meta.title.trim(),
+        town: meta.town.trim(),
+        county: countyLabel(meta.county),
+        story: meta.story.trim(),
+        credit: creditForGallery,
+        photoData,
+        width: selected.width || image?.naturalWidth || 1080,
+        height: selected.height || image?.naturalHeight || 1080,
+        showOnHome: galleryHome,
+        showBetweenLevels: galleryBetween,
+      });
+      await adminUpdateSubmission(selected.id, {
+        status: 'approved',
+        title: meta.title.trim(),
+        town: meta.town.trim(),
+        county: countyLabel(meta.county),
+        story: meta.story.trim(),
+        credit: meta.credit.trim(),
+        slug: meta.slug,
+        reviewNote: note,
+      }).catch(() => undefined);
+      await refreshAll();
+      onToast(
+        linkedGallery
+          ? `Updated "${meta.title.trim()}" in Neighbor Gallery.`
+          : `Published "${meta.title.trim()}" to Neighbor Gallery!`,
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not publish to Neighbor Gallery.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const scheduleDailyPuzzle = async () => {
     if (!selected || !level || !art || !verified) return;
@@ -427,9 +502,60 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
                   {item.county || 'No county'} · {new Date(item.createdAt).toLocaleDateString()}
                 </small>
                 {item.featuredOn && <em className="adm-tag-pill">Featured {item.featuredOn}</em>}
+                {galleryBySubmissionId.has(item.id) && (
+                  <em className="adm-tag-pill">Neighbor Gallery</em>
+                )}
               </span>
             </button>
           ))}
+        </div>
+
+        <div className="adm-divider" />
+
+        <div className="adm-schedule-list">
+          <h4>
+            <Camera size={14} /> Live Neighbor Gallery ({galleryPhotos.length})
+          </h4>
+          {galleryPhotos.length === 0 && (
+            <p className="adm-empty">
+              No gallery snapshots published yet. Publish approved photos to show on Home &amp; between levels.
+            </p>
+          )}
+          {galleryPhotos.map((gp) => {
+            const linkedItem = gp.submissionId ? items.find((i) => i.id === gp.submissionId) : undefined;
+            const surfaces = [
+              gp.showOnHome ? 'Home' : null,
+              gp.showBetweenLevels ? 'Roadside' : null,
+            ]
+              .filter(Boolean)
+              .join(' · ');
+            return (
+              <div key={gp.id} className="adm-schedule-row">
+                <div
+                  style={{ cursor: linkedItem ? 'pointer' : 'default' }}
+                  onClick={() => {
+                    if (linkedItem) {
+                      setFilter(linkedItem.status);
+                      select(linkedItem);
+                    }
+                  }}
+                >
+                  <b>{gp.title}</b>
+                  <small>
+                    {gp.county} · {surfaces || 'Hidden'}
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className="adm-icon-btn"
+                  onClick={() => setConfirmUnpublishGallery(gp)}
+                  aria-label={`Remove ${gp.title} from Neighbor Gallery`}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            );
+          })}
         </div>
 
         <div className="adm-divider" />
@@ -679,6 +805,73 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
                 : '⚠ Rights confirmation flag missing — verify permission before publishing.'}
             </p>
 
+            {/* Publish as Real-Photo Neighbor Snapshot (No Pixel Quantization Needed) */}
+            <div className="adm-subpanel">
+              <h4>
+                <Camera size={15} /> Neighbor Gallery — Real Photo on Home &amp; Between Levels
+              </h4>
+              <p className="adm-empty" style={{ margin: '0 0 10px' }}>
+                Publishes the crisp original photo directly as a warm Polaroid postcard (no pixel-grid solver
+                verification required) and approves the submission (+250 Pop Cans for the neighbor).
+              </p>
+              <div className="adm-form-grid">
+                <label className="adm-field">
+                  <span>Public Credit Line</span>
+                  <input
+                    value={galleryCredit || creditForGallery}
+                    maxLength={48}
+                    onChange={(e) => setGalleryCredit(e.target.value)}
+                  />
+                </label>
+                <div className="adm-field">
+                  <span>Appear On</span>
+                  <div className="adm-row-gap" style={{ flexWrap: 'wrap', paddingTop: 4 }}>
+                    <label className="adm-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={galleryHome}
+                        onChange={(e) => setGalleryHome(e.target.checked)}
+                      />
+                      <span>Home Polaroid Pin</span>
+                    </label>
+                    <label className="adm-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={galleryBetween}
+                        onChange={(e) => setGalleryBetween(e.target.checked)}
+                      />
+                      <span>Between Levels (Roadside)</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+              <div className="adm-row-gap" style={{ marginTop: 10 }}>
+                <button
+                  type="button"
+                  className="adm-btn adm-btn-primary"
+                  disabled={!canPublishGallery || busy}
+                  onClick={() => void publishToNeighborGallery()}
+                >
+                  <Camera size={15} />{' '}
+                  {busy
+                    ? 'Publishing…'
+                    : linkedGallery
+                      ? 'Update Neighbor Gallery Postcard'
+                      : 'Publish to Neighbor Gallery'}
+                </button>
+                {linkedGallery && (
+                  <button
+                    type="button"
+                    className="adm-btn adm-btn-ghost"
+                    disabled={busy}
+                    onClick={() => setConfirmUnpublishGallery(linkedGallery)}
+                  >
+                    <X size={14} /> Remove from Gallery
+                  </button>
+                )}
+              </div>
+            </div>
+
             {/* Schedule as Daily Puzzle */}
             <div className="adm-subpanel">
               <h4>
@@ -751,7 +944,7 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
               <button
                 type="button"
                 className="adm-btn adm-btn-primary"
-                disabled={!ready || !verified || busy}
+                disabled={!ready || busy}
                 onClick={() => void saveSubmission({ status: 'approved' }, 'Submission approved.')}
               >
                 <CheckCircle2 size={15} /> Approve
@@ -841,6 +1034,31 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
               onToast(`Unscheduled ${formatDay(day)}.`);
             } catch (err) {
               onToast(err instanceof Error ? err.message : 'Could not unschedule day.');
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      )}
+
+      {confirmUnpublishGallery && (
+        <ConfirmDialog
+          title="Remove from Neighbor Gallery?"
+          description={`Take down "${confirmUnpublishGallery.title}" from the Home Polaroid pin and Between-Level Roadside Snapshots?`}
+          confirmLabel="Remove from Gallery"
+          tone="warn"
+          busy={busy}
+          onCancel={() => setConfirmUnpublishGallery(null)}
+          onConfirm={async () => {
+            const target = confirmUnpublishGallery;
+            setBusy(true);
+            try {
+              await adminUnpublishCommunityPhoto(target.id);
+              setConfirmUnpublishGallery(null);
+              await refreshAll();
+              onToast(`Removed "${target.title}" from Neighbor Gallery.`);
+            } catch (err) {
+              onToast(err instanceof Error ? err.message : 'Could not remove from Neighbor Gallery.');
             } finally {
               setBusy(false);
             }
