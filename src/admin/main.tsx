@@ -11,6 +11,7 @@ import '../ranks.css';
 import '../sponsors.css';
 import './admin.css';
 import { AdminApp } from './AdminApp';
+import '../posthog';
 
 createRoot(document.getElementById('admin-root')!).render(
   <StrictMode>

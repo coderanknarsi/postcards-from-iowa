@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { KeyRound, Lock, LogIn, LogOut, ShieldAlert, ShieldCheck, Wrench } from 'lucide-react';
 import { APP_NAME } from '../../brand';
+import posthog from '../../posthog';
 import {
   beginTotpEnrollment,
   enterAdminDevSandbox,
@@ -45,6 +46,7 @@ export function AdminAuthGate({
   const [enrollment, setEnrollment] = useState<TotpEnrollment | null>(null);
   const [enrolling, setEnrolling] = useState(false);
   const enrollInFlightRef = useRef(false);
+  const identifiedUserIdRef = useRef<string | null>(null);
   const [forgotMode, setForgotMode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: 'error' | 'info'; text: string } | null>(null);
@@ -73,6 +75,26 @@ export function AdminAuthGate({
       unsubscribe();
     };
   }, []);
+
+  useEffect(() => {
+    const user = snapshot.user;
+    if (!user) {
+      if (identifiedUserIdRef.current) {
+        posthog.reset();
+        identifiedUserIdRef.current = null;
+      }
+      return;
+    }
+
+    if (identifiedUserIdRef.current && identifiedUserIdRef.current !== user.id) {
+      posthog.reset();
+    }
+
+    if (identifiedUserIdRef.current !== user.id) {
+      posthog.identify(user.id, { email: user.email });
+      identifiedUserIdRef.current = user.id;
+    }
+  }, [snapshot.user]);
 
   // Automatically start QR enrollment when entering mfa-enroll phase if not started yet.
   useEffect(() => {

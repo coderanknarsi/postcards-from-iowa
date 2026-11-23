@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { RefreshCw, Ticket, Upload } from 'lucide-react';
 import type { OfferUnlockRule, SponsorAdminRecord, SponsorOffer } from '../../sponsors';
 import { IOWA_COUNTIES } from '../../SubmitPhotoModal';
+import posthog from '../../posthog';
 import { chicagoDateKey } from '../../xp';
 import {
   adminImportRedeemedCodes,
@@ -79,6 +80,11 @@ export function OffersPanel({ onToast }: { onToast: (msg: string) => void }) {
         startsOn: ofStart,
         endsOn: ofEnd,
         codesCsv: ofCodesCsv,
+      });
+      posthog.capture('admin_offer_saved', {
+        unlock_rule: ofRule,
+        is_new: !ofId,
+        imported_code_count: res.insertedCodes,
       });
       setOfId(undefined);
       setOfTitle('');

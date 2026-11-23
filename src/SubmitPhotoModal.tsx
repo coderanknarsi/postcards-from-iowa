@@ -14,6 +14,7 @@ import type { ArtFile } from './levels';
 import { APP_NAME, DEFAULT_STATE_CODE, MIDWEST_STATES } from './brand';
 import { formatDay } from './featured';
 import { PHOTO_APPROVED_COINS, PHOTO_FEATURED_BONUS_COINS, todayDateKey } from './progress';
+import posthog from './posthog';
 
 export const IOWA_COUNTIES = (iowaMap as { counties: { name: string }[] }).counties
   .map((county) => county.name)
@@ -187,7 +188,13 @@ export function SubmitPhotoModal({
         credit: credit.trim(),
         rightsConfirmed: true,
       });
-      setPaid(onSubmitted());
+      const coinsAwarded = onSubmitted();
+      posthog.capture('photo_submission_sent', {
+        state_code: stateCode,
+        has_story: Boolean(story.trim()),
+        reward_coins: coinsAwarded,
+      });
+      setPaid(coinsAwarded);
       setStep('done');
       void refreshSent();
     } catch (problem) {

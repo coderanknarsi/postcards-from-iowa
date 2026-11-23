@@ -8,6 +8,7 @@
 import { useState } from 'react';
 import { Check, Copy, ExternalLink, HeartHandshake, Lock, MapPin, Sparkles, Ticket, X } from 'lucide-react';
 import { ENABLE_SPONSORS } from './brand';
+import posthog from './posthog';
 import type { Progress } from './progress';
 import {
   buildSponsorLink,
@@ -43,6 +44,7 @@ export function OffersModal({
     try {
       const res = await sponsorService().claimOffer(offer.id, iowaConfirmed);
       setLocalCodes((prev) => ({ ...prev, [offer.id]: res.code }));
+      posthog.capture('sponsor_offer_claimed', { unlock_rule: offer.unlockRule });
       if (offer.sponsorshipId) {
         sponsorTracker.recordTap(offer.sponsorshipId, 'offer_sheet');
       }

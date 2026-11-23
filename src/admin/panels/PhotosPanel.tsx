@@ -41,6 +41,7 @@ import { isSponsorClearedToPublish, type SponsorAdminRecord } from '../../sponso
 import type { PhotoSubmission, SubmissionStatus } from '../../submissions';
 import { CropPreview, IOWA_COUNTIES } from '../../SubmitPhotoModal';
 import { toDataUrl } from '../../supabase';
+import posthog from '../../posthog';
 import { AdminPlaytestModal } from '../components/AdminPlaytestModal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { adminListSponsors, adminSaveFlight } from '../services/adminSponsors';
@@ -387,6 +388,11 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
         reviewNote: note,
       }).catch(() => undefined);
       await refreshAll();
+      posthog.capture('admin_gallery_published', {
+        action: linkedGallery ? 'updated' : 'published',
+        show_on_home: galleryHome,
+        show_between_levels: galleryBetween,
+      });
       onToast(
         linkedGallery
           ? `Updated "${cleanTitle}" in Neighbor Gallery.`
@@ -446,6 +452,10 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
 
       setFeatureDay(dayToFeature);
       await refreshAll();
+      posthog.capture('admin_daily_puzzle_scheduled', {
+        is_sponsored: Boolean(chosenSponsor),
+        replaced_existing_schedule: takenDays.includes(dayToFeature) && selected.featuredOn !== dayToFeature,
+      });
       onToast(
         chosenSponsor
           ? `Sponsored Puzzle (${chosenSponsor.name}) scheduled for ${formatDay(dayToFeature)}.`

@@ -147,6 +147,7 @@ import {
   shareLinkWithInvite,
 } from './share';
 import { SponsorLockup, useLiveSponsors } from './SponsorLockup';
+import posthog from './posthog';
 import {
   resolveCountyPostageSponsor,
   resolvePrizePresenter,
@@ -157,6 +158,7 @@ import {
 
 // Dev Tools (level picker, overlays) only exist in `npm run dev`; release builds play strictly in order.
 const DEV_TOOLS = import.meta.env.DEV;
+const gameplayLogger = posthog.logger;
 
 function SadTillyTractor() {
   return (
@@ -712,6 +714,22 @@ function App() {
   };
 
   const restart = (levelId = game.levelId, customLevel?: Level) => {
+    const levelMode = customLevel
+      ? customLevel.key.startsWith('featured-')
+        ? customLevel.key === featuredKey(todayKey)
+          ? 'daily'
+          : 'neighbor_postcard'
+        : 'daily'
+      : 'campaign';
+    posthog.capture('level_started', {
+      level_id: levelId,
+      level_mode: levelMode,
+    });
+    gameplayLogger.info('puzzle started', {
+      event: 'puzzle_started',
+      level_id: levelId,
+      level_mode: levelMode,
+    });
     setArmed(null);
     setBoosterOffer(null);
     setSpeedOfferOpen(false);
@@ -770,6 +788,24 @@ function App() {
       isCustom,
       hasSupporterPass: progress.hasSupporterPass,
       levelsSinceInterstitial: progress.levelsSinceInterstitial,
+    });
+    const levelMode = isAlbum ? 'neighbor_postcard' : isDaily ? 'daily' : 'campaign';
+    posthog.capture('level_completed', {
+      level_id: game.levelId,
+      level_mode: levelMode,
+      stars: breakdown.stars,
+      clear_seconds: Math.round(breakdown.clearSeconds),
+      used_booster: usedBooster,
+      dev_finished: devFinished,
+    });
+    gameplayLogger.info('puzzle completed', {
+      event: 'puzzle_completed',
+      level_id: game.levelId,
+      level_mode: levelMode,
+      stars: breakdown.stars,
+      clear_seconds: Math.round(breakdown.clearSeconds),
+      used_booster: usedBooster,
+      dev_finished: devFinished,
     });
     if (isAlbum) {
       const day = level.key.replace(/^featured-/, '');
@@ -943,15 +979,16 @@ function App() {
     setArmed(null);
   };
 
-  const grantBooster = (id: BoosterId) => {
+  const grantBooster = (id: BoosterId, source: 'rewarded_ad' | 'coins') => {
     updateProgress((current) => ({ ...current, boosters: { ...current.boosters, [id]: current.boosters[id] + 1 } }));
+    posthog.capture('booster_acquired', { booster_id: id, source });
     setBoosterOffer(null);
     sfx.win(progress.settings);
   };
 
   const buyBoosterWithAd = async (id: BoosterId) => {
     if ((await showRewarded('booster')) === 'rewarded') {
-      grantBooster(id);
+      grantBooster(id, 'rewarded_ad');
     }
   };
 
@@ -959,7 +996,7 @@ function App() {
     const cost = boosterById(id).coinCost;
     if (progress.coins < cost) return;
     updateProgress((current) => ({ ...current, coins: current.coins - cost }));
-    grantBooster(id);
+    grantBooster(id, 'coins');
   };
 
   const claimBoosterIntro = (booster: BoosterDef) => {
@@ -969,6 +1006,7 @@ function App() {
       seenFeatures: [...current.seenFeatures, `booster-${booster.id}`],
       boosters: { ...current.boosters, [booster.id]: current.boosters[booster.id] + BOOSTER_UNLOCK_GRANT },
     }));
+    posthog.capture('booster_acquired', { booster_id: booster.id, source: 'unlock' });
   };
 
   // Out of Slots rescue: clear 2 jammed slots back to the queue (via ad or coins), Pitchfork 1 box, or Hitch a Hay Wagon.
@@ -1406,18 +1444,22 @@ function App() {
     if (!urlCode) return;
     let outcomeToast: string | null = null;
     let updated: Progress | null = null;
+    let rewardUnlocked = false;
     updateProgress((current) => {
       if (current.referredByCode) return current;
       const res = applyNeighborInviteCode(current, urlCode);
       if (!res.ok) return current;
       updated = res.progress;
-      outcomeToast =
-        res.unlockedCoins > 0
-          ? `Neighbor invite redeemed! +${res.unlockedCoins} Coins`
-          : `Neighbor invite linked! Clear 3 levels to unlock +${REFERRAL_REWARD_COINS} Coins`;
+      rewardUnlocked = res.unlockedCoins > 0;
+      outcomeToast = rewardUnlocked
+        ? `Neighbor invite redeemed! +${res.unlockedCoins} Coins`
+        : `Neighbor invite linked! Clear 3 levels to unlock +${REFERRAL_REWARD_COINS} Coins`;
       return res.progress;
     });
-    if (outcomeToast) flashToast(outcomeToast);
+    if (outcomeToast) {
+      posthog.capture('referral_code_redeemed', { source: 'url', reward_unlocked: rewardUnlocked });
+      flashToast(outcomeToast);
+    }
     if (updated) {
       void syncNeighborReferrals(updated).catch(() => undefined);
     }
@@ -1433,6 +1475,7 @@ function App() {
       return applied.ok ? applied.progress : current;
     });
     void syncNeighborReferrals(res.progress).catch(() => undefined);
+    posthog.capture('referral_code_redeemed', { source: 'manual_entry', reward_unlocked: res.unlockedCoins > 0 });
     if (res.unlockedCoins > 0) {
       flashToast(`Neighbor Invite Unlocked! +${res.unlockedCoins} Coins`);
     }

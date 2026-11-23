@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Check, Copy, Share2, Ticket, Users } from 'lucide-react';
 import { APP_NAME } from './brand';
+import posthog from './posthog';
 import {
   activeInviteCode,
   REFERRAL_REQUIRED_CLEARS,
@@ -38,6 +39,7 @@ export function NeighborInviteCard({
   const handleCopyCode = async () => {
     onTap();
     if (await copyTextDirect(myCode)) {
+      posthog.capture('referral_invite_shared', { method: 'code_copy' });
       flashCopy('code');
     }
   };
@@ -50,6 +52,9 @@ export function NeighborInviteCard({
       url: shareLinkWithInvite(myCode),
       dialogTitle: 'Invite a Neighbor',
     });
+    if (outcome !== 'cancelled') {
+      posthog.capture('referral_invite_shared', { method: outcome });
+    }
     if (outcome === 'copied') {
       flashCopy('invite');
     }

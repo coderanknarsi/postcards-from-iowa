@@ -26,6 +26,7 @@ import {
 import { IOWA_COUNTIES } from '../../SubmitPhotoModal';
 import { chicagoDateKey, chicagoPeriodKey, type LeaderboardPeriod } from '../../xp';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import posthog from '../../posthog';
 import {
   adminListFlights,
   adminListSponsors,
@@ -191,6 +192,7 @@ export function SponsorsPanel({ onToast }: { onToast: (msg: string) => void }) {
         },
       );
       setEditId(saved.id);
+      posthog.capture('admin_sponsor_saved', { category: spCategory, is_active: spActive, is_new: !editId });
       onToast(`Saved sponsor "${saved.name}".`);
       await refreshAll();
     } catch (err) {
@@ -328,6 +330,11 @@ export function SponsorsPanel({ onToast }: { onToast: (msg: string) => void }) {
           prizeDescription: flPlacement === 'prize_presenter' ? flSubline.trim() : undefined,
           arvUsd: flPlacement === 'prize_presenter' ? Math.max(0, Number(flArv) || 0) : undefined,
         },
+      });
+      posthog.capture('admin_sponsorship_flight_saved', {
+        placement: flPlacement,
+        status: flStatus,
+        is_new: !flId,
       });
       setFlId(undefined);
       setConfirmLiveFlight(false);
