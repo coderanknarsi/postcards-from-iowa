@@ -143,11 +143,30 @@ const iconRounded = svgDoc(512, 512, `
     <g transform="translate(256 262) rotate(-4) scale(1.42) translate(-150 -150)">${stamp()}</g>
   </g>`);
 
+// Circular legacy launcher icon for Android ic_launcher_round.png.
+const iconCircle = svgDoc(512, 512, `
+  <clipPath id="circle"><circle cx="256" cy="256" r="256"/></clipPath>
+  <g clip-path="url(#circle)">${stageBackground(512, 512)}
+    <g transform="translate(256 262) rotate(-4) scale(1.26) translate(-150 -150)">${stamp()}</g>
+  </g>`);
+
 // Android adaptive icon (432x432 at xxxhdpi). Only a centered 288px circle is guaranteed visible, so the
 // stamp (260px body) is scaled until its rotated corners stay inside that circle.
 const adaptiveForeground = svgDoc(432, 432, `
   <g transform="translate(216 218) rotate(-4) scale(0.72) translate(-150 -150)">${stamp()}</g>`);
 const adaptiveBackground = svgDoc(432, 432, stageBackground(432, 432));
+
+function splashSvg(w, h) {
+  const minDim = Math.min(w, h);
+  const portrait = h >= w;
+  const stampScale = (minDim * (portrait ? 0.42 : 0.36)) / 300;
+  const logoScale = (minDim * (portrait ? 0.62 : 0.50)) / 420;
+  const stampCenterY = portrait ? h * 0.39 : h * 0.37;
+  const logoTopY = portrait ? h * 0.56 : h * 0.56;
+  return svgDoc(w, h, `${stageBackground(w, h, 'sp')}
+    <g transform="translate(${w / 2} ${stampCenterY}) rotate(-4) scale(${stampScale.toFixed(4)}) translate(-150 -150)">${stamp('sp-stamp')}</g>
+    ${logoArt(w / 2, logoTopY, logoScale, w, h)}`);
+}
 
 /* ---------- feature graphic ---------- */
 
@@ -199,7 +218,7 @@ async function postcardCard({ file, x, y, angle, reveal }) {
   </g>`;
 }
 
-function logoArt(cx, top, scale) {
+function logoArt(cx, top, scale, canvasW = 1024, canvasH = 500) {
   const word = textPath(bold, 'Postcards', { x: cx, y: top + 92 * scale, size: 104 * scale, maxWidth: 410 * scale });
   // "from the MIDWEST" laid out as one centered line inside the wider postage ribbon.
   const fromSize = 27 * scale;
@@ -225,7 +244,7 @@ function logoArt(cx, top, scale) {
     <linearGradient id="gold" x1="0" x2="0" y1="0" y2="1">
       <stop offset="0" stop-color="#fff3a6"/><stop offset=".45" stop-color="#ffd23f"/><stop offset="1" stop-color="#f6962d"/>
     </linearGradient>
-    <mask id="ribbon-perf"><rect width="1024" height="500" fill="#fff"/><g fill="#000">${holes}</g></mask>
+    <mask id="ribbon-perf"><rect width="${canvasW}" height="${canvasH}" fill="#fff"/><g fill="#000">${holes}</g></mask>
   </defs>
   <g transform="rotate(-3 ${cx} ${ry + rh / 2})">
     <g mask="url(#ribbon-perf)">
@@ -290,4 +309,41 @@ const feature = await featureGraphic();
 await writeFile('branding/feature-graphic.svg', feature);
 await sharp(Buffer.from(feature)).resize(1024, 500).flatten({ background: '#ffffff' }).png().toFile('branding/feature-graphic.png');
 
-console.log('Brand art written to public/ and branding/.');
+// Populate Capacitor Android launcher icons (adaptive + legacy + round) and splash screens across all densities.
+const ANDROID_RES = 'android/app/src/main/res';
+const MIPMAP_DENSITIES = [
+  { dir: 'mipmap-mdpi', legacy: 48, adaptive: 108 },
+  { dir: 'mipmap-hdpi', legacy: 72, adaptive: 162 },
+  { dir: 'mipmap-xhdpi', legacy: 96, adaptive: 216 },
+  { dir: 'mipmap-xxhdpi', legacy: 144, adaptive: 324 },
+  { dir: 'mipmap-xxxhdpi', legacy: 192, adaptive: 432 },
+];
+for (const { dir, legacy, adaptive } of MIPMAP_DENSITIES) {
+  const target = `${ANDROID_RES}/${dir}`;
+  await mkdir(target, { recursive: true });
+  await png(iconRounded, legacy, `${target}/ic_launcher.png`);
+  await png(iconCircle, legacy, `${target}/ic_launcher_round.png`);
+  await png(adaptiveForeground, adaptive, `${target}/ic_launcher_foreground.png`);
+  await png(adaptiveBackground, adaptive, `${target}/ic_launcher_background.png`);
+}
+
+const SPLASH_TARGETS = [
+  { dir: 'drawable', w: 480, h: 320 },
+  { dir: 'drawable-port-mdpi', w: 320, h: 480 },
+  { dir: 'drawable-port-hdpi', w: 480, h: 800 },
+  { dir: 'drawable-port-xhdpi', w: 720, h: 1280 },
+  { dir: 'drawable-port-xxhdpi', w: 960, h: 1600 },
+  { dir: 'drawable-port-xxxhdpi', w: 1280, h: 1920 },
+  { dir: 'drawable-land-mdpi', w: 480, h: 320 },
+  { dir: 'drawable-land-hdpi', w: 800, h: 480 },
+  { dir: 'drawable-land-xhdpi', w: 1280, h: 720 },
+  { dir: 'drawable-land-xxhdpi', w: 1600, h: 960 },
+  { dir: 'drawable-land-xxxhdpi', w: 1920, h: 1280 },
+];
+for (const { dir, w, h } of SPLASH_TARGETS) {
+  const target = `${ANDROID_RES}/${dir}`;
+  await mkdir(target, { recursive: true });
+  await sharp(Buffer.from(splashSvg(w, h))).resize(w, h).flatten({ background: '#f79a55' }).png().toFile(`${target}/splash.png`);
+}
+
+console.log('Brand art written to public/, branding/, and android/app/src/main/res/.');

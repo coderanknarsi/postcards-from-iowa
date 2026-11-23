@@ -34,10 +34,13 @@ import { SubmitPhotoModal } from './SubmitPhotoModal';
 import {
   APP_NAME,
   APP_VERSION,
+  DELETE_DATA_URL,
   EDITION_NAME,
   ENABLE_REAL_MONEY_PURCHASES,
   ENABLE_SPONSORS,
   MIDWEST_STATES,
+  PRIVACY_POLICY_URL,
+  TERMS_URL,
 } from './brand';
 import { Logo } from './Logo';
 import { formatDay, type FeaturedPuzzle } from './featured';
@@ -1303,6 +1306,20 @@ function SettingsModal({
               cross-app profiling. If you claim an optional in-store Neighbor Perk, your anonymous player ID and
               assigned single-use coupon code are stored to prevent duplicate claims.
             </p>
+            <p>
+              <b>Full Legal Documents:</b>{' '}
+              <a href={PRIVACY_POLICY_URL} target="_blank" rel="noopener noreferrer">
+                Privacy Policy
+              </a>{' '}
+              ·{' '}
+              <a href={TERMS_URL} target="_blank" rel="noopener noreferrer">
+                Terms &amp; Official Rules
+              </a>{' '}
+              ·{' '}
+              <a href={DELETE_DATA_URL} target="_blank" rel="noopener noreferrer">
+                Data Deletion Guide
+              </a>
+            </p>
           </div>
         )}
 
@@ -1337,7 +1354,10 @@ function SettingsModal({
 
         {panel === 'reset' && (
           <div className="settings-text">
-            <p>This erases your levels, coins, Pop Cans, and postcards on this device. It can&apos;t be undone.</p>
+            <p>
+              This erases your levels, coins, Pop Cans, postcards, and any synced public leaderboard profile or referral
+              links. It can&apos;t be undone.
+            </p>
             <div className="sheet-actions">
               <button
                 className="chunky chunky-orange"

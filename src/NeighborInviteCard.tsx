@@ -49,6 +49,7 @@ export function NeighborInviteCard({
       text: buildNeighborInviteShareText(myCode),
       url: shareLinkWithInvite(myCode),
       dialogTitle: 'Invite a Neighbor',
+      surface: 'neighbor_invite',
     });
     if (outcome === 'copied') {
       flashCopy('invite');

@@ -56,7 +56,8 @@ import {
   type CommunityPhoto,
   type RoadsideSnapshotMatch,
 } from './communityPhotos';
-import { leaderboardService } from './leaderboard';
+import { deleteRemotePlayerData, leaderboardService } from './leaderboard';
+import { resetAnalyticsIdentity, trackEvent } from './analytics';
 import { PopCan, PopCanRewardPill } from './PopCan';
 import { OfficialRulesModal } from './RanksTab';
 import { buildReplayProof } from './replayProof';
@@ -655,6 +656,12 @@ function App() {
   }, [speed, progress.speedBoostMs]);
 
   useEffect(() => {
+    trackEvent('app_opened', {
+      unlocked_level: progressRef.current.unlockedLevel,
+      cleared_count: progressRef.current.cleared.length,
+      daily_streak: progressRef.current.dailyStreak,
+      joined_leaderboard: Boolean(progressRef.current.leaderboardProfile),
+    });
     registerAdPresenter((placement) => new Promise((resolve) => setAdRequest({ placement, resolve })));
     registerInterstitialPresenter(
       (placement) =>
@@ -671,6 +678,18 @@ function App() {
 
   activeAttemptRef.current = screen === 'game' ? attempt : -1;
   const victoryReady = complete && clearedAdHandledAttempt === attempt;
+  const startedAttemptRef = useRef(-1);
+
+  useEffect(() => {
+    if (screen !== 'game' || startedAttemptRef.current === attempt) return;
+    startedAttemptRef.current = attempt;
+    trackEvent('level_started', {
+      level_id: level.id,
+      level_key: level.key,
+      mode: isAlbum ? 'album' : isDaily ? 'daily' : isCustom ? 'custom' : 'campaign',
+      attempt,
+    });
+  }, [screen, attempt, level.id, level.key, isAlbum, isDaily, isCustom]);
 
   // Pre-load the next native Android interstitial while solving the puzzle so there is zero latency at level end.
   useEffect(() => {
@@ -763,6 +782,17 @@ function App() {
     const breakdown = scoreLevelClear(level, game.elapsedSeconds, usedBooster);
     const proof = buildReplayProof(game);
     const devFinished = Boolean(game.devFinished);
+    if (!devFinished) {
+      trackEvent('level_completed', {
+        level_id: level.id,
+        level_key: level.key,
+        mode: isAlbum ? 'album' : isDaily ? 'daily' : isCustom ? 'custom' : 'campaign',
+        stars: breakdown.stars,
+        clear_seconds: Math.round(breakdown.clearSeconds),
+        used_booster: usedBooster,
+        first_clear: !isCustom && !progress.cleared.includes(game.levelId),
+      });
+    }
     sessionWinsRef.current += 1;
     setVictoryWinCount(sessionWinsRef.current);
     const dueForInterstitial = shouldShowPostLevelInterstitial({
@@ -880,8 +910,15 @@ function App() {
       setFailStep('rescue');
       setPeekingBoard(false);
       sfx.fail(progress.settings);
+      trackEvent('level_failed', {
+        level_id: level.id,
+        level_key: level.key,
+        mode: isAlbum ? 'album' : isDaily ? 'daily' : isCustom ? 'custom' : 'campaign',
+        remaining_tiles: remaining,
+        elapsed_seconds: Math.round(game.elapsedSeconds),
+      });
     }
-  }, [gameOver, screen, progress.settings]);
+  }, [gameOver, screen, progress.settings, level.id, level.key, isAlbum, isDaily, isCustom, remaining, game.elapsedSeconds]);
 
   const boosterUnlocked = (booster: BoosterDef) => isCustom || level.id >= booster.unlockLevel;
   const visibleRows = 3;
@@ -982,6 +1019,7 @@ function App() {
       dispatch({ type: 'REVIVE_CLEAR_SLOTS', count: 2 });
       setUsedBooster(true);
       sfx.win(progress.settings);
+      trackEvent('rescue_used', { level_id: level.id, method: 'ad' });
     }
   };
 
@@ -991,12 +1029,14 @@ function App() {
     dispatch({ type: 'REVIVE_CLEAR_SLOTS', count: 2 });
     setUsedBooster(true);
     sfx.win(progress.settings);
+    trackEvent('rescue_used', { level_id: level.id, method: 'coins' });
   };
 
   const rescueWithExtraSlot = () => {
     if (!canExtraSlotRescue) return;
     dispatch({ type: 'ADD_SLOT' });
     spendBooster('extraSlot');
+    trackEvent('rescue_used', { level_id: level.id, method: 'extra_slot_booster' });
   };
 
   const rescueWithPickUp = () => {
@@ -1005,6 +1045,7 @@ function App() {
     if (!last) return;
     dispatch({ type: 'PICK_UP_SLOT', slotIndex: last.boxIndex });
     spendBooster('pickUp');
+    trackEvent('rescue_used', { level_id: level.id, method: 'pickup_booster' });
   };
 
   /* ---------- Diesel (lives) ---------- */
@@ -1393,6 +1434,8 @@ function App() {
   };
 
   const resetProgress = () => {
+    void deleteRemotePlayerData();
+    resetAnalyticsIdentity();
     clearProgress();
     const fresh = defaultProgress();
     setProgress({ ...fresh, settings: progress.settings });
@@ -1433,6 +1476,7 @@ function App() {
       return applied.ok ? applied.progress : current;
     });
     void syncNeighborReferrals(res.progress).catch(() => undefined);
+    trackEvent('invite_redeemed', { verified_immediately: res.unlockedCoins > 0 });
     if (res.unlockedCoins > 0) {
       flashToast(`Neighbor Invite Unlocked! +${res.unlockedCoins} Coins`);
     }
@@ -1452,6 +1496,7 @@ function App() {
       title: `${APP_NAME} • Daily Puzzle`,
       text,
       dialogTitle: 'Share Daily Puzzle Result',
+      surface: 'daily_result',
     });
     if (outcome === 'copied') {
       flashToast('Daily Puzzle result copied! Paste in any group chat.');
@@ -1471,6 +1516,7 @@ function App() {
       }),
       url: shareLinkWithInvite(invite),
       dialogTitle: 'Send Postcard',
+      surface: 'postcard',
     });
     if (outcome === 'copied') {
       flashToast('Postcard message copied to clipboard!');
@@ -1492,6 +1538,7 @@ function App() {
       }),
       url: shareLinkWithInvite(invite),
       dialogTitle: 'Share Roadside Postcard',
+      surface: 'roadside',
     });
     if (outcome === 'copied') {
       flashToast('Postcard link copied to clipboard!');
@@ -1560,9 +1607,10 @@ function App() {
               setDieselSheet('info');
             }}
             onProfileSaved={saveLeaderboardProfile}
-            onVoteNextState={(stateCode) =>
-              updateProgress((current) => recordNextStateVote(current, stateCode))
-            }
+            onVoteNextState={(stateCode) => {
+              if (stateCode) trackEvent('midwest_state_voted', { state_code: stateCode });
+              updateProgress((current) => recordNextStateVote(current, stateCode));
+            }}
             onRedeemInviteCode={redeemNeighborInviteCode}
             backActionRef={homeBackRef}
           />

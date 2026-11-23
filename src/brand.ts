@@ -91,3 +91,17 @@ export const INTERSTITIAL_EVERY_N_LEVELS: number = 2;
  * Follows Google AdMob's official gaming guidance (answer/6201350) so rapid end-of-level taps stop first.
  */
 export const INTERSTITIAL_PREP_DELAY_MS = 950;
+
+/**
+ * Hosted base URL serving public legal documents (`/privacy.html`, `/terms.html`, `/delete-data.html`, `/app-ads.txt`).
+ * Override via `VITE_LEGAL_BASE_URL` when moving to a custom domain.
+ */
+const rawLegalBase = (
+  (import.meta.env?.VITE_LEGAL_BASE_URL as string | undefined)?.trim() ||
+  'https://postcards-from-iowa-admin.vercel.app'
+).replace(/\/+$/, '');
+
+export const PRIVACY_POLICY_URL = `${rawLegalBase}/privacy.html`;
+export const TERMS_URL = `${rawLegalBase}/terms.html`;
+export const DELETE_DATA_URL = `${rawLegalBase}/delete-data.html`;
+

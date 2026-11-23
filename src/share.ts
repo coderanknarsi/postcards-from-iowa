@@ -8,6 +8,7 @@
 import { Capacitor } from '@capacitor/core';
 import { Share } from '@capacitor/share';
 import { APP_NAME, PACKAGE_ID } from './brand';
+import { trackEvent } from './analytics';
 
 export const PLAY_STORE_URL = `https://play.google.com/store/apps/details?id=${PACKAGE_ID}`;
 
@@ -18,6 +19,7 @@ export interface SharePayload {
   text: string;
   url?: string;
   dialogTitle?: string;
+  surface?: 'postcard' | 'daily_result' | 'neighbor_invite' | 'roadside';
 }
 
 export function shareLinkWithInvite(inviteCode?: string | null): string {
@@ -131,6 +133,7 @@ export async function shareContent(payload: SharePayload): Promise<ShareOutcome>
           url: payload.url,
           dialogTitle: payload.dialogTitle ?? payload.title,
         });
+        trackEvent('share_triggered', { surface: payload.surface ?? 'postcard', method: 'native' });
         return 'shared';
       }
     } catch (err) {
@@ -145,6 +148,7 @@ export async function shareContent(payload: SharePayload): Promise<ShareOutcome>
         text: payload.text,
         url: payload.url,
       });
+      trackEvent('share_triggered', { surface: payload.surface ?? 'postcard', method: 'web_share' });
       return 'shared';
     } catch (err) {
       if (isUserCancelError(err)) return 'cancelled';
@@ -152,6 +156,9 @@ export async function shareContent(payload: SharePayload): Promise<ShareOutcome>
   }
 
   const copied = await copyToClipboard(fullCopy);
+  if (copied) {
+    trackEvent('share_triggered', { surface: payload.surface ?? 'postcard', method: 'clipboard' });
+  }
   return copied ? 'copied' : 'cancelled';
 }
 

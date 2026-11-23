@@ -24,11 +24,17 @@
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
       ]
+    },
+    {
+      "source": "/(privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt)",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "all" }
+      ]
     }
   ],
   "rewrites": [
     {
-      "source": "/((?!assets/|favicon\\.svg).*)",
+      "source": "/((?!assets/|favicon\\.svg|privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt).*)",
       "destination": "/index.html"
     }
   ]

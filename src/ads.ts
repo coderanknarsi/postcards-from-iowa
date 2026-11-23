@@ -26,6 +26,7 @@ import {
   INTERSTITIAL_EVERY_N_LEVELS,
   INTERSTITIAL_MIN_LEVEL,
 } from './brand';
+import { trackEvent } from './analytics';
 
 export type RewardedResult = 'rewarded' | 'dismissed' | 'unavailable';
 export type AdPlacement = 'speed-boost' | 'continue' | 'double-coins' | 'booster' | 'diesel';
@@ -289,6 +290,7 @@ export async function showRewarded(placement: AdPlacement): Promise<RewardedResu
       : 'unavailable';
   if (result === 'rewarded') {
     lastRewardedClosedAt = Date.now();
+    trackEvent('rewarded_ad_completed', { placement });
   }
   return result;
 }
@@ -300,13 +302,14 @@ export async function showInterstitial(
   if (!opts?.force && shouldSuppressForcedAds(Boolean(opts?.hasSupporterPass))) {
     return 'skipped';
   }
-  if (isNativeAndroid()) {
-    return showNativeAndroidInterstitial();
-  }
-  if (!interstitialPresenter) return 'unavailable';
-  const result = await interstitialPresenter(placement);
+  const result = isNativeAndroid()
+    ? await showNativeAndroidInterstitial()
+    : interstitialPresenter
+      ? await interstitialPresenter(placement)
+      : 'unavailable';
   if (result === 'shown') {
     lastInterstitialClosedAt = Date.now();
+    trackEvent('interstitial_shown', { placement });
   }
   return result;
 }

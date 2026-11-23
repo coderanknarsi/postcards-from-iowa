@@ -791,3 +791,23 @@ export function leaderboardService(): LeaderboardService {
 export function setLeaderboardService(next: LeaderboardService): void {
   activeService = next;
 }
+
+/**
+ * Best-effort self-service erasure of the caller's server-side leaderboard profile, Pop Cans history,
+ * and neighbor referral records (Google Play Data Safety compliance). Signs out the anonymous session
+ * afterward so any future enrollment starts with a clean anonymous UID.
+ */
+export async function deleteRemotePlayerData(): Promise<boolean> {
+  if (!supabaseConfigured) return false;
+  try {
+    const supabase = await getSupabase();
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (!sessionData.session?.user) return false;
+    await withTimeout(supabase.rpc('delete_my_player_data'));
+    await supabase.auth.signOut().catch(() => undefined);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
