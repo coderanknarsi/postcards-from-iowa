@@ -10,7 +10,6 @@ import {
   formatCountdown,
   hasUnlimitedDiesel,
   MAX_DIESEL,
-  previewAdWatchXp,
   settleDiesel,
   type Progress,
 } from './progress';
@@ -136,7 +135,6 @@ export function DieselSheet({
   const now = useNow(1000);
   const status = dieselStatus(progress, now);
   const empty = status.cans === 0 && !status.unlimited;
-  const adPopCans = previewAdWatchXp(progress, now);
   const sponsorBundle = useLiveSponsors();
   const fuelSponsor = resolveFuelStopSponsor(sponsorBundle, now);
   const [offersOpen, setOffersOpen] = useState(false);
@@ -177,10 +175,10 @@ export function DieselSheet({
         {!status.full && !status.unlimited && (
           <div className="sheet-actions">
             <button className="chunky chunky-green" onClick={onWatchAd}>
-              <Tv size={18} /> Watch ad · +1 diesel{adPopCans > 0 ? ` · +${adPopCans} Pop Cans` : ''}
+              <Tv size={18} /> Watch an ad to get 1 diesel
             </button>
             <button className="chunky chunky-orange" onClick={onFillTank} disabled={progress.coins < DIESEL_TANK_COST}>
-              <Coins size={18} /> Fill the tank · {DIESEL_TANK_COST} coins
+              <Coins size={18} /> Pay {DIESEL_TANK_COST} coins to fill the tank
             </button>
             {empty && onPlayDaily && (
               <button className="link-button" onClick={onPlayDaily}>

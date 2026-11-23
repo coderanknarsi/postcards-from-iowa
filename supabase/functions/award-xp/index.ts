@@ -3,12 +3,12 @@
  *
  * Server-authoritative Pop Cans ledger writer. Clients never insert into public.xp_events directly;
  * they send pending events here, and this function recomputes XP from xp_config + level_meta using
- * the server clock in America/Chicago, enforces the 1,000/day Prize Board cap, checks plausibility
- * and AdMob SSV nonces, records anomaly flags, and returns reconciled totals.
+ * the server clock in America/Chicago, enforces the 1,000/day Prize Board cap, checks plausibility,
+ * records anomaly flags, and returns reconciled totals. Rewarded ads never award Pop Cans (AdMob and
+ * Play contest policy), so legacy `ad_reward` events are acknowledged and discarded.
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import {
-  adWatchPopCans,
   applyDailyCap,
   chicagoDateKey,
   chicagoMonthKey,
@@ -34,7 +34,6 @@ interface IncomingEvent {
   usedBooster?: boolean;
   clearSeconds?: number;
   streak?: number;
-  adNonce?: string;
   proof?: Record<string, unknown> | null;
 }
 
@@ -111,15 +110,12 @@ Deno.serve(async (req: Request) => {
         dailyStreakStep: cfgRow.daily_streak_step,
         dailyStreakMax: cfgRow.daily_streak_max,
         neighborClear: cfgRow.neighbor_clear,
-        adReward: cfgRow.ad_reward,
-        adDailyLimit: cfgRow.ad_daily_limit,
         countyComplete: cfgRow.county_complete,
         photoApproved: cfgRow.photo_approved,
         photoFeaturedBonus: cfgRow.photo_featured_bonus,
         dailyCountedCap: cfgRow.daily_counted_cap,
       }
     : DEFAULT_XP_CONFIG;
-  const requireAdSsv = Boolean(cfgRow?.ad_require_ssv);
 
   const now = Date.now();
   const chicagoDay = chicagoDateKey(now);
@@ -136,11 +132,15 @@ Deno.serve(async (req: Request) => {
 
   let rawToday = dailyRow?.raw_xp ?? 0;
   let countedToday = dailyRow?.counted_xp ?? 0;
-  let adsToday = dailyRow?.ads_watched ?? 0;
+  const adsToday = dailyRow?.ads_watched ?? 0;
   const acceptedIds: string[] = [];
 
   for (const ev of incoming) {
     if (!ev || typeof ev.id !== 'string' || typeof ev.ref !== 'string' || !ev.ref.trim()) continue;
+    if (ev.kind === 'ad_reward') {
+      acceptedIds.push(ev.id);
+      continue;
+    }
 
     // Duplicate check (already recorded -> acknowledge so client removes from pending queue).
     const { data: dup } = await admin
@@ -195,35 +195,9 @@ Deno.serve(async (req: Request) => {
     } else if (ev.kind === 'county_complete') {
       rawXp = config.countyComplete;
     } else if (ev.kind === 'photo_approved' || ev.kind === 'photo_featured') {
-      // Verify the submission actually exists and is approved/featured on the server!
-      const { data: sub } = await admin
-        .from('submissions')
-        .select('status, featured_on')
-        .eq('id', ev.ref)
-        .maybeSingle();
-      if (!sub || (ev.kind === 'photo_approved' && sub.status !== 'approved' && !sub.featured_on)) {
-        acceptedIds.push(ev.id);
-        continue;
-      }
-      if (ev.kind === 'photo_featured' && !sub.featured_on) {
-        acceptedIds.push(ev.id);
-        continue;
-      }
-      rawXp = ev.kind === 'photo_approved' ? config.photoApproved : config.photoFeaturedBonus;
-    } else if (ev.kind === 'ad_reward') {
-      if (requireAdSsv) {
-        if (!ev.adNonce) continue;
-        const { data: nonceRow } = await admin
-          .from('ad_ssv_nonces')
-          .select('*')
-          .eq('nonce', ev.adNonce)
-          .is('consumed_at', null)
-          .maybeSingle();
-        if (!nonceRow) continue; // Keep in client queue briefly if callback hasn't arrived yet.
-        await admin.from('ad_ssv_nonces').update({ consumed_at: new Date().toISOString() }).eq('nonce', ev.adNonce);
-      }
-      rawXp = adWatchPopCans(adsToday, config);
-      if (rawXp > 0) adsToday += 1;
+      // Photo approvals & features reward Coins on-device (0 Pop Cans) so Prize Boards stay 100% puzzle skill.
+      acceptedIds.push(ev.id);
+      continue;
     }
 
     if (rawXp <= 0) {

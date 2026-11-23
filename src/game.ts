@@ -30,6 +30,8 @@ export interface SupplyBlock {
 }
 
 export interface HoldingSlot extends SupplyBlock {
+  /** Fixed 0-based holding-box index (`0 .. slotCapacity - 1`); only compacted when needed for a hitched pair. */
+  boxIndex: number;
   remainingCount: number;
   status: SlotStatus;
 }
@@ -218,81 +220,104 @@ export function homePoint(size: number): Point {
 
 interface Reach {
   size: number;
-  homes: Point[];
-  /** Shortest total steps (barn -> perimeter gravel road -> straight orthogonal path -> tile), or -1 if blocked. */
+  paddedWidth: number;
+  /** Shortest total steps (barn -> gravel road / cleared board path -> tile), or -1 if blocked. */
   dist: Int32Array;
-  /** Winning perimeter road side: 0 = bottom, 1 = left, 2 = right, 3 = top (-1 if unreachable). */
-  bestSide: Int8Array;
-  /** Winning barn index in `homes`. */
-  bestHome: Int8Array;
+  /** Padded-grid index of the adjacent passable cell from which the tractor grabs each tile (-1 if unreachable). */
+  approach: Int32Array;
+  /** BFS parent pointer on the `(size + 2) x (size + 2)` padded grid (`-1` at barn origins). */
+  parent: Int32Array;
 }
 
-function roadStepsFromHome(size: number, hx: number, side: 0 | 1 | 2 | 3, tx: number, ty: number): number {
-  if (side === 0) return Math.abs(tx - hx);
-  if (side === 1) return hx + 1 + (size - ty);
-  if (side === 2) return size - hx + (size - ty);
-  const viaLeft = hx + 1 + (size + 1) + (tx + 1);
-  const viaRight = size - hx + (size + 1) + (size - tx);
-  return Math.min(viaLeft, viaRight);
-}
+const PADDED_NEIGHBORS = [
+  [0, 1],
+  [-1, 0],
+  [1, 0],
+  [0, -1],
+] as const;
 
-// Tractors travel around the 4-sided perimeter gravel road (bottom, left/right vertical, and top)
-// and turn straight in along a cleared row or column to collect the outermost SOLID tile on that line.
+// Tractors travel from the barn around the 4-sided perimeter gravel road AND through any cleared (`EMPTY`)
+// orthogonal path on the board to reach any unblocked `SOLID` tile.
 function computeReach(board: Tile[][], dual = false): Reach {
   const size = board.length;
   const homes = homePoints(size, dual);
-  const total = size * size;
-  const dist = new Int32Array(total).fill(-1);
-  const bestSide = new Int8Array(total).fill(-1);
-  const bestHome = new Int8Array(total).fill(0);
+  const paddedWidth = size + 2;
+  const paddedTotal = paddedWidth * paddedWidth;
+  const passDist = new Int32Array(paddedTotal).fill(-1);
+  const parent = new Int32Array(paddedTotal).fill(-1);
+  const queue = new Int32Array(paddedTotal);
+  let head = 0;
+  let tail = 0;
 
-  const consider = (tx: number, ty: number, side: 0 | 1 | 2 | 3, straightSteps: number) => {
-    const idx = ty * size + tx;
-    for (let h = 0; h < homes.length; h += 1) {
-      const d = roadStepsFromHome(size, homes[h].x, side, tx, ty) + straightSteps;
-      if (dist[idx] < 0 || d < dist[idx]) {
-        dist[idx] = d;
-        bestSide[idx] = side;
-        bestHome[idx] = h;
+  for (let h = 0; h < homes.length; h += 1) {
+    const startIdx = (size + 1) * paddedWidth + (homes[h].x + 1);
+    if (passDist[startIdx] < 0) {
+      passDist[startIdx] = 0;
+      queue[tail++] = startIdx;
+    }
+  }
+
+  const isRoad = (px: number, py: number) =>
+    px === 0 || px === paddedWidth - 1 || py === 0 || py === paddedWidth - 1;
+
+  while (head < tail) {
+    const u = queue[head++];
+    const ux = u % paddedWidth;
+    const uy = (u - ux) / paddedWidth;
+    const nextDist = passDist[u] + 1;
+
+    // Prefer perimeter gravel-road cells on distance ties so tractors ride the road smoothly before turning in.
+    for (let pass = 0; pass < 2; pass += 1) {
+      for (const [dx, dy] of PADDED_NEIGHBORS) {
+        const vx = ux + dx;
+        const vy = uy + dy;
+        if (vx < 0 || vx >= paddedWidth || vy < 0 || vy >= paddedWidth) continue;
+        const vIdx = vy * paddedWidth + vx;
+        if (passDist[vIdx] >= 0) continue;
+        const road = isRoad(vx, vy);
+        if (pass === 0 ? !road : road) continue;
+        if (!road && board[vy - 1][vx - 1].state !== 'EMPTY') continue;
+        passDist[vIdx] = nextDist;
+        parent[vIdx] = u;
+        queue[tail++] = vIdx;
       }
     }
-  };
+  }
 
-  for (let c = 0; c < size; c += 1) {
-    // Bottom gravel road (y = size) looking straight UP column c
-    for (let r = size - 1; r >= 0; r -= 1) {
-      const state = board[r][c].state;
-      if (state === 'EMPTY') continue;
-      if (state === 'SOLID') consider(c, r, 0, size - r);
-      break;
-    }
-    // Top gravel road (y = -1) looking straight DOWN column c
-    for (let r = 0; r < size; r += 1) {
-      const state = board[r][c].state;
-      if (state === 'EMPTY') continue;
-      if (state === 'SOLID') consider(c, r, 3, r + 1);
-      break;
+  const total = size * size;
+  const dist = new Int32Array(total).fill(-1);
+  const approach = new Int32Array(total).fill(-1);
+
+  for (let ty = 0; ty < size; ty += 1) {
+    for (let tx = 0; tx < size; tx += 1) {
+      if (board[ty][tx].state !== 'SOLID') continue;
+      const px = tx + 1;
+      const py = ty + 1;
+      let bestN = -1;
+      let bestD = Number.POSITIVE_INFINITY;
+      let bestIsRoad = false;
+      for (const [dx, dy] of PADDED_NEIGHBORS) {
+        const nx = px + dx;
+        const ny = py + dy;
+        const nIdx = ny * paddedWidth + nx;
+        const d = passDist[nIdx];
+        if (d < 0) continue;
+        const road = isRoad(nx, ny);
+        if (d < bestD || (d === bestD && road && !bestIsRoad)) {
+          bestD = d;
+          bestN = nIdx;
+          bestIsRoad = road;
+        }
+      }
+      if (bestN >= 0) {
+        const idx = ty * size + tx;
+        dist[idx] = bestD + 1;
+        approach[idx] = bestN;
+      }
     }
   }
 
-  for (let r = 0; r < size; r += 1) {
-    // Left vertical gravel road (x = -1) looking straight RIGHT across row r
-    for (let c = 0; c < size; c += 1) {
-      const state = board[r][c].state;
-      if (state === 'EMPTY') continue;
-      if (state === 'SOLID') consider(c, r, 1, c + 1);
-      break;
-    }
-    // Right vertical gravel road (x = size) looking straight LEFT across row r
-    for (let c = size - 1; c >= 0; c -= 1) {
-      const state = board[r][c].state;
-      if (state === 'EMPTY') continue;
-      if (state === 'SOLID') consider(c, r, 2, size - c);
-      break;
-    }
-  }
-
-  return { size, homes, dist, bestSide, bestHome };
+  return { size, paddedWidth, dist, approach, parent };
 }
 
 function bestApproach(reach: Reach, target: Point): number {
@@ -301,54 +326,20 @@ function bestApproach(reach: Reach, target: Point): number {
   return reach.dist[idx] >= 0 ? idx : -1;
 }
 
-function pushStraightSegment(path: Point[], toX: number, toY: number): void {
-  let { x, y } = path[path.length - 1];
-  while (x !== toX || y !== toY) {
-    if (x !== toX) x += toX > x ? 1 : -1;
-    else y += toY > y ? 1 : -1;
-    path.push({ x, y });
-  }
-}
-
 function pathTo(reach: Reach, target: Point): Point[] | null {
   const idx = bestApproach(reach, target);
   if (idx < 0) return null;
-  const { size, homes } = reach;
-  const home = homes[reach.bestHome[idx]] ?? homes[0];
-  const side = reach.bestSide[idx];
-  const { x: tx, y: ty } = target;
-  const path: Point[] = [{ x: home.x, y: size }];
-
-  if (side === 0) {
-    // Bottom gravel road -> straight up to piece
-    pushStraightSegment(path, tx, size);
-    pushStraightSegment(path, tx, ty);
-  } else if (side === 1) {
-    // Bottom road -> up left vertical gravel road -> straight right to piece
-    pushStraightSegment(path, -1, size);
-    pushStraightSegment(path, -1, ty);
-    pushStraightSegment(path, tx, ty);
-  } else if (side === 2) {
-    // Bottom road -> up right vertical gravel road -> straight left to piece
-    pushStraightSegment(path, size, size);
-    pushStraightSegment(path, size, ty);
-    pushStraightSegment(path, tx, ty);
-  } else {
-    // Bottom road -> up nearer vertical road -> across top gravel road -> straight down to piece
-    const viaLeft = home.x + 1 + (size + 1) + (tx + 1);
-    const viaRight = size - home.x + (size + 1) + (size - tx);
-    if (viaLeft <= viaRight) {
-      pushStraightSegment(path, -1, size);
-      pushStraightSegment(path, -1, -1);
-      pushStraightSegment(path, tx, -1);
-    } else {
-      pushStraightSegment(path, size, size);
-      pushStraightSegment(path, size, -1);
-      pushStraightSegment(path, tx, -1);
-    }
-    pushStraightSegment(path, tx, ty);
+  const { paddedWidth, approach, parent } = reach;
+  const path: Point[] = [];
+  let cur = approach[idx];
+  while (cur >= 0) {
+    const px = cur % paddedWidth;
+    const py = (cur - px) / paddedWidth;
+    path.push({ x: px - 1, y: py - 1 });
+    cur = parent[cur];
   }
-
+  path.reverse();
+  path.push({ x: target.x, y: target.y });
   return path;
 }
 
@@ -931,12 +922,58 @@ function snapshot(state: GameState): Snapshot {
   };
 }
 
+/**
+ * Places newly chosen block(s) into fixed holding-box indices without moving existing chosen tiles.
+ * Existing tiles only shuffle/compact left when a hitched pair (`incoming.length === 2`) is picked and
+ * the open holding boxes are split apart with no two adjacent empty boxes available.
+ */
+function placeIntoHoldingSlots(
+  existing: HoldingSlot[],
+  incoming: Omit<HoldingSlot, 'boxIndex'>[],
+  slotCapacity: number,
+): HoldingSlot[] {
+  const used = new Set(existing.map((slot) => slot.boxIndex));
+
+  if (incoming.length === 1) {
+    let freeBox = 0;
+    while (used.has(freeBox) && freeBox < slotCapacity) freeBox += 1;
+    return [...existing, { ...incoming[0], boxIndex: freeBox }];
+  }
+
+  if (incoming.length === 2) {
+    for (let box = 0; box <= slotCapacity - 2; box += 1) {
+      if (!used.has(box) && !used.has(box + 1)) {
+        return [
+          ...existing,
+          { ...incoming[0], boxIndex: box },
+          { ...incoming[1], boxIndex: box + 1 },
+        ];
+      }
+    }
+    // Open boxes are split apart: shuffle existing boxes left in visual order so the connected pair fits side-by-side.
+    const visualOrder = [...existing].sort((a, b) => a.boxIndex - b.boxIndex);
+    const nextBoxById = new Map(visualOrder.map((slot, idx) => [slot.id, idx]));
+    const compacted = existing.map((slot) => {
+      const nextBox = nextBoxById.get(slot.id) ?? slot.boxIndex;
+      return slot.boxIndex === nextBox ? slot : { ...slot, boxIndex: nextBox };
+    });
+    const base = compacted.length;
+    return [
+      ...compacted,
+      { ...incoming[0], boxIndex: base },
+      { ...incoming[1], boxIndex: base + 1 },
+    ];
+  }
+
+  return existing;
+}
+
 function selectBlock(state: GameState, column: number): GameState {
   const move = takeTopChoice(state.columns, column, state.slotCapacity, state.slots.length);
   if (!move) return state;
   const undoStack = [...state.undoStack, snapshot(state)].slice(-12);
   const keepLink = move.taken.length === 2 && Boolean(move.taken[0].linkId);
-  const added: HoldingSlot[] = move.taken.map((item) => ({
+  const added: Omit<HoldingSlot, 'boxIndex'>[] = move.taken.map((item) => ({
     ...item,
     isMystery: false,
     isLocked: false,
@@ -947,15 +984,15 @@ function selectBlock(state: GameState, column: number): GameState {
   return {
     ...state,
     columns: move.columns,
-    slots: [...state.slots, ...added],
+    slots: placeIntoHoldingSlots(state.slots, added, state.slotCapacity),
     undoStack,
     clockStarted: true,
   };
 }
 
-/** True when `slotIndex` still has undelivered tiles that aren't already riding home on returning tractors. */
-export function canPickUpSlot(state: GameState, slotIndex: number): boolean {
-  const slot = state.slots[slotIndex];
+/** True when the holding box at `boxIndex` has undelivered tiles not already riding home on returning tractors. */
+export function canPickUpSlot(state: GameState, boxIndex: number): boolean {
+  const slot = state.slots.find((item) => item.boxIndex === boxIndex);
   if (!slot) return false;
   const returning = state.collectors.filter((c) => c.slotId === slot.id && c.phase === 'returning').length;
   return slot.remainingCount - returning > 0;
@@ -1034,12 +1071,13 @@ function stripOrphanSlotHitches(slots: HoldingSlot[]): HoldingSlot[] {
   );
 }
 
-function pickUpSlot(state: GameState, slotIndex: number): GameState {
-  if (!canPickUpSlot(state, slotIndex)) return state;
-  const slot = state.slots[slotIndex];
+function pickUpSlot(state: GameState, boxIndex: number): GameState {
+  if (!canPickUpSlot(state, boxIndex)) return state;
+  const slot = state.slots.find((item) => item.boxIndex === boxIndex);
+  if (!slot) return state;
   const dual = levelHasDualBarns(activeLevel(state));
   const recalled = recallSlotToColumns(state.board, state.columns, state.collectors, slot, dual);
-  const slots = stripOrphanSlotHitches(state.slots.filter((_, idx) => idx !== slotIndex));
+  const slots = stripOrphanSlotHitches(state.slots.filter((item) => item.id !== slot.id));
   return {
     ...state,
     board: recalled.board,
@@ -1146,7 +1184,7 @@ function spawnTick(state: GameState): GameState {
     let bestDistance = Number.POSITIVE_INFINITY;
     board.forEach((row, r) =>
       row.forEach((tile, c) => {
-        if (tile.colorId !== slot.colorId || tile.state !== 'SOLID' || !tile.isAccessible) return;
+        if (tile.colorId !== slot.colorId || tile.state !== 'SOLID') return;
         const approach = bestApproach(reach, { x: c, y: r });
         if (approach >= 0 && reach.dist[approach] < bestDistance) {
           bestDistance = reach.dist[approach];

@@ -25,6 +25,7 @@ import highTrestle from './art/high-trestle.json';
 import pellaTulips from './art/pella-tulips.json';
 import stateCapitol from './art/state-capitol.json';
 import stateFair from './art/state-fair.json';
+import countySceneLibrary from './art/county-scenes.json';
 import pictureLibrary from './art/pictures.json';
 import levelTuning from './level-tuning.json';
 
@@ -141,6 +142,8 @@ const ROSEMAN = fromArt(
     b: '#3a7fdc',
     B: '#1f4c9e',
   },
+  { subject: 'Krdy', background: 'sgGc', char: 'O', color: '#3a2340' },
+  { char: 'F', color: '#8e5bd6' },
 );
 
 const OKOBOJI = fromArt(
@@ -236,19 +239,30 @@ const GOLDFINCH = fromArt(
 // Easy still deals a few boxes out of order, so every tap is a (gentle) decision. Untuned defaults; the
 // tuner picks the real values per level (see TUNING below).
 const easy = (seed: number): Difficulty => ({
-  tier: 'Easy', scramble: 2, scrambleRate: 0.25, traps: 1, layerSpan: 1, minBlock: 6, maxBlock: 30, mysteryRate: 0, columns: 5, seed,
+  tier: 'Easy', scramble: 2, scrambleRate: 0.3, traps: 2, layerSpan: 1, minBlock: 12, maxBlock: 36, mysteryRate: 0, columns: 4, seed,
 });
 const normal = (seed: number, traps = 10): Difficulty => ({
-  tier: 'Normal', scramble: 4, scrambleRate: 0.4, traps, layerSpan: 2, minBlock: 12, maxBlock: 70, mysteryRate: 0.12, columns: 5, seed,
+  tier: 'Normal', scramble: 5, scrambleRate: 0.55, traps, layerSpan: 2, minBlock: 9, maxBlock: 32, mysteryRate: 0.12, columns: 5, seed,
 });
 const hard = (seed: number, traps = 18): Difficulty => ({
-  tier: 'Hard', scramble: 4, scrambleRate: 0.4, traps, layerSpan: 2, minBlock: 12, maxBlock: 70, mysteryRate: 0.22, columns: 5, seed,
+  tier: 'Hard', scramble: 7, scrambleRate: 0.72, traps, layerSpan: 3, minBlock: 8, maxBlock: 32, mysteryRate: 0.22, columns: 5, seed,
+});
+const superHard = (seed: number, traps = 24): Difficulty => ({
+  tier: 'Super Hard', scramble: 9, scrambleRate: 0.85, traps, layerSpan: 3, minBlock: 7, maxBlock: 28, mysteryRate: 0.28, columns: 5, seed,
 });
 
 export interface ArtFile {
   rows: string[];
   legend: Record<string, string>;
 }
+
+interface CountySceneFile extends ArtFile {
+  subject: string;
+  background: string;
+}
+
+const COUNTY_SCENES = countySceneLibrary as Record<string, CountySceneFile>;
+type SceneId = keyof typeof countySceneLibrary;
 
 // Normal and Hard boards seal inner colors: cut-out silhouettes get a 1-tile dark contour,
 // while full-bleed 24x24 landmark paintings get a postcard border frame.
@@ -269,132 +283,151 @@ function board(art: ArtFile, sealed: boolean) {
 
 type LandmarkEntry = Omit<Level, 'id' | 'key' | 'chapter' | 'chapterStep' | 'postcard'>;
 
+const CAMPANILE_SCENE = COUNTY_SCENES['story-campanile'];
+const CAMPANILE = fromArt(
+  CAMPANILE_SCENE.rows,
+  CAMPANILE_SCENE.legend,
+  { subject: CAMPANILE_SCENE.subject, background: CAMPANILE_SCENE.background, char: 'O', color: CONTOUR_COLOR },
+  { char: 'F', color: FRAME_COLOR },
+);
+
 const LANDMARKS = {
   roseman: {
     name: 'Roseman Covered Bridge',
     location: 'Winterset',
     county: 'Madison County',
     history:
-      'Built in 1883, Roseman is one of Madison County’s six surviving covered bridges. Its red siding and timber roof became a favorite stop for generations of travelers.',
+      'Built in 1883 over the Middle River, Roseman is the most famous of Madison County’s six surviving covered bridges and the centerpiece of The Bridges of Madison County.',
     palette: ROSEMAN.palette,
     board: ROSEMAN.board,
     landmark: 'bridge',
     photo: 'postcards/roseman-bridge.jpg',
-    difficulty: normal(101),
-  },
-  gothic: {
-    name: 'American Gothic House',
-    location: 'Eldon',
-    county: 'Wapello County',
-    history:
-      "This little farmhouse with its pointed Gothic window inspired Grant Wood's famous 1930 painting American Gothic. Visitors still pose in front of it with a pitchfork.",
-    ...board(americanGothic, true),
-    photo: 'postcards/american-gothic.jpg',
-    difficulty: hard(102),
-  },
-  pig: {
-    name: 'Blue Ribbon Pig',
-    location: 'Iowa State Fair',
-    county: 'Polk County',
-    history:
-      'Iowa raises more hogs than any other state. Each summer farm families and young exhibitors show their animals at county fairs, hoping for a blue ribbon.',
-    ...board(blueRibbonPig, true),
-    photo: 'postcards/blue-ribbon-pig.jpg',
-    difficulty: hard(103),
-  },
-  okoboji: {
-    name: 'Arnolds Park & Lake Okoboji',
-    location: 'Arnolds Park',
-    county: 'Dickinson County',
-    history:
-      'The Iowa Great Lakes have drawn summer visitors for more than a century. Arnolds Park Amusement Park opened in 1889 on the shore of West Lake Okoboji.',
-    palette: OKOBOJI.palette,
-    board: OKOBOJI.board,
-    landmark: 'lake',
-    photo: 'postcards/lake-okoboji.jpg',
-    difficulty: hard(22),
-  },
-  pella: {
-    name: 'Tulip Time in Pella',
-    location: 'Pella',
-    county: 'Marion County',
-    history:
-      'Pella was founded by Dutch settlers in 1847. Every May, Tulip Time fills the town with hundreds of thousands of tulips, parades and wooden shoes.',
-    ...board(pellaTulips, true),
-    photo: 'postcards/pella-tulips.jpg',
-    difficulty: hard(105),
-  },
-  capitol: {
-    name: 'Iowa State Capitol',
-    location: 'Des Moines',
-    county: 'Polk County',
-    history:
-      'Completed in 1886, the Iowa State Capitol is crowned by a dome covered in 23-karat gold leaf. It is the only five-domed capitol in the United States.',
-    ...board(stateCapitol, true),
-    photo: 'postcards/state-capitol.jpg',
-    difficulty: normal(106, 14),
-  },
-  goldfinch: {
-    name: 'Prairie Goldfinch & Tall Corn',
-    location: 'Central Iowa',
-    county: 'Story County',
-    history:
-      'The American goldfinch became Iowa’s state bird in 1933. Look for its bright yellow summer plumage above the tall corn that shaped Iowa’s landscape and traditions.',
-    palette: GOLDFINCH.palette,
-    board: GOLDFINCH.board,
-    landmark: 'goldfinch',
-    photo: 'postcards/goldfinch-corn.jpg',
-    difficulty: hard(22),
+    difficulty: superHard(101, 24),
   },
   balloon: {
     name: 'National Balloon Classic',
     location: 'Indianola',
     county: 'Warren County',
     history:
-      'Since 1970, hot air balloon pilots have gathered in Indianola each summer. At sunset the field glows as dozens of balloons light up together.',
+      'Since 1970, more than a hundred hot air balloon pilots have gathered in Indianola each summer. At dusk, Nite Glow turns the Warren County sky into a lantern show.',
     ...board(balloonClassic, true),
     photo: 'postcards/balloon-classic.jpg',
-    difficulty: normal(2108, 6),
+    difficulty: superHard(2108, 24),
   },
-  fieldOfDreams: {
-    name: 'Field of Dreams',
-    location: 'Dyersville',
-    county: 'Dubuque County',
+  pella: {
+    name: 'Tulip Time in Pella',
+    location: 'Pella',
+    county: 'Marion County',
     history:
-      'The baseball diamond carved from a cornfield for the 1989 movie Field of Dreams still welcomes visitors. Major League Baseball played a game here in 2021.',
-    ...board(fieldOfDreams, true),
-    photo: 'postcards/field-of-dreams.jpg',
-    difficulty: hard(5109),
+      'Founded by Dutch immigrants in 1847, Pella celebrates Tulip Time every May with 300,000 blooming tulips, street scrubbers in klompen, and towering Dutch windmills.',
+    ...board(pellaTulips, true),
+    photo: 'postcards/pella-tulips.jpg',
+    difficulty: superHard(105, 26),
+  },
+  gothic: {
+    name: 'American Gothic House',
+    location: 'Eldon',
+    county: 'Wapello County',
+    history:
+      "Built in 1881 with a carpenter-Gothic upper window, this Eldon cottage caught Grant Wood's eye in 1930 and inspired American Gothic—one of the world's most recognizable paintings.",
+    ...board(americanGothic, true),
+    photo: 'postcards/american-gothic.jpg',
+    difficulty: superHard(102, 26),
+  },
+  capitol: {
+    name: 'Iowa State Capitol',
+    location: 'Des Moines',
+    county: 'Polk County',
+    history:
+      'Completed in 1886 atop a bluff overlooking downtown Des Moines, the Iowa State Capitol is crowned in 23-karat gold leaf and is the only five-domed capitol in America.',
+    ...board(stateCapitol, true),
+    photo: 'postcards/state-capitol.jpg',
+    difficulty: hard(106, 18),
+  },
+  pig: {
+    name: 'Blue Ribbon Swine Barn',
+    location: 'Iowa State Fairgrounds',
+    county: 'Polk County',
+    history:
+      'Each August at the historic Swine Barn in Des Moines, 4-H and FFA families from every corner of Iowa brush and show prized hogs for the coveted State Fair blue ribbon.',
+    ...board(blueRibbonPig, true),
+    photo: 'postcards/blue-ribbon-pig.jpg',
+    difficulty: hard(103, 20),
+  },
+  stateFair: {
+    name: 'Iowa State Fair Grandstand',
+    location: 'Des Moines',
+    county: 'Polk County',
+    history:
+      'Over a million visitors pack the Des Moines fairgrounds every August for the 600-pound Butter Cow, SkyGlider rides, Midway lights, and fireworks over the Grandstand.',
+    ...board(stateFair, true),
+    photo: 'postcards/state-fair.jpg',
+    difficulty: superHard(8112, 28),
+  },
+  goldfinch: {
+    name: 'Doolittle Prairie & Goldfinch',
+    location: 'Story City',
+    county: 'Story County',
+    history:
+      'Story County’s Doolittle Prairie State Preserve protects original pothole tallgrass prairie where Iowa’s state bird—the bright yellow American goldfinch—darts above summer coneflowers.',
+    palette: GOLDFINCH.palette,
+    board: GOLDFINCH.board,
+    landmark: 'goldfinch',
+    photo: 'postcards/goldfinch-corn.jpg',
+    difficulty: hard(22, 20),
+  },
+  campanile: {
+    name: 'ISU Campanile & Central Lawn',
+    location: 'Ames',
+    county: 'Story County',
+    history:
+      'Built in 1899 on Iowa State University’s central lawn in Ames, the 110-foot Campanile houses a 50-bell carillon whose chimes ring out across campus every quarter hour.',
+    palette: CAMPANILE.palette,
+    board: CAMPANILE.board,
+    photo: 'postcards/story-campanile.jpg',
+    difficulty: superHard(6110, 28),
   },
   highTrestle: {
     name: 'High Trestle Trail Bridge',
     location: 'Madrid',
     county: 'Boone County',
     history:
-      'This half-mile bridge stands 13 stories above the Des Moines River. At night, 41 steel frames glow blue, recalling the coal mines that once dotted the valley.',
+      'Soaring 13 stories above the Des Moines River valley near Madrid, 41 twisting steel cribs glow blue after sunset in tribute to Boone County’s coal-mining heritage.',
     ...board(highTrestle, true),
     photo: 'postcards/high-trestle.jpg',
-    difficulty: hard(110),
+    difficulty: superHard(110, 28),
+  },
+  okoboji: {
+    name: 'Arnolds Park & West Okoboji',
+    location: 'Arnolds Park',
+    county: 'Dickinson County',
+    history:
+      'Carved by glaciers 14,000 years ago, spring-fed West Lake Okoboji sparkles beside historic Arnolds Park Amusement Park, welcoming summer lakegoers since 1889.',
+    palette: OKOBOJI.palette,
+    board: OKOBOJI.board,
+    landmark: 'lake',
+    photo: 'postcards/lake-okoboji.jpg',
+    difficulty: superHard(22, 28),
   },
   effigy: {
-    name: 'Effigy Mounds',
+    name: 'Effigy Mounds National Monument',
     location: 'Harpers Ferry',
     county: 'Allamakee County',
     history:
-      'Native peoples built more than 200 earthen mounds here, some shaped like bears and birds, above the Mississippi River. Bald eagles soar over the bluffs.',
+      'High atop Allamakee County’s Driftless limestone bluffs above the Mississippi River, Woodland peoples shaped more than 200 sacred earthen mounds—including Marching Bears and Great Birds.',
     ...board(effigyMounds, true),
     photo: 'postcards/effigy-mounds.jpg',
-    difficulty: hard(111, 24),
+    difficulty: superHard(111, 28),
   },
-  stateFair: {
-    name: 'Iowa State Fair',
-    location: 'Des Moines',
-    county: 'Polk County',
+  fieldOfDreams: {
+    name: 'Field of Dreams Diamond',
+    location: 'Dyersville',
+    county: 'Dubuque County',
     history:
-      'Over a million people visit the Iowa State Fair each August for rides, food on a stick and the famous Butter Cow, sculpted from 600 pounds of butter.',
-    ...board(stateFair, true),
-    photo: 'postcards/state-fair.jpg',
-    difficulty: hard(8112),
+      'Carved out of the Lansing family cornfield outside Dyersville for the 1989 film Field of Dreams, this beloved ballfield still invites visitors to step out of the tall corn and play catch.',
+    ...board(fieldOfDreams, true),
+    photo: 'postcards/field-of-dreams.jpg',
+    difficulty: superHard(5109, 30),
   },
 } satisfies Record<string, LandmarkEntry>;
 
@@ -448,8 +481,8 @@ export function withBackground<T extends { board: number[][]; palette: Record<nu
   };
 }
 
-/** The first levels teach the controls: no outline, and they may be won by tapping freely. */
-export const TUTORIAL_LEVELS = 3;
+/** The first 2 levels teach the controls: open perimeter, no outline, and gentle block ordering. */
+export const TUTORIAL_LEVELS = 2;
 
 function tunedKnobs(tuned: Tuning | undefined): Partial<Difficulty> {
   if (!tuned) return {};
@@ -465,8 +498,9 @@ function tunedKnobs(tuned: Tuning | undefined): Partial<Difficulty> {
 
 function preset(tier: Tier, seed: number, traps?: number): Difficulty {
   if (tier === 'Easy') return easy(seed);
-  if (tier === 'Normal') return normal(seed, traps ?? 6);
-  return hard(seed, traps ?? 12);
+  if (tier === 'Normal') return normal(seed, traps ?? 8);
+  if (tier === 'Super Hard') return superHard(seed, traps ?? 24);
+  return hard(seed, traps ?? 16);
 }
 
 function hashKey(key: string): number {
@@ -475,14 +509,28 @@ function hashKey(key: string): number {
   return (hash >>> 0) % 100000;
 }
 
-type Step =
-  | { picture: PictureId; size: BoardSize; tier: Tier; mirror?: boolean }
-  | { landmark: keyof typeof LANDMARKS };
+interface CountyStopStep {
+  scene: SceneId;
+  tier: Tier;
+  name: string;
+  location: string;
+  history: string;
+  photo: string;
+}
 
-const p = (picture: PictureId, size: BoardSize, tier: Tier, mirror = false): Step => ({ picture, size, tier, mirror });
+type Step = CountyStopStep | { landmark: keyof typeof LANDMARKS };
+
+const stop = (
+  scene: SceneId,
+  tier: Tier,
+  name: string,
+  location: string,
+  history: string,
+  photo = `postcards/${scene}.jpg`,
+): CountyStopStep => ({ scene, tier, name, location, history, photo });
 const finale = (landmark: keyof typeof LANDMARKS): Step => ({ landmark });
 
-/* ---------- the road trip: one chapter per county ---------- */
+/* ---------- the road trip: 10 counties × 10 authentic local stops (Easy -> Normal -> Hard -> Super Hard) ---------- */
 
 interface ChapterDef {
   county: string;
@@ -493,97 +541,765 @@ interface ChapterDef {
 
 const CHAPTER_DEFS: ChapterDef[] = [
   {
-    county: 'Madison County', seat: 'Winterset', slug: 'madison',
-    steps: [p('corn', 12, 'Easy'), p('barn', 12, 'Easy'), p('tractor', 14, 'Easy'), p('covered-bridge', 14, 'Easy'), p('rose', 16, 'Easy'), finale('roseman')],
-  },
-  {
-    county: 'Warren County', seat: 'Indianola', slug: 'warren',
-    steps: [p('hen', 14, 'Easy'), p('pie', 14, 'Normal'), p('water-tower', 16, 'Normal'), p('cow', 16, 'Normal'), p('pickup', 16, 'Normal'), finale('balloon')],
-  },
-  {
-    county: 'Marion County', seat: 'Knoxville', slug: 'marion',
-    steps: [p('tulip', 20, 'Normal'), p('morel', 16, 'Normal'), p('windmill', 16, 'Normal'), p('sheep', 16, 'Normal'), p('bicycle', 20, 'Normal', true), p('strawberry', 16, 'Normal'), finale('pella')],
-  },
-  {
-    county: 'Wapello County', seat: 'Ottumwa', slug: 'wapello',
-    steps: [p('pumpkin', 20, 'Normal'), p('pig', 16, 'Normal'), p('maid-rite', 16, 'Normal'), p('wagon', 16, 'Hard'), p('breakfast-pizza', 16, 'Normal'), p('hay-bales', 16, 'Normal'), finale('gothic')],
-  },
-  {
-    county: 'Polk County', seat: 'Des Moines', slug: 'polk',
+    county: 'Madison County',
+    seat: 'Winterset',
+    slug: 'madison',
     steps: [
-      p('tenderloin', 16, 'Normal'), p('ribbon', 16, 'Normal'), p('popcorn', 16, 'Normal'), finale('capitol'),
-      p('ice-cream', 16, 'Normal'), p('cow', 20, 'Normal', true), finale('pig'),
-      p('corn-dog', 20, 'Normal'), p('butter-cow', 20, 'Hard'), finale('stateFair'),
+      stop(
+        'madison-cutler-bridge',
+        'Easy',
+        'Cutler-Donahoe Covered Bridge',
+        'Winterset City Park',
+        'Built in 1870 over the North River and moved to Winterset City Park in 1979, Cutler-Donahoe greets visitors beneath towering park oaks.',
+      ),
+      stop(
+        'madison-delicious-apple',
+        'Easy',
+        'Birthplace of the Red Delicious',
+        'Peru',
+        'In 1872, Quaker orchardist Jesse Hiatt discovered a sweet, striped volunteer seedling in his Madison County orchard near Peru—the original Red Delicious apple.',
+      ),
+      stop(
+        'madison-courthouse',
+        'Normal',
+        'Madison County Limestone Courthouse',
+        'Winterset Square',
+        'Quarried from local Winterset limestone in 1876, this stately domed courthouse anchors the historic town square and lively autumn Covered Bridge Festival.',
+      ),
+      stop(
+        'madison-hogback-bridge',
+        'Normal',
+        'Hogback Covered Bridge',
+        'North River Valley',
+        'Built in 1884 by Benton Jones, Hogback Covered Bridge still stands on its original valley site, named for the steep limestone ridge rising beside it.',
+        'postcards/pic-covered-bridge.jpg',
+      ),
+      stop(
+        'madison-john-wayne',
+        'Normal',
+        'John Wayne Birthplace Cottage',
+        'Winterset',
+        'Screen legend Marion Robert Morrison—known to the world as John Wayne—was born in this modest four-room Winterset clapboard house in May 1907.',
+      ),
+      stop(
+        'madison-quilt-museum',
+        'Normal',
+        'Iowa Quilt Museum',
+        'Winterset Square',
+        'Housed in an 1890s department store on the courthouse square, the Iowa Quilt Museum celebrates American patchwork artistry and heartland quilting traditions.',
+      ),
+      stop(
+        'madison-holliwell-bridge',
+        'Hard',
+        'Holliwell Covered Bridge',
+        'Middle River',
+        'At 122 feet, Holliwell is the longest of Madison County’s historic covered bridges, arching gracefully over the Middle River southeast of Winterset since 1880.',
+      ),
+      stop(
+        'madison-pammel-park',
+        'Hard',
+        'Harmon Tunnel at Pammel Park',
+        'Winterset',
+        'Dug by hand in 1858 to power a frontier sawmill and widened for automobiles in 1925, Pammel State Park’s limestone ridge tunnel is Iowa’s only highway tunnel.',
+      ),
+      stop(
+        'madison-clark-tower',
+        'Hard',
+        'Clark Tower Castle Overlook',
+        'Winterset City Park',
+        'Erected in 1926 from native limestone blocks to honor Madison County’s pioneer settlers, this crenellated castle tower looks out across the wooded Middle River valley.',
+      ),
+      finale('roseman'),
     ],
   },
   {
-    county: 'Story County', seat: 'Nevada', slug: 'story',
-    steps: [p('wind-turbine', 20, 'Normal'), p('monarch', 16, 'Normal'), p('barn-quilt', 20, 'Normal'), p('tractor', 20, 'Hard', true), p('bicycle', 20, 'Normal'), p('rose', 20, 'Hard'), finale('goldfinch')],
+    county: 'Warren County',
+    seat: 'Indianola',
+    slug: 'warren',
+    steps: [
+      stop(
+        'warren-ahquabi-lodge',
+        'Easy',
+        'Lake Ahquabi CCC Stone Lodge',
+        'Indianola',
+        'Civilian Conservation Corps crews hand-built Lake Ahquabi State Park’s rustic sandstone lodge and shoreline trails in the 1930s—named for the Sauk and Meskwaki word for “resting place.”',
+      ),
+      stop(
+        'warren-simpson-maples',
+        'Easy',
+        'Simpson College Red Maples',
+        'Indianola',
+        'Founded in 1860, Simpson College is famous across Warren County for its blazing scarlet autumn maples, red-brick chapel spire, and agricultural scientist George Washington Carver’s studies.',
+      ),
+      stop(
+        'warren-buxton-park',
+        'Normal',
+        'Buxton Park Arboretum',
+        'Indianola',
+        'Just blocks north of the Indianola square, Buxton Park Arboretum bursts with formal perennial beds, ornamental pergolas, and Victorian garden walkways.',
+      ),
+      stop(
+        'warren-summerset-trail',
+        'Normal',
+        'Summerset Rail-Trail & Banner Lakes',
+        'Carlisle to Indianola',
+        'Following an old Rock Island railbed for 11 scenic miles, the Summerset Trail crosses wetland marshes and former strip-mine lakes reborn as Banner Lakes State Park.',
+      ),
+      stop(
+        'warren-annett-prairie',
+        'Normal',
+        'Annett Nature Center Boardwalk',
+        'South of Indianola',
+        'Warren County Conservation’s Annett Nature Center winds across restored tallgrass prairie, monarch milkweed meadows, and a quiet glacial pond boardwalk.',
+      ),
+      stop(
+        'warren-summerset-winery',
+        'Normal',
+        'Summerset Hills Vineyard',
+        'Banner Hills',
+        'Tucked into rolling river bluffs between Indianola and Carlisle, cold-hardy Iowa grapevines ripen in late-summer sunshine overlooking the Summerset bike trail.',
+      ),
+      stop(
+        'warren-coal-creek',
+        'Hard',
+        'Owens Covered Bridge',
+        'Carlisle',
+        'Built in 1887 across the North River and preserved beside Lake Easter and Warren County’s Coal Creek valley, this timber truss recalls the county’s 19th-century wagon roads.',
+      ),
+      stop(
+        'warren-cumming-trail',
+        'Hard',
+        'Cumming Trailhead & St. Patrick’s',
+        'Cumming',
+        'On Warren County’s northwestern edge along the Great Western Trail, tiny Cumming draws hundreds of cyclists each weekend past its 1868 Irish country parish.',
+      ),
+      stop(
+        'warren-metro-opera',
+        'Hard',
+        'Des Moines Metro Opera Curtain Call',
+        'Indianola',
+        'Every summer since 1973, world-class opera singers fill Indianola’s intimate Blank Performing Arts Center, making Warren County an unexpected summertime opera capital.',
+      ),
+      finale('balloon'),
+    ],
   },
   {
-    county: 'Boone County', seat: 'Boone', slug: 'boone',
-    steps: [p('train', 16, 'Normal'), p('snowman', 16, 'Normal'), p('eagle', 20, 'Normal'), p('pickup', 20, 'Hard', true), p('water-tower', 20, 'Normal'), p('apple', 20, 'Hard'), finale('highTrestle')],
+    county: 'Marion County',
+    seat: 'Knoxville',
+    slug: 'marion',
+    steps: [
+      stop(
+        'marion-molengracht',
+        'Easy',
+        'Molengracht Dutch Canal',
+        'Pella',
+        'Modeled after a 19th-century canal square in the Netherlands, Pella’s brick-lined Molengracht features a working drawbridge and Dutch gable storefronts.',
+      ),
+      stop(
+        'marion-dutch-bakery',
+        'Easy',
+        'Franklin Street Dutch Bakery',
+        'Pella',
+        'Warm almond-filled S-shaped Dutch letters have been baked along Pella’s Franklin Street for generations, flaky with puff pastry and dusted in sugar.',
+      ),
+      stop(
+        'marion-vermeer-mill',
+        'Normal',
+        'Vermeer Windmill',
+        'Pella Historical Village',
+        'Crafted in the Netherlands and reassembled in Pella in 2002, the 124-foot Vermeer Mill is the tallest working Dutch grain windmill in North America.',
+        'postcards/pic-windmill.jpg',
+      ),
+      stop(
+        'marion-red-rock-bridge',
+        'Normal',
+        'Mile-Long Bridge on Lake Red Rock',
+        'Knoxville & Pella',
+        'Spanning Iowa’s largest lake, the Mile-Long Highway 14 bridge carries travelers high above white-capped water and red sandstone bluffs along the Des Moines River.',
+      ),
+      stop(
+        'marion-cordova-tower',
+        'Normal',
+        'Cordova Park Observation Tower',
+        'Otley',
+        'Converted from a standpipe water tank into a 106-foot viewing tower, Cordova Park climbs 170 steps to sweeping 360-degree views of Lake Red Rock.',
+      ),
+      stop(
+        'marion-klokkenspel',
+        'Normal',
+        'Pella Klokkenspel Courtyard',
+        'Pella',
+        'Four times a day in downtown Pella, 147 carillon bells chime as eight four-foot mechanical figures parade beneath brick Dutch arches to tell the town’s founding story.',
+      ),
+      stop(
+        'marion-pelicans',
+        'Hard',
+        'White Pelicans Below Red Rock Dam',
+        'Howell Station',
+        'Each spring and autumn, thousands of dazzling American white pelicans pause below Marion County’s Red Rock Dam spillways along the Mississippi flyway.',
+      ),
+      stop(
+        'marion-horns-ferry',
+        'Hard',
+        'Horn’s Ferry Historic Truss Bridge',
+        'Howell Station',
+        'Saved and preserved below Lake Red Rock’s dam, this century-old steel Parker truss bridge marks a historic Des Moines River ferry crossing.',
+      ),
+      stop(
+        'marion-knoxville-sprint',
+        'Hard',
+        'Knoxville Raceway Sprint Cars',
+        'Knoxville',
+        'Known worldwide as the Sprint Car Capital of the World, Knoxville’s legendary half-mile black-dirt oval roars every August during the Knoxville Nationals.',
+      ),
+      finale('pella'),
+    ],
   },
   {
-    county: 'Dickinson County', seat: 'Spirit Lake', slug: 'dickinson',
-    steps: [p('walleye', 16, 'Normal'), p('ice-cream', 20, 'Normal'), p('breakfast-pizza', 20, 'Normal', true), p('strawberry', 20, 'Hard'), p('balloon', 20, 'Normal'), p('monarch', 20, 'Hard'), finale('okoboji')],
+    county: 'Wapello County',
+    seat: 'Ottumwa',
+    slug: 'wapello',
+    steps: [
+      stop(
+        'wapello-canteen-alley',
+        'Easy',
+        'Canteen Lunch in the Alley',
+        'Downtown Ottumwa',
+        'Tucked into an Ottumwa parking-garage alley since 1927, this tiny 16-stool horseshoe counter serves steamed loose-meat sandwiches and homemade pie.',
+      ),
+      stop(
+        'wapello-chief-park',
+        'Easy',
+        'Wapello County Courthouse & Oaks',
+        'Ottumwa',
+        'Named in honor of Meskwaki leader Chief Wapello, the county seat rises in sandstone grandeur along the wooded bluffs of the Des Moines River.',
+      ),
+      stop(
+        'wapello-jefferson-viaduct',
+        'Normal',
+        'Jefferson Street River Viaduct',
+        'Ottumwa',
+        'Ottumwa sits astride the broad Des Moines River, where arched riverfront bridges link the north and south halves of the Bridge View city.',
+      ),
+      stop(
+        'wapello-ottumwa-lagoon',
+        'Normal',
+        'Greater Ottumwa Park Lagoons',
+        'Ottumwa',
+        'Spread across 340 riverbend acres in the heart of Ottumwa, shaded park lagoons welcome paddlers, anglers, and migrating trumpeter swans.',
+      ),
+      stop(
+        'wapello-mars-hill',
+        'Normal',
+        'Mars Hill Log Church',
+        'Floris',
+        'Built from hand-hewn white oak logs with dovetail corners in 1856, Mars Hill in rural Wapello County is one of the oldest surviving log churches in the United States.',
+      ),
+      stop(
+        'wapello-antique-biplane',
+        'Normal',
+        'Antique Airfield Fly-In',
+        'Blakesburg',
+        'On grass runways outside Blakesburg in western Wapello County, the Antique Airplane Association gathers vintage fabric-wing biplanes from across America.',
+      ),
+      stop(
+        'wapello-burlington-depot',
+        'Hard',
+        'Ottumwa Burlington Union Depot',
+        'Ottumwa Riverfront',
+        'Amtrak’s California Zephyr still pauses at Ottumwa’s historic brick railroad station, home to the Wapello County Historical Museum along the river tracks.',
+      ),
+      stop(
+        'wapello-twin-galaxies',
+        'Hard',
+        'Video Game Capital of the World',
+        'Downtown Ottumwa',
+        'In 1982, Ottumwa’s Twin Galaxies arcade put Wapello County on the pop-culture map as the official scoreboard and capital of classic arcade gaming.',
+      ),
+      stop(
+        'wapello-eldon-depot',
+        'Hard',
+        'Eldon Rock Island Rail Depot',
+        'Eldon',
+        'Long before Grant Wood painted a nearby cottage, Eldon bustled as a major Rock Island Line division point with roundhouses and brick storefronts.',
+      ),
+      finale('gothic'),
+    ],
   },
   {
-    county: 'Allamakee County', seat: 'Waukon', slug: 'allamakee',
-    steps: [p('eagle', 16, 'Normal', true), p('riverboat', 20, 'Normal'), p('morel', 20, 'Normal', true), p('walleye', 20, 'Hard', true), p('snowman', 20, 'Normal'), p('hay-bales', 20, 'Hard'), finale('effigy')],
+    county: 'Polk County',
+    seat: 'Des Moines',
+    slug: 'polk',
+    steps: [
+      stop(
+        'polk-sculpture-park',
+        'Easy',
+        'Pappajohn Sculpture Park',
+        'Western Gateway, Des Moines',
+        'More than two dozen monumental sculptures—led by Jaume Plensa’s airy white Nomade—anchor a 4.4-acre green commons on the edge of downtown Des Moines.',
+      ),
+      stop(
+        'polk-grays-lake',
+        'Easy',
+        'Gray’s Lake Sunset Bridge',
+        'Des Moines',
+        'Runners, cyclists, and paddleboarders circle Gray’s Lake along a two-mile shoreline path whose curving pedestrian bridge glows softly at twilight.',
+      ),
+      stop(
+        'polk-women-bridge',
+        'Normal',
+        'Iowa Women of Achievement Bridge',
+        'Principal Riverwalk',
+        'Twin white steel arches sweep over the Des Moines River downtown, uniting the East Village and Civic Center along the Principal Riverwalk.',
+      ),
+      stop(
+        'polk-botanical-dome',
+        'Normal',
+        'Greater Des Moines Botanical Dome',
+        'Des Moines Riverbank',
+        'Opened in 1979 beside the Des Moines River, this gleaming geodesic conservatory shelters palms, orchids, and desert cacti through frosty Iowa winters.',
+      ),
+      stop(
+        'polk-farmers-market',
+        'Normal',
+        'Downtown Des Moines Farmers’ Market',
+        'Historic Court District',
+        'Saturday mornings from May through October transform Court Avenue into a nine-block harvest festival of sweet corn, flowers, honey, and fresh pastries.',
+      ),
+      stop(
+        'polk-salisbury-house',
+        'Normal',
+        'Salisbury House & Woodland Gardens',
+        'South of Grand, Des Moines',
+        'Built in the 1920s with centuries-old English oak beams and flint, Salisbury House nestles into ten wooded acres in historic Des Moines.',
+      ),
+      stop(
+        'polk-living-history',
+        'Hard',
+        'Living History Farms Walnut Hill',
+        'Urbandale',
+        'Spanning 500 acres on Polk County’s western edge, Living History Farms traces 300 years of Iowa farm life—from Ioway earth lodges to an 1876 frontier town.',
+      ),
+      finale('capitol'),
+      finale('pig'),
+      finale('stateFair'),
+    ],
   },
   {
-    county: 'Dubuque County', seat: 'Dubuque', slug: 'dubuque',
-    steps: [p('baseball', 16, 'Normal'), p('riverboat', 20, 'Hard', true), p('barn-quilt', 20, 'Normal', true), p('maid-rite', 20, 'Hard', true), p('wagon', 20, 'Normal', true), p('goldfinch', 20, 'Hard'), finale('fieldOfDreams')],
+    county: 'Story County',
+    seat: 'Nevada',
+    slug: 'story',
+    steps: [
+      stop(
+        'story-ada-hayden',
+        'Easy',
+        'Ada Hayden Heritage Park',
+        'North Ames',
+        'Named for pioneering Iowa State botanist Dr. Ada Hayden, this spring-clear former limestone quarry lake mirrors prairie restorations on the north edge of Ames.',
+      ),
+      stop(
+        'story-carousel',
+        'Easy',
+        'Story City Antique Carousel',
+        'Story City',
+        'Hand-carved in 1913 with 26 wooden horses, chickens, pigs, and dogs, Story City’s lovingly restored carousel still spins to a Wurlitzer band organ.',
+      ),
+      stop(
+        'story-reiman-gardens',
+        'Normal',
+        'Reiman Gardens Butterfly Wing',
+        'Ames',
+        'Seventeen acres of botanical gardens at the south gateway to Ames surround a glass conservatory shaped like a giant butterfly in flight.',
+      ),
+      stop(
+        'story-octagon-main',
+        'Normal',
+        'Octagon Center & Ames Main Street',
+        'Downtown Ames',
+        'Vibrant public murals, independent bookshops, and community art galleries line downtown Ames’ historic brick Main Street Cultural District.',
+      ),
+      stop(
+        'story-skunk-greenbelt',
+        'Normal',
+        'South Skunk River Greenbelt',
+        'Story City to Ames',
+        'Wooded oxbows, sandbars, and limestone riffles wind southward through Story County along the scenic South Skunk River water and bike trail.',
+      ),
+      stop(
+        'story-lincoln-highway',
+        'Normal',
+        'Historic Lincoln Highway Pillars',
+        'Nevada & Colo',
+        'America’s first coast-to-coast paved highway—the 1913 Lincoln Highway—cuts straight across Story County past vintage motor courts and brick markers in Nevada and Colo.',
+      ),
+      stop(
+        'story-jack-trice',
+        'Hard',
+        'Jack Trice Stadium Autumn Kickoff',
+        'Ames',
+        'Cardinal and gold pack Ames on crisp fall Saturdays at Jack Trice Stadium—the only FBS stadium in the nation named in honor of a Black collegiate athlete.',
+      ),
+      stop(
+        'story-wind-harvest',
+        'Hard',
+        'Story County Wind Harvest',
+        'Zearing & McCallsburg',
+        'Across northern Story County’s open glacial plains, rows of towering wind turbines turn prairie breezes into clean electricity above corn and soybean fields.',
+        'postcards/pic-wind-turbine.jpg',
+      ),
+      finale('goldfinch'),
+      finale('campanile'),
+    ],
+  },
+  {
+    county: 'Boone County',
+    seat: 'Boone',
+    slug: 'boone',
+    steps: [
+      stop(
+        'boone-ledges-bridge',
+        'Easy',
+        'Ledges State Park Canyon Road',
+        'South of Boone',
+        'Dedicated in 1924 as one of Iowa’s earliest state parks, Ledges winds through 100-foot Pennsylvanian sandstone cliffs and splash-through Pea’s Creek stone bridges.',
+      ),
+      stop(
+        'boone-arboretum',
+        'Easy',
+        'Iowa Arboretum & Gardens',
+        'Madrid',
+        'Overlooking wooded ravines near Madrid, the Iowa Arboretum showcases hundreds of native oak, hickory, and flowering crabapple varieties.',
+      ),
+      stop(
+        'boone-mamie-birthplace',
+        'Normal',
+        'Mamie Doud Eisenhower Birthplace',
+        'Boone',
+        'Future First Lady Mamie Geneva Doud was born in this cheerful Victorian frame home on Carroll Street in Boone in November 1896.',
+      ),
+      stop(
+        'boone-seven-oaks',
+        'Normal',
+        'Seven Oaks River Bluff Slopes',
+        'Des Moines River Valley',
+        'Steep wooded river bluffs west of Boone transform into powdery ski and snow-tubing runs in winter and mountain-bike singletrack in summer.',
+      ),
+      stop(
+        'boone-madrid-coal',
+        'Normal',
+        'Madrid Coal Mining Heritage',
+        'Madrid',
+        'From the 1870s through the 1940s, Swedish and Italian immigrant miners worked deep coal seams beneath Madrid, Slater, and Fraser along the river valley.',
+      ),
+      stop(
+        'boone-apple-bluffs',
+        'Normal',
+        'Cider & Apple Bluffs Overlook',
+        'Ogden & Boone',
+        'Each October along the Des Moines River ridges, Boone County orchards press sweet apple cider beside rows of pumpkins and golden hickories.',
+      ),
+      stop(
+        'boone-steam-train',
+        'Hard',
+        'Boone & Scenic Valley Steam Train',
+        'Fraser Valley',
+        'Billowing white steam, Excursion Locomotive JS 8419 rumbles out of Boone across the 156-foot-tall Bass Point Creek High Bridge.',
+        'postcards/pic-train.jpg',
+      ),
+      stop(
+        'boone-wagon-wheel',
+        'Hard',
+        ' Historic Wagon Wheel Bridge',
+        'Ogden River Bottoms',
+        'Spanning the Des Moines River southwest of Boone, this rare pinned-steel truss bridge carried farm wagons between valley homesteads for decades.',
+      ),
+      stop(
+        'boone-kate-shelley',
+        'Hard',
+        'Kate Shelley High Bridge',
+        'Moingona & Boone',
+        'Named for 15-year-old Kate Shelley—who crawled across a storm-lashed trestle in 1881 to save a midnight passenger train—this double-track viaduct towers 190 feet high.',
+      ),
+      finale('highTrestle'),
+    ],
+  },
+  {
+    county: 'Dickinson County',
+    seat: 'Spirit Lake',
+    slug: 'dickinson',
+    steps: [
+      stop(
+        'dickinson-gull-point',
+        'Easy',
+        'Gull Point Lighthouse & Shore',
+        'Wahpeton',
+        'Jutting into the deep sapphire water of West Okoboji on a boulder-strewn peninsula, Gull Point State Park anchors a beloved CCC stone lodge and harbor light.',
+      ),
+      stop(
+        'dickinson-okoboji-sails',
+        'Easy',
+        'West Okoboji Saturday Regatta',
+        'Okoboji',
+        'Every summer weekend since the 1890s, white scows and sailboats catch steady prairie winds across spring-fed West Lake Okoboji.',
+      ),
+      stop(
+        'dickinson-fish-hatchery',
+        'Normal',
+        'Spirit Lake Fish Hatchery',
+        'Orleans',
+        'Positioned on the narrow isthmus between Big Spirit Lake and East Okoboji, the state hatchery raises millions of prized Iowa walleye and muskie each spring.',
+        'postcards/pic-walleye.jpg',
+      ),
+      stop(
+        'dickinson-silver-fen',
+        'Normal',
+        'Silver Lake Fen Preserve',
+        'Lake Park',
+        'Fed by mineral-rich cold groundwater on Dickinson County’s western edge, Silver Lake Fen shelters rare orchids and wetland butterflies found almost nowhere else in Iowa.',
+      ),
+      stop(
+        'dickinson-gardner-cabin',
+        'Normal',
+        'Historic Pioneer Log Cabin',
+        'Arnolds Park',
+        'Built from lakeside oak logs in 1856 near Pillsbury Point, one of Iowa’s earliest preserved frontier cabins stands beneath centuries-old burr oaks.',
+      ),
+      stop(
+        'dickinson-queen-ii',
+        'Normal',
+        'Excursion Steamer on the Bay',
+        'Arnolds Park Pier',
+        'Open-air excursion boats have cruised from the Arnolds Park pier past lakeside cottages and wooded points since the original steamboat Queen launched in 1884.',
+      ),
+      stop(
+        'dickinson-spine-trail',
+        'Hard',
+        'Dickinson County Spine Trail',
+        'Milford to Spirit Lake',
+        'Running 16 miles right up the heart of the Iowa Great Lakes, the paved Spine Trail threads across causeways, prairies, and sparkling bays.',
+      ),
+      stop(
+        'dickinson-winter-games',
+        'Hard',
+        'University of Okoboji Winter Games',
+        'Smith’s Bay',
+        'Every January for nearly half a century, Dickinson County celebrates winter right out on the thick lake ice with broomball, polar plunges, and fireworks.',
+      ),
+      stop(
+        'dickinson-legend-coaster',
+        'Hard',
+        'The Legend Wooden Roller Coaster',
+        'Arnolds Park',
+        'Built in 1927 right along the West Okoboji shoreline, The Legend is one of the 15 oldest operating wooden roller coasters in the United States.',
+      ),
+      finale('okoboji'),
+    ],
+  },
+  {
+    county: 'Allamakee County',
+    seat: 'Waukon',
+    slug: 'allamakee',
+    steps: [
+      stop(
+        'allamakee-painted-rock',
+        'Easy',
+        'Yellow River State Forest Bluffs',
+        'Harpers Ferry',
+        'Untouched by the last Ice Age glaciers, Allamakee County’s Driftless Area rises in 400-foot sheer limestone palisades and autumn hardwood ridges.',
+      ),
+      stop(
+        'allamakee-trout-creek',
+        'Easy',
+        'French Creek Coldwater Trout',
+        'Lansing',
+        'Icy spring water bubbling directly from fractured limestone cliffs keeps Allamakee County’s clear Driftless creeks cold enough for wild brook and brown trout.',
+      ),
+      stop(
+        'allamakee-stone-church',
+        'Normal',
+        'Driftless Limestone Country Church',
+        'Waterville',
+        'Norwegian and Irish pioneers quarried golden dolomite right from Allamakee ridges in the 1860s to build white-spired country churches across Paint Creek valley.',
+      ),
+      stop(
+        'allamakee-waukon-dairy',
+        'Normal',
+        'Waukon Barn Quilt & Dairy Ridges',
+        'Waukon',
+        'Winding ridge-top roads around the county seat of Waukon reveal painted geometric barn quilts overlooking contoured Driftless dairy pastures.',
+      ),
+      stop(
+        'allamakee-lock-dam-9',
+        'Normal',
+        'Bald Eagles at Lock & Dam No. 9',
+        'Harpers Ferry',
+        'Open churning water below Lock & Dam No. 9 draws dozens of wintering bald eagles to perch in cottonwoods along the Upper Mississippi River refuge.',
+      ),
+      stop(
+        'allamakee-postville',
+        'Normal',
+        'Lansing Riverfront Main Street',
+        'Lansing',
+        'Pressed snugly between towering limestone bluffs and the Mississippi River channel, Lansing’s 19th-century brick Main Street feels like an alpine river village.',
+      ),
+      stop(
+        'allamakee-paddlewheeler',
+        'Hard',
+        'Upper Mississippi Sternwheeler',
+        'New Albin & Lansing',
+        'At Iowa’s northeasternmost corner, red-wheeled riverboats thread past forested backwater sloughs where Iowa, Wisconsin, and Minnesota meet.',
+        'postcards/pic-riverboat.jpg',
+      ),
+      stop(
+        'allamakee-mount-hosmer',
+        'Hard',
+        'Mount Hosmer Three-State Overlook',
+        'Lansing',
+        'Named after Harriet Hosmer—who won a footrace to the summit during an 1851 steamboat stopover—Mount Hosmer rises 450 feet straight above Lansing and the Mississippi.',
+      ),
+      stop(
+        'allamakee-black-hawk',
+        'Hard',
+        'Black Hawk Cantilever Bridge',
+        'Lansing',
+        'Opened in 1931 between sheer river bluffs and island sloughs, Lansing’s dramatic steel cantilever truss has long been one of the Upper Mississippi’s most memorable crossings.',
+      ),
+      finale('effigy'),
+    ],
+  },
+  {
+    county: 'Dubuque County',
+    seat: 'Dubuque',
+    slug: 'dubuque',
+    steps: [
+      stop(
+        'dubuque-mines-spain',
+        'Easy',
+        'Julien Dubuque Monument',
+        'Mines of Spain',
+        'Built like a medieval limestone watchtower in 1897, this circular monument crowns a sheer bluff where Catfish Creek meets the Mississippi River.',
+      ),
+      stop(
+        'dubuque-eagle-point',
+        'Easy',
+        'Eagle Point Park Pavilions',
+        'Dubuque',
+        'Designed in Prairie School stonework during the 1930s by Alfred Caldwell, Eagle Point Park’s ledges gaze across Lock & Dam No. 11 into three states.',
+      ),
+      stop(
+        'dubuque-shot-tower',
+        'Normal',
+        'Dubuque Riverfront Shot Tower',
+        'Port of Dubuque',
+        'Erected in 1856 when Dubuque led the world in lead mining, this nine-story brick tower formed lead shot by dropping molten droplets into a water well below.',
+      ),
+      stop(
+        'dubuque-crystal-cave',
+        'Normal',
+        'Crystal Lake Cave Stalactites',
+        'South of Dubuque',
+        'Discovered by lead miners in 1868 beneath Dubuque County’s hills, winding underground passages glisten with delicate stalactites and travertine formations.',
+      ),
+      stop(
+        'dubuque-balltown-ridge',
+        'Normal',
+        'Balltown Heritage Ridge Overlook',
+        'Balltown',
+        'Perched atop one of Iowa’s highest Mississippi River ridges northwest of Dubuque, tiny Balltown is famous for panoramic valley vistas and country supper-club hospitality.',
+      ),
+      stop(
+        'dubuque-farm-toys',
+        'Normal',
+        'National Farm Toy Capital',
+        'Dyersville',
+        'Since Fred Ertl began casting miniature metal tractors in Dyersville in 1945, western Dubuque County has been celebrated worldwide as the Farm Toy Capital of the World.',
+      ),
+      stop(
+        'dubuque-courthouse-dome',
+        'Hard',
+        'Gold-Domed Dubuque Courthouse',
+        'Downtown Dubuque',
+        'Completed in 1893 in Beaux-Arts splendor, the Dubuque County Courthouse lifts a 190-foot gilded bronze dome and Lady Justice statue over Iowa’s oldest city.',
+      ),
+      stop(
+        'dubuque-basilica',
+        'Hard',
+        'Basilica of St. Francis Xavier',
+        'Dyersville',
+        'Twin 212-foot Gothic Revival spires rise unexpectedly above the Dyersville countryside at one of the few rural minor basilicas in the United States.',
+      ),
+      stop(
+        'dubuque-fenelon-elevator',
+        'Hard',
+        'Fenelon Place Fourth Street Elevator',
+        'Dubuque Bluff',
+        'Described as the world’s shortest, steepest scenic railway, this 1882 funicular cable car climbs 296 feet up the Dubuque bluff from Fourth Street.',
+      ),
+      finale('fieldOfDreams'),
+    ],
   },
 ];
 
-function pictureLevel(def: ChapterDef, step: Extract<Step, { picture: PictureId }>, key: string, levelNumber: number) {
-  const picture = PICTURES[step.picture];
-  const art = picture.sizes[String(step.size)];
-  if (!art) throw new Error(`Picture ${step.picture} has no ${step.size}x${step.size} version.`);
-  const rows = step.mirror ? art.rows.map((row) => [...row].reverse().join('')) : art.rows;
+function mechanicSchedule(levelNumber: number, stepNumber: number, tier: Tier, baseMystery: number) {
+  if (levelNumber <= TUTORIAL_LEVELS || tier === 'Easy') {
+    return { mysteryRate: 0, lockedCount: 0, hitchPairs: 0, hiddenTileRate: 0 };
+  }
+  // Smooth introduction in Madison County (Lv.4-10) so players learn each mechanic one step at a time
+  // before facing the Chapter 1 Super Hard finale at Level 10:
+  //   Lv.5+: Mystery "?" crates
+  //   Lv.6+: Padlocked crates
+  //   Lv.7+: Twine-hitched connector pairs
+  //   Lv.23+ (Marion County): Hidden "?" board tiles
+  const mysteryRate = levelNumber < 5 ? 0 : baseMystery;
+  const lockedCount =
+    levelNumber < 6 ? 0 : tier === 'Normal' ? (stepNumber >= 5 || levelNumber >= 13 ? 1 : 0) : tier === 'Hard' ? 2 : levelNumber <= 10 ? 2 : 3;
+  const hitchPairs =
+    levelNumber < 7 ? 0 : tier === 'Normal' ? (levelNumber >= 14 && stepNumber >= 4 ? 1 : 0) : tier === 'Hard' ? (levelNumber < 8 ? 1 : 2) : 3;
+  const hiddenTileRate =
+    levelNumber < 23 ? 0 : tier === 'Normal' ? (stepNumber >= 5 ? 0.1 : 0) : tier === 'Hard' ? 0.14 : 0.2;
+  return { mysteryRate, lockedCount, hitchPairs, hiddenTileRate };
+}
+
+function countySceneLevel(def: ChapterDef, step: CountyStopStep, key: string, levelNumber: number, stepNumber: number) {
+  const scene = COUNTY_SCENES[step.scene];
+  if (!scene) throw new Error(`Missing county scene "${step.scene}".`);
   const tuned = TUNING[key];
   const difficulty = preset(step.tier, tuned?.seed ?? hashKey(key), tuned?.traps);
-  // Tray width grows with the board: 3 columns on small boards (12-14), 4 on 16, 5 on 20+.
-  const columns = step.size <= 14 ? 3 : step.size <= 16 ? 4 : 5;
-  // Cut-out silhouettes have fewer total tiles than full squares, so medium blocks (5-20) keep 12-24 boxes in play.
-  const minBlock = step.tier === 'Easy' ? 4 : 5;
-  const maxBlock = step.size <= 14 ? 14 : step.size <= 16 ? 16 : 20;
   const effectiveTier = tuned?.tier ?? step.tier;
-  // Hitched box pairs unlock from Level 14 (Marion County), once players know the basics. Based on the design
-  // Campaign mechanic schedule (matches Muse's verified progression):
-  //   Lv.8+: Mystery "?" boxes (hidden until tapped)
-  //   Lv.12+: Padlocked crates (untappable until another column is played at top row or shuffled)
-  //   Lv.14+: Twine-hitched pairs (horizontal & vertical, occupy 2 holding slots together)
-  //   Lv.29+: Hidden "?" board pixels (reveal their color when an adjacent pixel clears)
-  const mysteryRate = levelNumber < 8 || step.tier === 'Easy' ? 0 : difficulty.mysteryRate;
-  const lockedCount = levelNumber < 12 || step.tier === 'Easy' ? 0 : step.tier === 'Normal' ? 1 : 2;
-  const hitchPairs = levelNumber < 14 || step.tier === 'Easy' ? 0 : step.tier === 'Normal' ? 1 : 2;
-  const hiddenTileRate = levelNumber < 29 || step.tier === 'Easy' ? 0 : step.tier === 'Normal' ? 0.12 : 0.18;
-  const built = {
-    name: picture.name,
-    location: def.seat,
+
+  // Full-canvas difficulty design (no empty ground cells):
+  //  - Easy (20x20 = 400 tiles): open multi-color perimeter (no frame, no contour), generous crate sizes, zero gimmicks.
+  //  - Normal (20x20 = 400 tiles): dark contour wraps the landmark subject so sky/hills peel first.
+  //  - Hard (22x22 = 484 tiles): outer postcard frame + inner landmark contour create a two-stage color seal.
+  const outline: OutlineSpec | undefined =
+    step.tier === 'Easy' || levelNumber <= TUTORIAL_LEVELS
+      ? undefined
+      : { subject: scene.subject, background: scene.background, char: 'O', color: CONTOUR_COLOR };
+  const frame: FrameSpec | undefined =
+    step.tier === 'Hard' || step.tier === 'Super Hard' ? { char: 'Z', color: FRAME_COLOR } : undefined;
+
+  const columns = step.tier === 'Easy' ? 4 : 5;
+  const minBlock = levelNumber <= TUTORIAL_LEVELS ? 14 : step.tier === 'Easy' ? 11 : step.tier === 'Normal' ? 8 : 7;
+  const maxBlock = levelNumber <= TUTORIAL_LEVELS ? 44 : step.tier === 'Easy' ? 38 : 32;
+  const mechanics = mechanicSchedule(levelNumber, stepNumber, step.tier, difficulty.mysteryRate);
+
+  return {
+    name: step.name.trim(),
+    location: step.location,
     county: def.county,
-    history: picture.fact,
-    // HD photo of the subject for the Victory screen (fetched by scripts/picture-photos.txt).
-    photo: `postcards/pic-${step.picture}.jpg`,
-    // Every silhouette after the tutorial gets its dark outline, which seals the inner colors.
-    ...board({ rows, legend: art.legend }, levelNumber > TUTORIAL_LEVELS),
+    history: step.history,
+    photo: step.photo,
+    ...fromArt(scene.rows, scene.legend, outline, frame),
     difficulty: {
       ...difficulty,
       minBlock,
       maxBlock,
       columns,
-      mysteryRate,
-      lockedCount,
-      hitchPairs,
-      hiddenTileRate,
+      ...mechanics,
       ...tunedKnobs(tuned),
       tier: effectiveTier,
     },
   };
-  return tuned?.fill ? withBackground(built) : built;
 }
 
 const levels: Level[] = [];
@@ -592,29 +1308,29 @@ export const CHAPTERS: Chapter[] = CHAPTER_DEFS.map((def, chapterIndex) => {
   const postcardIds: number[] = [];
   def.steps.forEach((step, stepIndex) => {
     const id = levels.length + 1;
-    const key = `${def.slug}-${stepIndex + 1}`;
+    const stepNumber = stepIndex + 1;
+    const key = `${def.slug}-${stepNumber}`;
     const landmarkTuning = TUNING[key];
     const base =
       'landmark' in step
         ? (() => {
-            const lmTier = LANDMARKS[step.landmark].difficulty.tier;
+            const lm = LANDMARKS[step.landmark];
+            const lmTier = lm.difficulty.tier;
+            const mechanics = mechanicSchedule(id, stepNumber, lmTier, lm.difficulty.mysteryRate);
             return {
-              ...LANDMARKS[step.landmark],
+              ...lm,
               county: def.county,
               difficulty: {
-                ...LANDMARKS[step.landmark].difficulty,
-                mysteryRate: id < 8 || lmTier === 'Easy' ? 0 : LANDMARKS[step.landmark].difficulty.mysteryRate,
-                lockedCount: id < 12 || lmTier === 'Easy' ? 0 : lmTier === 'Normal' ? 1 : 2,
-                hitchPairs: id >= 14 && lmTier !== 'Easy' ? 2 : 0,
-                hiddenTileRate: id < 29 || lmTier === 'Easy' ? 0 : lmTier === 'Normal' ? 0.12 : 0.18,
+                ...lm.difficulty,
+                ...mechanics,
                 ...tunedKnobs(landmarkTuning),
                 tier: landmarkTuning?.tier ?? lmTier,
               },
             };
           })()
-        : pictureLevel(def, step, key, id);
+        : countySceneLevel(def, step, key, id, stepNumber);
     const postcard = 'landmark' in step;
-    levels.push({ ...base, id, key, chapter: chapterIndex, chapterStep: stepIndex + 1, postcard });
+    levels.push({ ...base, id, key, chapter: chapterIndex, chapterStep: stepNumber, postcard });
     levelIds.push(id);
     if (postcard) postcardIds.push(id);
   });
@@ -630,13 +1346,18 @@ export function boardFromArt(art: ArtFile, sealed: boolean) {
 
 /** Campaign difficulty preset for a tier, sized for the board like the Daily Harvest. */
 export function presetForBoard(tier: Tier, seed: number, size: number): Difficulty {
-  const base = preset(tier, seed, tier === 'Hard' ? 10 : tier === 'Normal' ? 6 : undefined);
+  const base = preset(
+    tier,
+    seed,
+    tier === 'Super Hard' ? 18 : tier === 'Hard' ? 10 : tier === 'Normal' ? 6 : undefined,
+  );
   return {
     ...base,
     minBlock: tier === 'Easy' ? 6 : 5,
     maxBlock: size <= 16 ? 16 : size <= 20 ? 20 : 30,
     columns: size <= 16 ? 4 : 5,
-    hitchPairs: tier === 'Hard' ? 1 : 0,
+    lockedCount: tier === 'Super Hard' ? 2 : tier === 'Hard' ? 1 : 0,
+    hitchPairs: tier === 'Super Hard' ? 2 : tier === 'Hard' ? 1 : 0,
   };
 }
 

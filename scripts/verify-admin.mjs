@@ -271,6 +271,21 @@ function loadTsModule(entry, envOverrides = {}) {
     0,
     'Empty cache must return 0 community photos',
   );
+  assert.equal(
+    prodCommunity.formatCommunityPhotoTitle('IMG_4021.JPG', 'Spencer', 'Clay County'),
+    'Greetings from Spencer',
+    'Camera auto-filenames must fall back to Greetings from <Town>',
+  );
+  assert.equal(
+    prodCommunity.formatCommunityPhotoTitle('Clay County Fair 2048x1583.jpg', 'Spencer', 'Clay County'),
+    'Clay County Fair',
+    'Trailing pixel dimensions and image extensions must be stripped from titles',
+  );
+  assert.equal(
+    prodCommunity.formatCommunityPhotoTitle('', '', 'Clay'),
+    'Greetings from Clay County',
+    'Empty postcard titles must fall back to Greetings from <County>',
+  );
 
   // Verify Neighbor Snapshots county-prioritized rotation & 3-level cadence
   const sampleGallery = [

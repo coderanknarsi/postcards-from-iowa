@@ -7,6 +7,7 @@
  */
 import { useState } from 'react';
 import { Check, Copy, ExternalLink, HeartHandshake, Lock, MapPin, Sparkles, Ticket, X } from 'lucide-react';
+import { ENABLE_SPONSORS } from './brand';
 import type { Progress } from './progress';
 import {
   buildSponsorLink,
@@ -33,6 +34,8 @@ export function OffersModal({
   const [localCodes, setLocalCodes] = useState<Record<string, string>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  if (!ENABLE_SPONSORS) return null;
 
   const claim = async (offer: SponsorOffer) => {
     setError(null);

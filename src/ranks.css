@@ -8,7 +8,7 @@
 /* Calm frosted-cream Rank & Pop Cans chip in the open sky on Home */
 .home-rank-chip {
   position: absolute;
-  top: 118px;
+  top: calc(118px + var(--safe-top, 0px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 3;
@@ -156,6 +156,37 @@
 .ranks-tab .seg-row.seg-three button {
   height: 38px;
   font-size: 16px;
+}
+
+.ranks-tab .seg-row.seg-two {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.ranks-tab .seg-row.seg-two button {
+  height: 38px;
+  font-size: 14.5px;
+}
+
+.ranks-header-actions {
+  position: absolute;
+  right: 12px;
+  top: 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ranks-header-actions .ranks-rules-icon-btn {
+  position: static;
+}
+
+.ranks-help-only-btn {
+  padding: 5px 7px;
+}
+
+.self-prize-tag {
+  color: #1e5b2a;
+  background: rgba(53, 153, 50, 0.18);
 }
 
 .ranks-tab .seg-row.seg-small button {

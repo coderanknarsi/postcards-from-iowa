@@ -295,7 +295,7 @@ const xp = await loadTsModule('src/xp.ts');
   assert.equal(batches[0].length, 2);
 
   const utm = sp.buildSponsorLink('https://heartland.example/curds', 'home_prize_card');
-  assert.ok(utm?.includes('utm_source=postcards-from-iowa'));
+  assert.ok(utm?.includes('utm_source=postcards-from-the-midwest'));
   assert.ok(utm?.includes('utm_campaign=home_prize_card'));
   assert.equal(sp.buildSponsorLink('javascript:alert(1)', 'home_prize_card'), null);
 }

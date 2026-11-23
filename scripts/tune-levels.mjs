@@ -8,27 +8,31 @@
 // Usage: npm run levels:tune                          (all levels)
 //        npm run levels:tune -- polk                  (only keys starting with "polk")
 //        npm run levels:tune -- polk-3,story-1 --deep (repair: wider search, keeps the old result unless better)
-import { buildSync } from 'esbuild';
+import { build } from 'esbuild';
 import { readFile, writeFile } from 'node:fs/promises';
 
-const OUT = 'src/level-tuning.json';
+const SRC_TUNING = 'src/level-tuning.json';
+const OUT = process.argv.find((arg) => arg.startsWith('--out='))?.slice(6) || SRC_TUNING;
 const RUNS = 60;
-const TUTORIAL = 3;
+const TUTORIAL = 2;
 
 // Loss-rate bands [min, max] in percent, per design tier. Keep in sync with scripts/verify-levels.mjs.
 const BANDS = {
-  Tutorial: { careful: [0, 5], random: [0, 35] },
+  Tutorial: { careful: [0, 5], random: [0, 45] },
   Easy: { careful: [0, 15], random: [35, 100] },
-  Normal: { careful: [16, 55], random: [70, 100] },
-  Hard: { careful: [56, 90], random: [90, 100] },
+  Normal: { careful: [16, 52], random: [70, 100] },
+  Hard: { careful: [53, 76], random: [90, 100] },
+  'Super Hard': { careful: [77, 95], random: [96, 100] },
 };
 
-// Knob ranges per tier. `maxBlock: 0` keeps the board's default box size cap; columns is the tray width.
+// Knob ranges per tier. Full-canvas 20x20/22x22/24x24 boards use larger friendly crates on Easy
+// and tighter multi-layer scrambled crates on Hard and Super Hard.
 const GRID = {
-  Tutorial: { layerSpan: [1], scramble: [0, 1], scrambleRate: [0, 0.2], traps: [0, 1], minBlock: [4, 6], maxBlock: [0], columns: [3] },
-  Easy: { layerSpan: [1, 2, 3], scramble: [3, 6], scrambleRate: [0.4, 0.7], traps: [2, 5, 8], minBlock: [4, 8], maxBlock: [0, 24, 40], columns: [3, 4, 5] },
-  Normal: { layerSpan: [2, 3], scramble: [4, 6, 8], scrambleRate: [0.5, 0.7, 0.85], traps: [4, 8, 12], minBlock: [5, 9], maxBlock: [0, 24, 40], columns: [3, 4, 5] },
-  Hard: { layerSpan: [2, 3, 4], scramble: [6, 8], scrambleRate: [0.6, 0.85], traps: [8, 14, 20], minBlock: [6, 10], maxBlock: [0, 40], columns: [4, 5] },
+  Tutorial: { layerSpan: [1], scramble: [0, 1], scrambleRate: [0, 0.2], traps: [0, 1], minBlock: [14, 18], maxBlock: [40, 48], columns: [4] },
+  Easy: { layerSpan: [1, 2, 3], scramble: [1, 3, 5], scrambleRate: [0.25, 0.5, 0.75], traps: [1, 4, 8, 12], minBlock: [7, 11, 16], maxBlock: [24, 36, 46], columns: [4, 5] },
+  Normal: { layerSpan: [1, 2, 3], scramble: [3, 5, 7], scrambleRate: [0.4, 0.65, 0.85], traps: [3, 8, 14, 20], minBlock: [6, 9, 13], maxBlock: [20, 30, 42], columns: [4, 5] },
+  Hard: { layerSpan: [1, 2, 3, 4], scramble: [3, 5, 7, 9], scrambleRate: [0.45, 0.68, 0.88], traps: [4, 10, 16, 22], minBlock: [6, 9, 12], maxBlock: [24, 34, 44], columns: [5] },
+  'Super Hard': { layerSpan: [2, 3, 4], scramble: [5, 8, 10, 12], scrambleRate: [0.6, 0.8, 0.95], traps: [10, 18, 26, 34], minBlock: [6, 8, 11], maxBlock: [22, 30, 40], columns: [5] },
 };
 const deep = process.argv.includes('--deep');
 const MAX_CONFIGS = deep ? 96 : 48;
@@ -37,8 +41,21 @@ const SEEDS_PER_CONFIG = deep ? 4 : 2;
 const filters = (process.argv.slice(2).find((arg) => !arg.startsWith('--')) ?? '').split(',').filter(Boolean);
 const wanted = (key) => filters.length === 0 || filters.some((prefix) => key === prefix || key.startsWith(`${prefix}-`));
 
-function loadEngine() {
-  const bundle = buildSync({ entryPoints: ['src/game.ts'], bundle: true, format: 'esm', write: false, loader: { '.json': 'json' } });
+async function loadEngine() {
+  const cleanTuningPlugin = {
+    name: 'clean-level-tuning',
+    setup(b) {
+      b.onLoad({ filter: /level-tuning\.json$/ }, () => ({ contents: '{}', loader: 'json' }));
+    },
+  };
+  const bundle = await build({
+    entryPoints: ['src/game.ts'],
+    bundle: true,
+    format: 'esm',
+    write: false,
+    loader: { '.json': 'json' },
+    plugins: [cleanTuningPlugin],
+  });
   return import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 }
 
@@ -56,14 +73,17 @@ function combos(grid) {
 }
 
 const bandDistance = (value, [lo, hi]) => (value < lo ? lo - value : value > hi ? value - hi : 0);
-// The search aims a little inside each band so simulation noise doesn't push the final level out of it.
-const MARGIN = 6;
-const inner = ([lo, hi]) => [lo > 0 ? lo + MARGIN : lo, hi < 100 ? hi - MARGIN : hi];
+// The search aims a little inside each band (clamped to band width) so simulation noise doesn't push the final level out of it.
+const MARGIN = 5;
+const inner = ([lo, hi]) => {
+  const m = Math.min(MARGIN, Math.floor((hi - lo) / 3));
+  return [lo > 0 ? lo + m : lo, hi < 100 ? hi - m : hi];
+};
 const FINAL_RUNS = 200;
+const SLACK = 8;
 
-// Tune from a clean slate so old choices don't leak in.
-const previous = JSON.parse(await readFile(OUT, 'utf8').catch(() => '{}'));
-await writeFile(OUT, '{}\n');
+// Tune from a clean slate in-memory so old choices don't leak in and the live file stays intact until completion.
+const previous = JSON.parse(await readFile(SRC_TUNING, 'utf8').catch(() => '{}'));
 const engine = await loadEngine();
 const result = filters.length ? { ...previous } : {};
 
@@ -94,7 +114,8 @@ const lossRate = (level, columns, carefulness, salt) => {
   return Math.round((losses * 100) / RUNS);
 };
 
-const classify = (careful) => (careful <= 15 ? 'Easy' : careful < 56 ? 'Normal' : 'Hard');
+const classify = (careful) =>
+  careful <= 15 ? 'Easy' : careful <= 52 ? 'Normal' : careful <= 76 ? 'Hard' : 'Super Hard';
 
 let fakeId = 100000;
 const started = Date.now();
@@ -163,7 +184,21 @@ for (const base of engine.LEVELS) {
   const final = finalMeasure(best.config, best.seed);
   best.careful = final.careful;
   best.random = final.random;
-  const tier = designTier === 'Tutorial' ? 'Easy' : classify(best.careful);
+  const targetTier = designTier === 'Tutorial' ? 'Easy' : designTier;
+  const inTargetBand =
+    best.careful >= bands.careful[0] - SLACK &&
+    best.careful <= bands.careful[1] + SLACK &&
+    best.random >= bands.random[0] - SLACK;
+  // Preserve the chapter's 1->10 progression tier when within verification slack; never promote non-finale steps to Super Hard.
+  const measuredTier = classify(best.careful);
+  const tier =
+    designTier === 'Tutorial'
+      ? 'Easy'
+      : inTargetBand
+        ? targetTier
+        : designTier !== 'Super Hard' && measuredTier === 'Super Hard'
+          ? 'Hard'
+          : measuredTier;
   if (deep && previous[base.key]) {
     const { seed: oldSeed, tier: _oldTier, ...oldConfig } = previous[base.key];
     const old = finalMeasure(oldConfig, oldSeed);
@@ -177,7 +212,7 @@ for (const base of engine.LEVELS) {
   const mark = (best.config.fill ? '  [background filled]' : '') + (best.penalty === 0 ? '' : `  (closest fit: ${designTier} bands missed by ${best.penalty.toFixed(0)})`);
   const relabel = designTier !== 'Tutorial' && tier !== designTier ? `  [labelled ${tier}]` : '';
   console.log(
-    `${base.key.padEnd(14)} ${String(base.board.length).padStart(2)}x ${designTier.padEnd(8)} careful ${String(best.careful).padStart(3)}%  random ${String(best.random).padStart(3)}%${relabel}${mark}`,
+    `${base.key.padEnd(14)} ${String(base.board.length).padStart(2)}x ${designTier.padEnd(10)} careful ${String(best.careful).padStart(3)}%  random ${String(best.random).padStart(3)}%${relabel}${mark}`,
   );
 }
 

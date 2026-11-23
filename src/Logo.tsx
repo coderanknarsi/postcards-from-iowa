@@ -3,7 +3,7 @@ import { APP_NAME } from './brand';
 
 /**
  * Title logo: "Postcards" in chunky Fredoka with a cream outline and brown shadow, over a red postage-stamp
- * ribbon reading "from IOWA". scripts/build-brand.mjs draws the same design for the store art.
+ * ribbon reading "from the MIDWEST". scripts/build-brand.mjs draws the same design for the store art.
  */
 export function Logo({ className }: { className?: string }) {
   const id = useId().replace(/:/g, '');
@@ -21,10 +21,10 @@ export function Logo({ className }: { className?: string }) {
         {/* Postage-stamp perforations: small bites out of the top and bottom edges. */}
         <mask id={perforated}>
           <rect x="0" y="0" width="240" height="124" fill="#fff" />
-          {Array.from({ length: 13 }, (_, i) => (
+          {Array.from({ length: 18 }, (_, i) => (
             <g key={i} fill="#000">
-              <circle cx={58 + i * 10} cy="72" r="3" />
-              <circle cx={58 + i * 10} cy="112" r="3" />
+              <circle cx={35 + i * 10} cy="72" r="3" />
+              <circle cx={35 + i * 10} cy="112" r="3" />
             </g>
           ))}
         </mask>
@@ -32,13 +32,13 @@ export function Logo({ className }: { className?: string }) {
 
       <g transform="rotate(-3 120 92)" aria-hidden="true">
         <g mask={`url(#${perforated})`}>
-          <rect x="52" y="72" width="136" height="40" rx="3" fill="#a72a22" transform="translate(0 4)" />
-          <rect x="52" y="72" width="136" height="40" rx="3" fill="#e5483d" />
-          <rect x="57" y="77" width="126" height="30" rx="2" fill="none" stroke="#fffaf0" strokeWidth="1.5" strokeDasharray="3 2" opacity=".75" />
+          <rect x="28" y="72" width="184" height="40" rx="3" fill="#a72a22" transform="translate(0 4)" />
+          <rect x="28" y="72" width="184" height="40" rx="3" fill="#e5483d" />
+          <rect x="33" y="77" width="174" height="30" rx="2" fill="none" stroke="#fffaf0" strokeWidth="1.5" strokeDasharray="3 2" opacity=".75" />
         </g>
-        <text x="120" y="101" textAnchor="middle" fill="#fffaf0" fontWeight={700} letterSpacing="1.5">
-          <tspan fontSize="15" fontWeight={600}>from </tspan>
-          <tspan fontSize="23">IOWA</tspan>
+        <text x="120" y="100" textAnchor="middle" fill="#fffaf0" fontWeight={700} letterSpacing="0.8">
+          <tspan fontSize="12.5" fontWeight={600}>from the </tspan>
+          <tspan fontSize="19.5" letterSpacing="1.1">MIDWEST</tspan>
         </text>
       </g>
 

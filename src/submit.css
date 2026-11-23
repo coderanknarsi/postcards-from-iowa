@@ -49,56 +49,77 @@
   text-shadow: none;
 }
 
-.next-stop,
-.daily-stop {
+.next-stop {
   top: 124px;
+  left: 12px;
   gap: 4px;
 }
 
-.next-stop {
-  left: 12px;
-}
-
 .daily-stop {
+  top: 121px;
   right: 12px;
+  gap: 1px;
+  transition: transform 0.16s ease;
 }
 
-.next-stop-photo,
-.daily-stop-photo {
-  width: 52px;
-  height: 52px;
+.daily-stop:hover,
+.daily-stop:focus-visible {
+  transform: translateY(-1px) scale(1.04);
+  outline: none;
+}
+
+.daily-stop:active {
+  transform: scale(0.96);
 }
 
 .next-stop-photo {
+  width: 52px;
+  height: 52px;
   box-shadow: 0 0 0 3px #fff, 0 4px 8px rgba(0, 0, 0, 0.2);
 }
 
-.daily-stop-photo {
-  box-shadow: 0 0 0 3px #ffd23f, 0 4px 8px rgba(0, 0, 0, 0.2);
+.daily-stop-emblem {
+  position: relative;
+  width: 58px;
+  height: 62px;
+  display: grid;
+  place-items: center;
+  filter: drop-shadow(0 4px 7px rgba(56, 28, 4, 0.28));
 }
 
-.daily-stop.is-done .daily-stop-photo {
-  box-shadow: 0 0 0 3px #4cbb44, 0 4px 8px rgba(0, 0, 0, 0.2);
-}
-
-.daily-stop-photo > svg {
-  width: 22px;
-  height: 22px;
-  padding: 4px;
+.daily-rosette-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .daily-streak-badge {
-  top: -5px;
-  right: -8px;
-  padding: 1px 5px;
-  font-size: 10px;
+  top: -3px;
+  right: -6px;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  box-shadow: 0 0 0 2px #fffaf0, 0 2px 5px rgba(60, 20, 4, 0.3);
 }
 
 .next-stop-label,
 .daily-stop-label {
   margin-top: 0;
-  padding: 1px 8px;
+  padding: 2px 9px;
   font-size: 11px;
+}
+
+.daily-stop-label {
+  color: #4f2906;
+  background: linear-gradient(180deg, #ffe36e 0%, #f5b92c 100%);
+  border: 1.5px solid #a8640e;
+  box-shadow: 0 2px 0 rgba(122, 68, 8, 0.45);
+}
+
+.daily-stop.is-done .daily-stop-label {
+  color: #16481b;
+  background: linear-gradient(180deg, #baf0b0 0%, #6dd064 100%);
+  border-color: #26782d;
+  box-shadow: 0 2px 0 rgba(25, 86, 30, 0.4);
 }
 
 /* Tilly drifts slowly back and forth across the field. */
@@ -1275,7 +1296,7 @@
 
 .neighbor-polaroid-pin {
   position: absolute;
-  top: 214px;
+  top: calc(214px + var(--safe-top, 0px));
   left: 14px;
   z-index: 4;
   width: 68px;
@@ -1296,7 +1317,7 @@
 }
 
 .neighbor-polaroid-pin.has-sponsor-above {
-  top: 268px;
+  top: calc(268px + var(--safe-top, 0px));
 }
 
 .neighbor-polaroid-pin:hover,
@@ -1360,164 +1381,251 @@
   color: #5b3719;
 }
 
-/* Shared Polaroid Card Modal (Home & Between-Levels Roadside Snapshot) */
+/* Shared Vintage Iowa Postcard Modal (Home & Between-Levels Roadside Snapshot) */
 .neighbor-modal-overlay,
 .overlay-roadside {
   z-index: 44;
-  padding: 16px;
+  padding: 14px;
 }
 
-.neighbor-polaroid-card,
-.roadside-snapshot-card {
+.neighbor-postcard-card {
   position: relative;
-  width: min(100%, 354px);
+  overflow: hidden;
+  width: min(100%, 376px);
   display: grid;
   gap: 10px;
-  padding: 16px 14px 14px;
-  border-radius: 22px;
-  color: #4a2c14;
+  padding: 17px 15px 16px;
+  border-radius: 16px;
+  color: #462810;
   background:
-    radial-gradient(circle at 50% 0%, rgba(255, 248, 228, 0.95), rgba(246, 231, 199, 0.98)),
-    #f7e8ca;
-  border: 3px solid #cfa063;
+    repeating-linear-gradient(
+      0deg,
+      rgba(168, 122, 62, 0.025) 0 2px,
+      rgba(255, 252, 244, 0.025) 2px 4px
+    ),
+    radial-gradient(circle at 50% 0%, #fffdf6 0%, #faefd8 58%, #f2dfc0 100%);
+  border: 2.5px solid #c59556;
   box-shadow:
-    0 8px 0 #7b4a1f,
-    0 18px 34px rgba(34, 16, 4, 0.48),
-    inset 0 2px 0 rgba(255, 255, 255, 0.78);
+    inset 0 0 0 3px rgba(255, 253, 247, 0.84),
+    inset 0 0 0 4px rgba(186, 138, 74, 0.34),
+    0 7px 0 #78471c,
+    0 20px 38px rgba(32, 15, 4, 0.5);
   animation: pop 0.28s cubic-bezier(0.24, 1.3, 0.4, 1) both;
 }
 
-.neighbor-card-tape {
+.neighbor-postcard-airmail {
   position: absolute;
-  top: -10px;
-  left: 50%;
-  width: 68px;
-  height: 18px;
-  border-radius: 3px;
-  background: linear-gradient(180deg, rgba(250, 231, 178, 0.92), rgba(235, 206, 138, 0.88));
-  border: 1px solid rgba(182, 140, 68, 0.48);
-  box-shadow: 0 2px 4px rgba(60, 32, 8, 0.2);
-  transform: translateX(-50%) rotate(-1.8deg);
+  left: 0;
+  right: 0;
   pointer-events: none;
+  background: repeating-linear-gradient(
+    -45deg,
+    #d24132 0 11px,
+    #fffdf6 11px 19px,
+    #2f69ad 19px 30px,
+    #fffdf6 30px 38px
+  );
 }
 
-.neighbor-card-eyebrow,
-.roadside-eyebrow {
+.neighbor-postcard-airmail-top {
+  top: 0;
+  height: 7px;
+  border-bottom: 1px solid rgba(138, 88, 38, 0.28);
+}
+
+.neighbor-postcard-airmail-bottom {
+  bottom: 0;
+  height: 6px;
+  border-top: 1px solid rgba(138, 88, 38, 0.28);
+}
+
+.neighbor-postcard-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.neighbor-postcard-head.is-centered {
+  justify-content: center;
+}
+
+.neighbor-postcard-close {
+  position: static;
+  flex: none;
+  width: 30px;
+  height: 30px;
+}
+
+.neighbor-postcard-eyebrow {
   display: inline-flex;
   align-items: center;
-  justify-self: start;
   gap: 6px;
-  padding: 4px 11px;
+  min-width: 0;
+  padding: 4px 10px;
   border-radius: 99px;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.03em;
   color: #7c3517;
-  background: #ffefd2;
-  box-shadow: inset 0 0 0 1.5px #dfb074;
+  background: rgba(255, 241, 214, 0.94);
+  box-shadow: inset 0 0 0 1.5px #ddb074;
 }
 
-.roadside-eyebrow {
-  justify-self: center;
-  max-width: 100%;
+.neighbor-postcard-head.is-centered .neighbor-postcard-eyebrow {
   text-align: center;
 }
 
-.neighbor-polaroid-frame {
-  display: grid;
-  gap: 10px;
-  padding: 10px 10px 13px;
-  border-radius: 10px;
-  background: #fffdf8;
-  border: 1.5px solid #e6d4b3;
+.neighbor-postcard-photo-mat {
+  padding: 6px;
+  border-radius: 9px;
+  background: #fffdf9;
+  border: 1.5px solid #dac096;
   box-shadow:
-    0 6px 14px rgba(66, 36, 10, 0.18),
+    0 4px 11px rgba(62, 34, 8, 0.15),
     inset 0 1px 0 #ffffff;
-  transform: rotate(-0.8deg);
 }
 
-.roadside-polaroid-frame {
-  transform: rotate(0.7deg);
-}
-
-.neighbor-polaroid-img-wrap {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 4 / 3;
-  max-height: 224px;
-  overflow: hidden;
-  border-radius: 6px;
-  background: #3b2614;
-  box-shadow: inset 0 0 0 1px rgba(60, 32, 8, 0.22);
-}
-
-.neighbor-polaroid-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+.neighbor-postcard-img {
   display: block;
+  width: 100%;
+  height: auto;
+  max-height: min(35vh, 232px);
+  object-fit: contain;
+  border-radius: 5px;
+  background: #f4ead5;
 }
 
-.neighbor-polaroid-img-wrap > svg.postmark-stamp {
-  position: absolute;
-  right: 4px;
-  bottom: 2px;
-  z-index: 2;
-  width: 98px;
-  height: 68px;
-  pointer-events: none;
-  filter: drop-shadow(0 2px 4px rgba(60, 15, 5, 0.3));
-  transform-origin: 38% 50%;
-  animation: stamp-slam 0.44s 0.16s cubic-bezier(0.2, 1.35, 0.35, 1) both;
-}
-
-.neighbor-polaroid-notes {
+.neighbor-postcard-back {
   display: grid;
-  gap: 4px;
-  padding: 0 3px;
+  gap: 7px;
+  padding: 4px 2px 2px;
+}
+
+.neighbor-postcard-rule {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.22em;
+  color: #966838;
+}
+
+.neighbor-postcard-rule::before,
+.neighbor-postcard-rule::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #d4b27f, transparent);
+}
+
+.neighbor-postcard-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 126px;
+  align-items: stretch;
+}
+
+.neighbor-postcard-message {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-right: 11px;
+  border-right: 1.5px solid #d4b27f;
   text-align: left;
+  min-width: 0;
 }
 
-.neighbor-polaroid-notes h2 {
+.neighbor-postcard-kicker {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #a85424;
+}
+
+.neighbor-postcard-title {
   margin: 0;
-  font-size: 19px;
-  line-height: 1.2;
-  color: #3f230d;
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.18;
+  color: #3d220d;
+  overflow-wrap: anywhere;
 }
 
-.neighbor-polaroid-place {
+.neighbor-postcard-place {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin: 0;
-  font-size: 12.5px;
+  margin: 1px 0 0;
+  font-size: 12px;
   font-weight: 700;
-  color: #8f5626;
+  color: #8a5223;
 }
 
-.neighbor-polaroid-story {
-  margin: 3px 0 2px;
-  font-size: 13px;
+.neighbor-postcard-story {
+  margin: 4px 0 2px;
+  padding: 2px 0;
+  font-size: 12.5px;
   font-weight: 500;
-  line-height: 1.42;
-  color: #5b3a1e;
+  line-height: 20px;
+  color: #59381d;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0 19px,
+    rgba(196, 156, 98, 0.34) 19px 20px
+  );
   display: -webkit-box;
   -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 
-.neighbor-polaroid-credit {
-  margin: 2px 0 0;
-  padding-top: 5px;
-  border-top: 1px dashed #e5cfa8;
-  font-size: 12px;
+.neighbor-postcard-credit {
+  margin: auto 0 0;
+  padding-top: 6px;
+  font-size: 11.5px;
   font-weight: 600;
-  color: #7d5938;
+  color: #7b5634;
 }
 
-.neighbor-polaroid-credit b {
-  color: #4a2c14;
+.neighbor-postcard-credit b {
+  color: #462810;
+}
+
+.neighbor-postcard-postage {
+  position: relative;
+  min-height: 102px;
+  padding-left: 8px;
+  pointer-events: none;
+}
+
+.neighbor-postcard-postage > svg.iowa-postage-stamp {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 52px;
+  height: 62px;
+  transform: rotate(2.5deg);
+  filter: drop-shadow(0 2px 4px rgba(58, 30, 6, 0.22));
+}
+
+.neighbor-postcard-postage > svg.postmark-stamp {
+  position: absolute;
+  left: 3px;
+  bottom: 0;
+  z-index: 2;
+  width: 108px;
+  height: 75px;
+  filter: drop-shadow(0 2px 3px rgba(60, 15, 5, 0.22));
+  transform-origin: 38% 50%;
+  animation: stamp-slam 0.44s 0.16s cubic-bezier(0.2, 1.35, 0.35, 1) both;
+}
+
+.neighbor-postcard-actions {
+  display: grid;
+  gap: 8px;
+  padding-top: 2px;
 }
 
 .neighbor-polaroid-pager {
@@ -1587,3 +1695,433 @@
   color: #6b421f;
   justify-self: center;
 }
+
+.roadside-secondary-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+/* ---------- Live Postcard Preview & Provenance Form (SubmitPhotoModal) ---------- */
+
+.submit-postcard-preview {
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  gap: 8px;
+  padding: 10px 10px 9px;
+  border-radius: 15px;
+  background: radial-gradient(circle at 50% 0%, #fffdf6 0%, #faefd8 65%, #f2dfc0 100%);
+  border: 2px solid #c59556;
+  box-shadow:
+    inset 0 0 0 2px rgba(255, 253, 247, 0.85),
+    0 4px 12px rgba(58, 30, 6, 0.16);
+}
+
+.submit-postcard-photo-wrap {
+  position: relative;
+  padding: 5px;
+  border-radius: 10px;
+  background: #fffdf9;
+  border: 1.5px solid #dac096;
+  box-shadow: 0 3px 8px rgba(62, 34, 8, 0.12);
+}
+
+.submit-postcard-img {
+  display: block;
+  width: 100%;
+  max-height: 178px;
+  object-fit: contain;
+  border-radius: 6px;
+  background: #f4ead5;
+}
+
+.submit-postcard-stamp-pill {
+  position: absolute;
+  top: 11px;
+  left: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 22px);
+  padding: 3px 9px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #7c3517;
+  background: rgba(255, 245, 224, 0.94);
+  box-shadow: 0 2px 5px rgba(40, 18, 4, 0.2), inset 0 0 0 1px #deb274;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.submit-postcard-credit-pill {
+  position: absolute;
+  right: 11px;
+  bottom: 11px;
+  padding: 3px 9px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fffaf0;
+  background: rgba(46, 28, 12, 0.78);
+  backdrop-filter: blur(4px);
+}
+
+.submit-postcard-SwapRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #6b4827;
+}
+
+.submit-postcard-SwapRow > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.submit-swap-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1.5px solid #d5ab70;
+  border-radius: 99px;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #5a3414;
+  background: #fff8e8;
+  cursor: pointer;
+}
+
+/* ---------- Share Buttons (Postcards & Wordle-style Daily Result) ---------- */
+
+.postcard-share-btn,
+.celebrate-share-btn,
+.victory-share-btn {
+  width: 100%;
+  justify-content: center;
+  gap: 8px;
+}
+
+.postcard-share-btn {
+  margin-top: 10px;
+}
+
+.celebrate-share-btn {
+  margin-bottom: 8px;
+}
+
+.celebrate-share-daily-link {
+  margin-bottom: 6px;
+}
+
+.victory-share-btn {
+  margin-bottom: 8px;
+}
+
+.neighbor-modal-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr;
+  gap: 8px;
+}
+
+@media (max-width: 350px) {
+  .neighbor-modal-actions {
+    grid-template-columns: 1fr;
+  }
+}
+
+.neighbor-share-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 2px solid #2b6cb8;
+  border-radius: 14px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  color: #ffffff;
+  background: linear-gradient(180deg, #5cb2f7 0%, #2b7de0 100%);
+  box-shadow: 0 3px 0 #1c5399;
+  cursor: pointer;
+}
+
+.neighbor-share-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #1c5399;
+}
+
+/* ---------- Invite a Neighbor Card (Map & Ranks Tabs) ---------- */
+
+.invite-neighbor-card {
+  display: grid;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: 18px;
+  color: #4f2f14;
+  background: linear-gradient(180deg, #fffdf6 0%, #faebd0 100%);
+  border: 2px solid #deb274;
+  box-shadow:
+    0 4px 0 #b8803c,
+    0 10px 18px rgba(45, 22, 4, 0.22);
+}
+
+.postcards-tab .invite-neighbor-card {
+  margin: 0 12px 16px;
+}
+
+.ranks-tab .invite-neighbor-card {
+  margin: 12px 0;
+}
+
+.invite-neighbor-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.invite-neighbor-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.invite-neighbor-icon {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  color: #fff;
+  background: linear-gradient(180deg, #6ec3ff, #2f8cf0);
+  box-shadow: 0 3px 0 #1c5fb0;
+}
+
+.invite-neighbor-title > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.invite-neighbor-title b {
+  font-size: 15.5px;
+  line-height: 1.2;
+  color: #3d220d;
+}
+
+.invite-neighbor-title small {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #7d5938;
+}
+
+.invite-neighbor-reward {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 99px;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #8a5a00;
+  background: #fff1c2;
+  box-shadow: inset 0 0 0 2px #f2c14e;
+}
+
+.invite-neighbor-reward .coin-dot {
+  width: 15px;
+  height: 15px;
+}
+
+.invite-code-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 8px 7px 11px;
+  border-radius: 13px;
+  background: #fff;
+  box-shadow: inset 0 0 0 2px #ebd3ab;
+}
+
+.invite-code-box {
+  display: grid;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+
+.invite-code-box small {
+  font-size: 9.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #9a744d;
+}
+
+.invite-code-box b {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #3d220d;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.invite-copy-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1.5px solid #d5ab70;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #5a3414;
+  background: #fff7e6;
+  cursor: pointer;
+}
+
+.invite-neighbor-card .invite-share-btn {
+  flex: none;
+  height: 36px;
+  padding: 0 12px;
+  font-size: 13px;
+  border-radius: 10px;
+  gap: 5px;
+}
+
+.invite-neighbor-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.invite-count-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #1f6b22;
+  background: #daf3cd;
+  box-shadow: inset 0 0 0 1.5px #8ed073;
+}
+
+.invite-status-line {
+  font-size: 12px;
+  font-weight: 700;
+  color: #6b4827;
+}
+
+.invite-enter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  color: #2667b8;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.invite-redeem-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.invite-redeem-form input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #3d220d;
+  background: #fff;
+  box-shadow: inset 0 0 0 2px #dfc192;
+  outline: none;
+}
+
+.invite-redeem-form input:focus {
+  box-shadow: inset 0 0 0 2px #2b7de0;
+}
+
+.invite-neighbor-card .invite-apply-btn {
+  flex: none;
+  height: 36px;
+  padding: 0 12px;
+  font-size: 12.5px;
+  border-radius: 10px;
+}
+
+.invite-cancel-btn {
+  flex: none;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 0;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  color: #6b4827;
+  background: #efe0c6;
+  cursor: pointer;
+}
+
+.invite-feedback {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.invite-feedback.is-err {
+  color: #a02c22;
+  background: #ffe0d8;
+}
+
+.invite-feedback.is-ok {
+  color: #1f6b22;
+  background: #daf3cd;
+}
+
+

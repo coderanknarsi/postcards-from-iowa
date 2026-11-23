@@ -15,6 +15,7 @@ export type XpEventKind =
   | 'replay_clear'
   | 'daily_clear'
   | 'neighbor_clear'
+  /** Legacy kind from older builds. Rewarded ads never award Pop Cans; the server ignores these events. */
   | 'ad_reward'
   | 'county_complete'
   | 'photo_approved'
@@ -29,8 +30,6 @@ export interface XpConfig {
   dailyStreakStep: number;
   dailyStreakMax: number;
   neighborClear: number;
-  adReward: number;
-  adDailyLimit: number;
   countyComplete: number;
   photoApproved: number;
   /** Additional Pop Cans on top of photoApproved when a photo is scheduled as a featured Daily Puzzle (250 + 500 = 750 total). */
@@ -53,21 +52,18 @@ export const DEFAULT_XP_CONFIG: XpConfig = {
   dailyStreakStep: 10,
   dailyStreakMax: 70,
   neighborClear: 100,
-  adReward: 10,
-  adDailyLimit: 5,
   countyComplete: 300,
-  photoApproved: 250,
-  photoFeaturedBonus: 500,
+  photoApproved: 0,
+  photoFeaturedBonus: 0,
   dailyCountedCap: 1000,
 };
 
 export const DAILY_COUNTED_CAP = DEFAULT_XP_CONFIG.dailyCountedCap;
-export const AD_DAILY_XP_LIMIT = DEFAULT_XP_CONFIG.adDailyLimit;
 export const CHICAGO_TZ = 'America/Chicago';
 
 /** Milestones happen once and never eat into (or get clipped by) the 1,000/day gameplay cap. */
 export function isMilestoneExempt(kind: XpEventKind): boolean {
-  return kind === 'county_complete' || kind === 'photo_approved' || kind === 'photo_featured';
+  return kind === 'county_complete';
 }
 
 /**
@@ -149,10 +145,6 @@ export function dailyPuzzlePopCans(
 
 export function neighborPostcardPopCans(alreadyCollected: boolean, config: XpConfig = DEFAULT_XP_CONFIG): number {
   return alreadyCollected ? 0 : config.neighborClear;
-}
-
-export function adWatchPopCans(adsWatchedToday: number, config: XpConfig = DEFAULT_XP_CONFIG): number {
-  return adsWatchedToday >= config.adDailyLimit ? 0 : config.adReward;
 }
 
 export interface CapApplication {

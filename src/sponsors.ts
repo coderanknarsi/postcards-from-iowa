@@ -12,12 +12,14 @@
  *    Sponsored Puzzle flights.
  * 5. Demo/offline seed data uses 100% fictional Iowa businesses — never real third-party brands.
  */
-import { STORAGE_PREFIX } from './brand';
+import { APP_NAME, ENABLE_SPONSORS, STORAGE_PREFIX } from './brand';
 import { CHAPTERS } from './game';
 import { getDeviceInstallHash } from './integrity';
 import type { Progress } from './progress';
 import { getSupabase, supabaseConfigured, withTimeout } from './supabase';
 import { chicagoDateKey as chicagoDayKey, chicagoPeriodKey, type LeaderboardPeriod } from './xp';
+
+export { ENABLE_SPONSORS };
 
 export type SponsorCategory =
   | 'food_dining'
@@ -371,7 +373,7 @@ export function buildSponsorLink(rawUrl: string | undefined | null, surface: Spo
   try {
     const parsed = new URL(rawUrl.trim());
     if (parsed.protocol !== 'https:') return null;
-    parsed.searchParams.set('utm_source', 'postcards-from-iowa');
+    parsed.searchParams.set('utm_source', STORAGE_PREFIX);
     parsed.searchParams.set('utm_medium', 'app');
     parsed.searchParams.set('utm_campaign', surface);
     return parsed.toString();
@@ -550,11 +552,11 @@ export class SponsorSessionTracker {
 export function sponsorInquiryHref(): string {
   const configured = (import.meta.env?.VITE_SPONSOR_CONTACT_URL as string | undefined)?.trim();
   if (configured && /^https:\/\//i.test(configured)) return configured;
-  const subject = encodeURIComponent('Sponsoring Postcards from Iowa');
+  const subject = encodeURIComponent(`Sponsoring ${APP_NAME}`);
   const body = encodeURIComponent(
-    'Hi Postcards from Iowa team,\n\nOur Iowa business is interested in sponsoring a Weekly/Monthly Prize, Fuel Stop, or County Postcard!\n\nBusiness name:\nIowa town / county:\nPackage of interest:\n',
+    `Hi ${APP_NAME} team,\n\nOur local business is interested in sponsoring a Monthly Prize, Fuel Stop, or County Postcard!\n\nBusiness name:\nTown / county & state:\nPackage of interest:\n`,
   );
-  return `mailto:sponsors@postcardsfromiowa.com?subject=${subject}&body=${body}`;
+  return `mailto:sponsors@postcardsfromthemidwest.com?subject=${subject}&body=${body}`;
 }
 
 /* ---------- CSV Formatter for Monthly Sponsor Proof-of-Performance Report ---------- */
@@ -566,7 +568,7 @@ function csvCell(val: string | number | null | undefined): string {
 
 export function formatSponsorReportCsv(report: SponsorMonthlyReport): string {
   const lines: string[] = [
-    ['Postcards from Iowa — Sponsor Proof-of-Performance Report'].map(csvCell).join(','),
+    [`${APP_NAME} — Sponsor Proof-of-Performance Report`].map(csvCell).join(','),
     ['Sponsor', report.sponsor.name, 'Category', SPONSOR_CATEGORY_LABELS[report.sponsor.category]].map(csvCell).join(','),
     ['Window (America/Chicago)', `${report.from} to ${report.to}`].map(csvCell).join(','),
     [

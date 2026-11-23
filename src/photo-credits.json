@@ -1,4 +1,68 @@
 {
+  "allamakee-black-hawk": {
+    "title": "File:Black Hawk Bridge, Lansing, Iowa.jpg",
+    "author": "Franjklogos",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Black_Hawk_Bridge,_Lansing,_Iowa.jpg",
+    "credit": "Photo: Franjklogos / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "allamakee-lock-dam-9": {
+    "title": "File:Mississippi River Lock and Dam number 9.jpg",
+    "author": "USGS",
+    "license": "Public domain",
+    "licenseUrl": null,
+    "source": "https://commons.wikimedia.org/wiki/File:Mississippi_River_Lock_and_Dam_number_9.jpg",
+    "credit": "Photo: USGS (Public domain)"
+  },
+  "allamakee-mount-hosmer": {
+    "title": "File:View mt hosmer.jpg",
+    "author": "Dukedauphin",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:View_mt_hosmer.jpg",
+    "credit": "Photo: Dukedauphin / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "allamakee-painted-rock": {
+    "title": "File:Paint Creek in Winter Iowa (24377875920).jpg",
+    "author": "Tony Webster from Portland, Oregon",
+    "license": "CC BY-SA 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Paint_Creek_in_Winter_Iowa_(24377875920).jpg",
+    "credit": "Photo: Tony Webster from Portland, Oregon / CC BY-SA 2.0, via Wikimedia Commons"
+  },
+  "allamakee-postville": {
+    "title": "File:Lansing Iowa.jpg",
+    "author": "Kevin Schuchmann",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Lansing_Iowa.jpg",
+    "credit": "Photo: Kevin Schuchmann / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "allamakee-stone-church": {
+    "title": "File:Otto J- Hager House 2012-09-26 20-07-08.jpg",
+    "author": "James M Larson",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Otto_J-_Hager_House_2012-09-26_20-07-08.jpg",
+    "credit": "Photo: James M Larson / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "allamakee-trout-creek": {
+    "title": "File:Brown Trout caught on Driftless Area National Wildlife Refuge (46975509694).jpg",
+    "author": "U.S. Fish and Wildlife Service - Midwest Region",
+    "license": "Public domain",
+    "licenseUrl": null,
+    "source": "https://commons.wikimedia.org/wiki/File:Brown_Trout_caught_on_Driftless_Area_National_Wildlife_Refuge_(46975509694).jpg",
+    "credit": "Photo: U.S. Fish and Wildlife Service - Midwest Region (Public domain)"
+  },
+  "allamakee-waukon-dairy": {
+    "title": "File:Krieg Valley Dairy Farm - panoramio.jpg",
+    "author": "Corey Coyle",
+    "license": "CC BY 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Krieg_Valley_Dairy_Farm_-_panoramio.jpg",
+    "credit": "Photo: Corey Coyle / CC BY 3.0, via Wikimedia Commons"
+  },
   "american-gothic": {
     "title": "File:American Gothic House in Eldon, Iowa - 50872351807.jpg",
     "author": "Eric Friedebach",
@@ -22,6 +86,206 @@
     "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
     "source": "https://commons.wikimedia.org/wiki/File:2013_Iowa_State_Fair_(9573624296).jpg",
     "credit": "Photo: Phil Roeder from Des Moines, IA, USA / CC BY 2.0, via Wikimedia Commons"
+  },
+  "boone-apple-bluffs": {
+    "title": "File:Great Lakes Seaway Trail - Cornucopia - NARA - 7718821.jpg",
+    "author": "Unknown authorUnknown author or not provided",
+    "license": "Public domain",
+    "licenseUrl": null,
+    "source": "https://commons.wikimedia.org/wiki/File:Great_Lakes_Seaway_Trail_-_Cornucopia_-_NARA_-_7718821.jpg",
+    "credit": "Photo: Unknown authorUnknown author or not provided (Public domain)"
+  },
+  "boone-arboretum": {
+    "title": "File:BooneCountyCourthouse.jpg",
+    "author": "Dan Breyfogle",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:BooneCountyCourthouse.jpg",
+    "credit": "Photo: Dan Breyfogle / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "boone-kate-shelley": {
+    "title": "File:Kate Shelley High Bridge-Construction-center facing west.jpg",
+    "author": "The posp",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Kate_Shelley_High_Bridge-Construction-center_facing_west.jpg",
+    "credit": "Photo: The posp / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "boone-ledges-bridge": {
+    "title": "File:LedgesStateParkBridge.jpg",
+    "author": "McGhiever",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:LedgesStateParkBridge.jpg",
+    "credit": "Photo: McGhiever / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "boone-madrid-coal": {
+    "title": "File:Carl & Ulrika Dalander Cassel House.jpg",
+    "author": "Cubsftw",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Carl_%26_Ulrika_Dalander_Cassel_House.jpg",
+    "credit": "Photo: Cubsftw / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "boone-mamie-birthplace": {
+    "title": "File:White House Card signed by First Lady Mamie Doud Eisenhower.jpg",
+    "author": "Barnej",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:White_House_Card_signed_by_First_Lady_Mamie_Doud_Eisenhower.jpg",
+    "credit": "Photo: Barnej / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "boone-seven-oaks": {
+    "title": "File:M&StL lives!.jpg",
+    "author": "Jerry Huddleston",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:M%26StL_lives!.jpg",
+    "credit": "Photo: Jerry Huddleston / CC BY 2.0, via Wikimedia Commons"
+  },
+  "boone-wagon-wheel": {
+    "title": "File:BooneBridge2.JPG",
+    "author": "Dagwin57",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:BooneBridge2.JPG",
+    "credit": "Photo: Dagwin57 / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "dickinson-gardner-cabin": {
+    "title": "File:Lake Park House, Spirit Lake, Iowa, by Frank F. Roblin.jpg",
+    "author": "Roblin, Frank F. -- Photographer",
+    "license": "Public domain",
+    "licenseUrl": null,
+    "source": "https://commons.wikimedia.org/wiki/File:Lake_Park_House,_Spirit_Lake,_Iowa,_by_Frank_F._Roblin.jpg",
+    "credit": "Photo: Roblin, Frank F. -- Photographer (Public domain)"
+  },
+  "dickinson-gull-point": {
+    "title": "File:Dickinson County - Gull Point State Park, Area B - 20190902134750.jpg",
+    "author": "KoryUnderscore",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Dickinson_County_-_Gull_Point_State_Park,_Area_B_-_20190902134750.jpg",
+    "credit": "Photo: KoryUnderscore / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "dickinson-legend-coaster": {
+    "title": "File:Passengers leaving the 'Hiawatha' at Arnold's Park, West Okobji Lake, by Frank F. Roblin 2.jpg",
+    "author": "Roblin, Frank F. -- Photographer",
+    "license": "Public domain",
+    "licenseUrl": null,
+    "source": "https://commons.wikimedia.org/wiki/File:Passengers_leaving_the_%27Hiawatha%27_at_Arnold%27s_Park,_West_Okobji_Lake,_by_Frank_F._Roblin_2.jpg",
+    "credit": "Photo: Roblin, Frank F. -- Photographer (Public domain)"
+  },
+  "dickinson-okoboji-sails": {
+    "title": "File:Okoboji Bridge, Spanning Strait betweent East & West Okoboji Lakes, Okoboji (Dickinson County, Iowa).jpg",
+    "author": "Clayton Fraser, Fraserdesign, Photographer",
+    "license": "Public domain",
+    "licenseUrl": null,
+    "source": "https://commons.wikimedia.org/wiki/File:Okoboji_Bridge,_Spanning_Strait_betweent_East_%26_West_Okoboji_Lakes,_Okoboji_(Dickinson_County,_Iowa).jpg",
+    "credit": "Photo: Clayton Fraser, Fraserdesign, Photographer (Public domain)"
+  },
+  "dickinson-queen-ii": {
+    "title": "File:Head of West Okoboji Lake LCCN2013645031.jpg",
+    "author": "Williamz, L. F. (Lucius F.), copyright claimant",
+    "license": "Public domain",
+    "licenseUrl": null,
+    "source": "https://commons.wikimedia.org/wiki/File:Head_of_West_Okoboji_Lake_LCCN2013645031.jpg",
+    "credit": "Photo: Williamz, L. F. (Lucius F.), copyright claimant (Public domain)"
+  },
+  "dickinson-silver-fen": {
+    "title": "File:Silver Lake Mammoth September 2016 001.jpg",
+    "author": "King of Hearts",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Silver_Lake_Mammoth_September_2016_001.jpg",
+    "credit": "Photo: King of Hearts / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "dickinson-spine-trail": {
+    "title": "File:Sailing West Lake Okoboji IA (476317210).jpg",
+    "author": "Jeff Wilson",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Sailing_West_Lake_Okoboji_IA_(476317210).jpg",
+    "credit": "Photo: Jeff Wilson / CC BY 2.0, via Wikimedia Commons"
+  },
+  "dickinson-winter-games": {
+    "title": "File:Houseboats in ice.JPG",
+    "author": "Madereugeneandrew",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Houseboats_in_ice.JPG",
+    "credit": "Photo: Madereugeneandrew / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "dubuque-balltown-ridge": {
+    "title": "File:Mississippi scenic overlook in Balltown, Iowa.jpg",
+    "author": "James Steakley",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Mississippi_scenic_overlook_in_Balltown,_Iowa.jpg",
+    "credit": "Photo: James Steakley / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "dubuque-basilica": {
+    "title": "File:Basilica of Saint Francis Xavier (Dyersville, Iowa), exterior, cornerstone.jpg",
+    "author": "Nheyob",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Basilica_of_Saint_Francis_Xavier_(Dyersville,_Iowa),_exterior,_cornerstone.jpg",
+    "credit": "Photo: Nheyob / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "dubuque-courthouse-dome": {
+    "title": "File:Dubuque County Courthouse 2.jpg",
+    "author": "Kepper66",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Dubuque_County_Courthouse_2.jpg",
+    "credit": "Photo: Kepper66 / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "dubuque-crystal-cave": {
+    "title": "File:Stalactites and stalagmites in Nikau Cave.jpg",
+    "author": "Johnragla",
+    "license": "CC0",
+    "licenseUrl": "http://creativecommons.org/publicdomain/zero/1.0/deed.en",
+    "source": "https://commons.wikimedia.org/wiki/File:Stalactites_and_stalagmites_in_Nikau_Cave.jpg",
+    "credit": "Photo: Johnragla (CC0)"
+  },
+  "dubuque-eagle-point": {
+    "title": "File:Dubuque Eagle Point Park 01.jpg",
+    "author": "Dirk Hansen",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Dubuque_Eagle_Point_Park_01.jpg",
+    "credit": "Photo: Dirk Hansen / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "dubuque-farm-toys": {
+    "title": "File:Dyersville, IA - c. 1909.jpg",
+    "author": "Unknown authorUnknown author",
+    "license": "Public domain",
+    "licenseUrl": null,
+    "source": "https://commons.wikimedia.org/wiki/File:Dyersville,_IA_-_c._1909.jpg",
+    "credit": "Photo: Unknown authorUnknown author (Public domain)"
+  },
+  "dubuque-fenelon-elevator": {
+    "title": "File:Dubuque IA - 4th Street Elevator.jpg",
+    "author": "Dirk",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Dubuque_IA_-_4th_Street_Elevator.jpg",
+    "credit": "Photo: Dirk / CC BY 2.0, via Wikimedia Commons"
+  },
+  "dubuque-mines-spain": {
+    "title": "File:Julien Dubuque Monument.JPG",
+    "author": "Jwagg0309",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Julien_Dubuque_Monument.JPG",
+    "credit": "Photo: Jwagg0309 / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "dubuque-shot-tower": {
+    "title": "File:Shot Tower - panoramio.jpg",
+    "author": "Corey Coyle",
+    "license": "CC BY 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Shot_Tower_-_panoramio.jpg",
+    "credit": "Photo: Corey Coyle / CC BY 3.0, via Wikimedia Commons"
   },
   "effigy-mounds": {
     "title": "File:Effigy Mounds National Monument - Northeast Iowa along the Upper Mississippi River.JPG",
@@ -62,6 +326,134 @@
     "licenseUrl": "http://creativecommons.org/publicdomain/zero/1.0/deed.en",
     "source": "https://commons.wikimedia.org/wiki/File:Arnolds-Park-From-Lake.jpg",
     "credit": "Photo: MisterE727 (CC0)"
+  },
+  "madison-clark-tower": {
+    "title": "File:Winterset, Iowa (14210536504).jpg",
+    "author": "Ken Lund from Reno, Nevada, USA",
+    "license": "CC BY-SA 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Winterset,_Iowa_(14210536504).jpg",
+    "credit": "Photo: Ken Lund from Reno, Nevada, USA / CC BY-SA 2.0, via Wikimedia Commons"
+  },
+  "madison-courthouse": {
+    "title": "File:Madison County, Iowa Courthouse.jpg",
+    "author": "en:User:Cburnett",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "http://creativecommons.org/licenses/by-sa/3.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:Madison_County,_Iowa_Courthouse.jpg",
+    "credit": "Photo: en:User:Cburnett / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "madison-cutler-bridge": {
+    "title": "File:Cutler Donahoe Covered Bridge.jpg",
+    "author": "Teddi Yaeger",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Cutler_Donahoe_Covered_Bridge.jpg",
+    "credit": "Photo: Teddi Yaeger / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "madison-delicious-apple": {
+    "title": "File:Apple farm Red Delicious hail nets.jpg",
+    "author": "Benjamint444",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "http://creativecommons.org/licenses/by-sa/3.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:Apple_farm_Red_Delicious_hail_nets.jpg",
+    "credit": "Photo: Benjamint444 / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "madison-holliwell-bridge": {
+    "title": "File:Holliwell covered bridge 1.jpg",
+    "author": "Ymblanter",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Holliwell_covered_bridge_1.jpg",
+    "credit": "Photo: Ymblanter / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "madison-john-wayne": {
+    "title": "File:John Wayne Birthplace Museum in Winterset.jpg",
+    "author": "Ser Amantio di Nicolao",
+    "license": "CC0",
+    "licenseUrl": "http://creativecommons.org/publicdomain/zero/1.0/deed.en",
+    "source": "https://commons.wikimedia.org/wiki/File:John_Wayne_Birthplace_Museum_in_Winterset.jpg",
+    "credit": "Photo: Ser Amantio di Nicolao (CC0)"
+  },
+  "madison-pammel-park": {
+    "title": "File:WintersetIAPark2.JPG",
+    "author": "Ommnomnomgulp (talk) (Uploads) formerly MadMaxMarchHare",
+    "license": "CC BY 2.5",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.5",
+    "source": "https://commons.wikimedia.org/wiki/File:WintersetIAPark2.JPG",
+    "credit": "Photo: Ommnomnomgulp (talk) (Uploads) formerly MadMaxMarchHare / CC BY 2.5, via Wikimedia Commons"
+  },
+  "madison-quilt-museum": {
+    "title": "File:Crazy quilt - DPLA - ef42013ff1d15bffb19e77afdcee64e1 (page 5).jpg",
+    "author": "Dulin, Zella",
+    "license": "Public domain",
+    "licenseUrl": null,
+    "source": "https://commons.wikimedia.org/wiki/File:Crazy_quilt_-_DPLA_-_ef42013ff1d15bffb19e77afdcee64e1_(page_5).jpg",
+    "credit": "Photo: Dulin, Zella (Public domain)"
+  },
+  "marion-cordova-tower": {
+    "title": "File:Red Rock Lake Des Moines River.jpg",
+    "author": "U.S. Army Corps of Engineers, photographer not specified or unknown",
+    "license": "Public domain",
+    "licenseUrl": null,
+    "source": "https://commons.wikimedia.org/wiki/File:Red_Rock_Lake_Des_Moines_River.jpg",
+    "credit": "Photo: U.S. Army Corps of Engineers, photographer not specified or unknown (Public domain)"
+  },
+  "marion-dutch-bakery": {
+    "title": "File:Pella High School Marching Dutch.jpg",
+    "author": "Paul VanDerWerf",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Pella_High_School_Marching_Dutch.jpg",
+    "credit": "Photo: Paul VanDerWerf / CC BY 2.0, via Wikimedia Commons"
+  },
+  "marion-horns-ferry": {
+    "title": "File:Marion county courthouse.jpg",
+    "author": "EvilAleccat",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Marion_county_courthouse.jpg",
+    "credit": "Photo: EvilAleccat / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "marion-klokkenspel": {
+    "title": "File:Pella tulip festival 2024 24.jpg",
+    "author": "Dirk DBQ",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Pella_tulip_festival_2024_24.jpg",
+    "credit": "Photo: Dirk DBQ / CC BY 2.0, via Wikimedia Commons"
+  },
+  "marion-knoxville-sprint": {
+    "title": "File:Knoxville, Iowa (14208245012).jpg",
+    "author": "Ken Lund from Reno, Nevada, USA",
+    "license": "CC BY-SA 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Knoxville,_Iowa_(14208245012).jpg",
+    "credit": "Photo: Ken Lund from Reno, Nevada, USA / CC BY-SA 2.0, via Wikimedia Commons"
+  },
+  "marion-molengracht": {
+    "title": "File:Pella tulip festival 2024 18.jpg",
+    "author": "Dirk DBQ",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Pella_tulip_festival_2024_18.jpg",
+    "credit": "Photo: Dirk DBQ / CC BY 2.0, via Wikimedia Commons"
+  },
+  "marion-pelicans": {
+    "title": "File:Red Rock Dam.jpg",
+    "author": "Kb03",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Red_Rock_Dam.jpg",
+    "credit": "Photo: Kb03 / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "marion-red-rock-bridge": {
+    "title": "File:Red Rock Reservoir, Near Pella, Iowa (14024019189).jpg",
+    "author": "Ken Lund from Reno, Nevada, USA",
+    "license": "CC BY-SA 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Red_Rock_Reservoir,_Near_Pella,_Iowa_(14024019189).jpg",
+    "credit": "Photo: Ken Lund from Reno, Nevada, USA / CC BY-SA 2.0, via Wikimedia Commons"
   },
   "pella-tulips": {
     "title": "File:Vermeer Mill - Pella, Iowa (24380387470).jpg",
@@ -391,6 +783,62 @@
     "source": "https://commons.wikimedia.org/wiki/File:Windmill_downtown_in_Pella_IA_-_panoramio.jpg",
     "credit": "Photo: Chanilim714 / CC BY-SA 3.0, via Wikimedia Commons"
   },
+  "polk-botanical-dome": {
+    "title": "File:Des Moines Botanical Center entrance.jpg",
+    "author": "James Steakley",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Des_Moines_Botanical_Center_entrance.jpg",
+    "credit": "Photo: James Steakley / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "polk-farmers-market": {
+    "title": "File:4th Street Downtown Des Moines.jpg",
+    "author": "Dsmspence",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:4th_Street_Downtown_Des_Moines.jpg",
+    "credit": "Photo: Dsmspence / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "polk-grays-lake": {
+    "title": "File:Gray's Lake Park Winter.jpg",
+    "author": "Jesse, Robbins",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Gray%27s_Lake_Park_Winter.jpg",
+    "credit": "Photo: Jesse, Robbins / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "polk-living-history": {
+    "title": "File:Living History Farms 66.jpg",
+    "author": "Dennis Bratland",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Living_History_Farms_66.jpg",
+    "credit": "Photo: Dennis Bratland / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "polk-salisbury-house": {
+    "title": "File:Salisbury House, back view from gardens.JPG",
+    "author": "Jmaxschwerd",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Salisbury_House,_back_view_from_gardens.JPG",
+    "credit": "Photo: Jmaxschwerd / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "polk-sculpture-park": {
+    "title": "File:View from the Pappajohn Sculpture Park.jpg",
+    "author": "Dsmspence",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:View_from_the_Pappajohn_Sculpture_Park.jpg",
+    "credit": "Photo: Dsmspence / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "polk-women-bridge": {
+    "title": "File:Des Moines Pedestrian Bridge (10545999774).jpg",
+    "author": "Alex Bellink",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Des_Moines_Pedestrian_Bridge_(10545999774).jpg",
+    "credit": "Photo: Alex Bellink / CC BY 2.0, via Wikimedia Commons"
+  },
   "roseman-bridge": {
     "title": "File:Roseman Covered Bridge of Madison County, Iowa.jpg",
     "author": "Teddi Yaeger",
@@ -414,5 +862,213 @@
     "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
     "source": "https://commons.wikimedia.org/wiki/File:2014_Iowa_State_Fair_(14795207817).jpg",
     "credit": "Photo: Phil Roeder from Des Moines, IA, USA / CC BY 2.0, via Wikimedia Commons"
+  },
+  "story-ada-hayden": {
+    "title": "File:AdaHayden Ames Iowa.jpg",
+    "author": "User:Manop",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "http://creativecommons.org/licenses/by-sa/3.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:AdaHayden_Ames_Iowa.jpg",
+    "credit": "Photo: User:Manop / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "story-campanile": {
+    "title": "File:Campanile at Iowa State University, Ames (48660904366) (cropped).jpg",
+    "author": "Tony Webster",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Campanile_at_Iowa_State_University,_Ames_(48660904366)_(cropped).jpg",
+    "credit": "Photo: Tony Webster / CC BY 2.0, via Wikimedia Commons"
+  },
+  "story-carousel": {
+    "title": "File:Oaks Park carousel horse head - Portland Oregon.jpg",
+    "author": "Ian Poellet",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Oaks_Park_carousel_horse_head_-_Portland_Oregon.jpg",
+    "credit": "Photo: Ian Poellet / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "story-jack-trice": {
+    "title": "File:Jack Trice Stadium - South Endzone.jpg",
+    "author": "Pud00",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Jack_Trice_Stadium_-_South_Endzone.jpg",
+    "credit": "Photo: Pud00 / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "story-lincoln-highway": {
+    "title": "File:NevadaIowaLincolnHighway.jpg",
+    "author": "DrReload",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:NevadaIowaLincolnHighway.jpg",
+    "credit": "Photo: DrReload / CC BY 4.0, via Wikimedia Commons"
+  },
+  "story-octagon-main": {
+    "title": "File:Ames Iowa Main Street (bannerportada esvoy).jpg",
+    "author": "Tim Kiser (w:User:Malepheasant)",
+    "license": "CC BY-SA 2.5",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.5",
+    "source": "https://commons.wikimedia.org/wiki/File:Ames_Iowa_Main_Street_(bannerportada_esvoy).jpg",
+    "credit": "Photo: Tim Kiser (w:User:Malepheasant) / CC BY-SA 2.5, via Wikimedia Commons"
+  },
+  "story-reiman-gardens": {
+    "title": "File:Reiman Gardens 01.jpg",
+    "author": "Dirk DBQ",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Reiman_Gardens_01.jpg",
+    "credit": "Photo: Dirk DBQ / CC BY 2.0, via Wikimedia Commons"
+  },
+  "story-skunk-greenbelt": {
+    "title": "File:Bear Creek Lake (10029134626) (2).jpg",
+    "author": "Virginia State Parks staff",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Bear_Creek_Lake_(10029134626)_(2).jpg",
+    "credit": "Photo: Virginia State Parks staff / CC BY 2.0, via Wikimedia Commons"
+  },
+  "wapello-antique-biplane": {
+    "title": "File:Beech 18 N127ML at the 2015 Blakesburg Fly-In.jpg",
+    "author": "David Miller",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Beech_18_N127ML_at_the_2015_Blakesburg_Fly-In.jpg",
+    "credit": "Photo: David Miller / CC BY 2.0, via Wikimedia Commons"
+  },
+  "wapello-burlington-depot": {
+    "title": "File:Ottumwa station - May 2017.jpg",
+    "author": "Mitchazenia",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Ottumwa_station_-_May_2017.jpg",
+    "credit": "Photo: Mitchazenia / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "wapello-canteen-alley": {
+    "title": "File:Canteen Lunch in the Alley - head-on.jpg",
+    "author": "Ser Amantio di Nicolao",
+    "license": "CC0",
+    "licenseUrl": "http://creativecommons.org/publicdomain/zero/1.0/deed.en",
+    "source": "https://commons.wikimedia.org/wiki/File:Canteen_Lunch_in_the_Alley_-_head-on.jpg",
+    "credit": "Photo: Ser Amantio di Nicolao (CC0)"
+  },
+  "wapello-chief-park": {
+    "title": "File:Wapello County, Iowa Courthouse.jpg",
+    "author": "en:User:Cburnett",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "http://creativecommons.org/licenses/by-sa/3.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:Wapello_County,_Iowa_Courthouse.jpg",
+    "credit": "Photo: en:User:Cburnett / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "wapello-eldon-depot": {
+    "title": "File:Eldon Carnegie Public Library (Eldon, Iowa).jpg",
+    "author": "Mcmillin24",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Eldon_Carnegie_Public_Library_(Eldon,_Iowa).jpg",
+    "credit": "Photo: Mcmillin24 / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "wapello-jefferson-viaduct": {
+    "title": "File:Des Moines River Flooding - Ottumwa, Iowa (46584176735).jpg",
+    "author": "Tony Webster from Minneapolis, Minnesota, United States",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Des_Moines_River_Flooding_-_Ottumwa,_Iowa_(46584176735).jpg",
+    "credit": "Photo: Tony Webster from Minneapolis, Minnesota, United States / CC BY 2.0, via Wikimedia Commons"
+  },
+  "wapello-mars-hill": {
+    "title": "File:SLC-12. Deuel Pioneer Log Cabin (next to the Church History Museum) on the Mormon Pioneer National Historic Trail (2008) (2145f37e-5098-4271-9552-62460649fa61).jpg",
+    "author": "NPS Staff (Photo Credit: NPS)",
+    "license": "Public domain",
+    "licenseUrl": null,
+    "source": "https://commons.wikimedia.org/wiki/File:SLC-12._Deuel_Pioneer_Log_Cabin_(next_to_the_Church_History_Museum)_on_the_Mormon_Pioneer_National_Historic_Trail_(2008)_(2145f37e-5098-4271-9552-62460649fa61).jpg",
+    "credit": "Photo: NPS Staff (Photo Credit: NPS) (Public domain)"
+  },
+  "wapello-ottumwa-lagoon": {
+    "title": "File:20120527 086 BNSF Railroad, Ottumwa, Iowa (7897343816).jpg",
+    "author": "David Wilson from Oak Park, Illinois, USA",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:20120527_086_BNSF_Railroad,_Ottumwa,_Iowa_(7897343816).jpg",
+    "credit": "Photo: David Wilson from Oak Park, Illinois, USA / CC BY 2.0, via Wikimedia Commons"
+  },
+  "wapello-twin-galaxies": {
+    "title": "File:Ottumwa, Iowa (11004354313).jpg",
+    "author": "Ken Lund from Reno, Nevada, USA",
+    "license": "CC BY-SA 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Ottumwa,_Iowa_(11004354313).jpg",
+    "credit": "Photo: Ken Lund from Reno, Nevada, USA / CC BY-SA 2.0, via Wikimedia Commons"
+  },
+  "warren-ahquabi-lodge": {
+    "title": "File:Kayak sunset Lake Ahquabi State Park.jpg",
+    "author": "Kvhuegel",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Kayak_sunset_Lake_Ahquabi_State_Park.jpg",
+    "credit": "Photo: Kvhuegel / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "warren-annett-prairie": {
+    "title": "File:Neal Smith National Wildlife Refuge-Visitor Center.jpg",
+    "author": "Peterwchen",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Neal_Smith_National_Wildlife_Refuge-Visitor_Center.jpg",
+    "credit": "Photo: Peterwchen / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "warren-buxton-park": {
+    "title": "File:Warren County Iowa new courthouse.jpg",
+    "author": "Dave Anderson",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Warren_County_Iowa_new_courthouse.jpg",
+    "credit": "Photo: Dave Anderson / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "warren-coal-creek": {
+    "title": "File:Imes Covered Bridge.jpg",
+    "author": "Jet Lowe",
+    "license": "Public domain",
+    "licenseUrl": null,
+    "source": "https://commons.wikimedia.org/wiki/File:Imes_Covered_Bridge.jpg",
+    "credit": "Photo: Jet Lowe (Public domain)"
+  },
+  "warren-cumming-trail": {
+    "title": "File:St. Patrick's Catholic Church in Cumming, Iowa.jpg",
+    "author": "Teddi Yaeger",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:St._Patrick%27s_Catholic_Church_in_Cumming,_Iowa.jpg",
+    "credit": "Photo: Teddi Yaeger / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "warren-metro-opera": {
+    "title": "File:Indianola Carnegie Library Iowa 2019-2184.jpg",
+    "author": "Paul R. Burley",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Indianola_Carnegie_Library_Iowa_2019-2184.jpg",
+    "credit": "Photo: Paul R. Burley / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "warren-simpson-maples": {
+    "title": "File:Simpson College Entrance Sign 2019-2224.jpg",
+    "author": "Paul R. Burley",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Simpson_College_Entrance_Sign_2019-2224.jpg",
+    "credit": "Photo: Paul R. Burley / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "warren-summerset-trail": {
+    "title": "File:Summerset Trail.jpg",
+    "author": "Tim Kiser (w:User:Malepheasant)",
+    "license": "CC BY-SA 2.5",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.5",
+    "source": "https://commons.wikimedia.org/wiki/File:Summerset_Trail.jpg",
+    "credit": "Photo: Tim Kiser (w:User:Malepheasant) / CC BY-SA 2.5, via Wikimedia Commons"
+  },
+  "warren-summerset-winery": {
+    "title": "File:Autumn grapevines.jpg",
+    "author": "Balise42",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Autumn_grapevines.jpg",
+    "credit": "Photo: Balise42 / CC BY-SA 4.0, via Wikimedia Commons"
   }
 }

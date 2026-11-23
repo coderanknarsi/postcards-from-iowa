@@ -137,7 +137,7 @@ export function AdminAuthGate({
           <span className={`adm-env-pill env-${envKind}`}>{envKind.toUpperCase()}</span>
           <h1>{APP_NAME} Admin Console</h1>
           <p className="adm-muted">
-            Private operations console for photos, Daily Puzzles, Pop Cans prizes, and Iowa sponsors.
+            Private operations console for photos, Daily Puzzles, Pop Cans prizes, and local sponsors.
           </p>
         </div>
 
@@ -219,7 +219,7 @@ export function AdminAuthGate({
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="owner@postcardsfromiowa.com"
+                placeholder="owner@postcardsfromthemidwest.com"
               />
             </label>
             <label className="adm-field">
@@ -289,7 +289,7 @@ export function AdminAuthGate({
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="owner@postcardsfromiowa.com"
+                placeholder="owner@postcardsfromthemidwest.com"
               />
             </label>
             <button type="submit" className="adm-btn adm-btn-primary" disabled={busy}>

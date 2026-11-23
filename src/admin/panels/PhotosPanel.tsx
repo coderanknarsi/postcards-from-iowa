@@ -15,7 +15,10 @@ import {
   XCircle,
 } from 'lucide-react';
 import { STORAGE_PREFIX } from '../../brand';
-import type { CommunityPhoto } from '../../communityPhotos';
+import {
+  formatCommunityPhotoTitle,
+  type CommunityPhoto,
+} from '../../communityPhotos';
 import { formatDay, nextOpenSunday, publicCredit, type FeaturedPuzzle } from '../../featured';
 import { parSeconds, type Level, type Tier } from '../../game';
 import { tuneSeed, type LevelCheck } from '../../levelCheck';
@@ -277,7 +280,7 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
         focusX: 0.5,
         focusY: 0.5,
         zoom: 1,
-        title: file.name.replace(/\.[a-z0-9]+$/i, '').replace(/[-_]+/g, ' '),
+        title: '',
         county: '',
         town: '',
         story: '',
@@ -342,10 +345,10 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
   const dayToFeature = featureDay || defaultDay;
   const creditToFeature = featureCredit.trim() || publicCredit(meta.credit, meta.town);
   const creditForGallery = galleryCredit.trim() || publicCredit(meta.credit, meta.town);
+  const resolvedGalleryTitle = formatCommunityPhotoTitle(meta.title, meta.town, meta.county);
   const canPublishGallery = Boolean(
     selected &&
       selected.rightsConfirmed &&
-      meta.title.trim() &&
       meta.county &&
       creditForGallery &&
       (galleryHome || galleryBetween),
@@ -356,10 +359,13 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
     setBusy(true);
     try {
       const photoData = await toDataUrl(selected.photo);
+      const cleanTitle = meta.title.trim()
+        ? formatCommunityPhotoTitle(meta.title, meta.town, meta.county)
+        : resolvedGalleryTitle;
       await adminPublishCommunityPhoto({
         id: linkedGallery?.id,
         submissionId: selected.id,
-        title: meta.title.trim(),
+        title: cleanTitle,
         town: meta.town.trim(),
         county: countyLabel(meta.county),
         story: meta.story.trim(),
@@ -377,14 +383,14 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
         county: countyLabel(meta.county),
         story: meta.story.trim(),
         credit: meta.credit.trim(),
-        slug: meta.slug,
+        slug: meta.slug || slugify(cleanTitle),
         reviewNote: note,
       }).catch(() => undefined);
       await refreshAll();
       onToast(
         linkedGallery
-          ? `Updated "${meta.title.trim()}" in Neighbor Gallery.`
-          : `Published "${meta.title.trim()}" to Neighbor Gallery!`,
+          ? `Updated "${cleanTitle}" in Neighbor Gallery.`
+          : `Published "${cleanTitle}" to Neighbor Gallery!`,
       );
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not publish to Neighbor Gallery.');
@@ -755,6 +761,7 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
                 <span>Landmark / Postcard Title</span>
                 <input
                   value={meta.title}
+                  placeholder={`Optional — defaults to "${resolvedGalleryTitle}"`}
                   onChange={(e) => setMeta({ ...meta, title: e.target.value, slug: meta.slug || slugify(e.target.value) })}
                 />
               </label>
@@ -801,8 +808,21 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
 
             <p className="adm-rights-note">
               {selected.rightsConfirmed
-                ? '✓ Submitter confirmed original ownership & permission to publish.'
+                ? '✓ Submitter confirmed original ownership & permission to publish (Neighbor Gallery + puzzle art inspiration).'
                 : '⚠ Rights confirmation flag missing — verify permission before publishing.'}
+              {selected.photographer || selected.stateCode ? (
+                <>
+                  {' '}
+                  · <b>State:</b> {selected.stateCode ?? 'IA'}
+                  {selected.photographer ? (
+                    <>
+                      {' '}
+                      · <b>Taken by:</b> {selected.photographer}
+                    </>
+                  ) : null}{' '}
+                  · <b>Credit badge:</b> {selected.credit}
+                </>
+              ) : null}
             </p>
 
             {/* Publish as Real-Photo Neighbor Snapshot (No Pixel Quantization Needed) */}
@@ -944,7 +964,7 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
               <button
                 type="button"
                 className="adm-btn adm-btn-primary"
-                disabled={!ready || busy}
+                disabled={(!ready && !canPublishGallery) || busy}
                 onClick={() =>
                   void (canPublishGallery
                     ? publishToNeighborGallery()

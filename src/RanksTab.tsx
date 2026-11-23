@@ -2,12 +2,13 @@
  * Sponsored Prize Leaderboards, Join-the-Leaderboard enrollment, Official Prize Rules, and Winner Claim sheets.
  *
  * Strictly purchase-neutral: ranks on counted Pop Cans (up to 1,000/day from gameplay; county & approved/featured
- * photo milestones exempt). Coins and real-money items never grant Pop Cans or speed up daily caps.
+ * photo milestones exempt). Coins, rewarded ads, and real-money items never grant Pop Cans or raise daily caps.
  */
 import { useEffect, useRef, useState } from 'react';
 import {
   Award,
   Check,
+  Clock,
   Edit3,
   Gift,
   HelpCircle,
@@ -15,22 +16,25 @@ import {
   MapPin,
   RefreshCw,
   ScrollText,
+  ShieldCheck,
   Sparkles,
   Star,
   UserPlus,
   X,
 } from 'lucide-react';
-import { APP_NAME } from './brand';
+import { APP_NAME, ENABLE_SPONSORS } from './brand';
 import { useNow } from './diesel';
 import { LEVELS } from './game';
 import {
   leaderboardService,
+  SELF_FUNDED_PRIZES,
   type LeaderboardSnapshot,
   type PrizeAward,
   type SponsorPrize,
   type WinnersWallEntry,
 } from './leaderboard';
 import { OffersModal } from './OffersModal';
+import { NeighborInviteCard } from './NeighborInviteCard';
 import { PopCan } from './PopCan';
 import { SponsorLockup, useLiveSponsors } from './SponsorLockup';
 import { resolvePrizePresenter, type SponsorshipFlight } from './sponsors';
@@ -84,9 +88,7 @@ const EARNING_GUIDE: ReadonlyArray<{ source: string; detail: string; amount: str
   { source: 'Daily Puzzle', detail: '+10 per streak day (up to +70)', amount: '+150–220' },
   { source: "Neighbor's Postcard", detail: 'Featured community photo puzzle', amount: '+100' },
   { source: 'County Complete', detail: 'Finishing every stop in a county', amount: '+300', exempt: true },
-  { source: 'Your Iowa Photo chosen', detail: 'Approved (+250) or Featured (+750 total)', amount: '+250 / +750', exempt: true },
   { source: 'Replaying cleared levels', detail: 'By difficulty · halves with boosters or repeats', amount: '+10–40' },
-  { source: 'Optional reward video', detail: 'Fuel Stop, booster, or slot rescue (max 5/day)', amount: '+10' },
 ];
 
 export function OfficialRulesModal({
@@ -156,18 +158,21 @@ export function OfficialRulesModal({
             <div className="guide-callout">
               <b>Why is there a {DAILY_COUNTED_CAP.toLocaleString()}/day Prize Board cap?</b>
               <p>
-                Up to <b>{DAILY_COUNTED_CAP.toLocaleString()} gameplay Pop Cans a day</b> count toward Weekly, Monthly,
-                and Year-End Prize Boards (one-time county &amp; photo milestones always count on top). That keeps
-                every board fair — steady daily puzzle play wins, never buying coins or diesel!
+                Up to <b>{DAILY_COUNTED_CAP.toLocaleString()} gameplay Pop Cans a day</b> count toward Monthly and
+                End-of-Year Prize Boards (one-time county milestones always count on top). Sharing, Neighbor Invites,
+                and approved Neighbor Postcard photos reward bonus <b>Coins</b>—never Pop Cans—so steady daily puzzle
+                skill wins every board!
               </p>
             </div>
 
             <div className="guide-callout guide-callout-gold">
-              <b>Real Iowa Sponsor Prizes (Level {LEADERBOARD_UNLOCK}+)</b>
+              <b>Monthly &amp; End-of-Year Prizes (Level {LEADERBOARD_UNLOCK}+)</b>
               <p>
-                Local sponsors present Weekly, Monthly, and Year-End prizes on the <b>Prize Board (Iowa 18+)</b>.
-                Verified #1 finishers get 14 days in-app to enter an Iowa shipping address. Players anywhere (13+) can
-                climb the <b>Everyone</b> board and unlock all 8 Iowa Rank titles!
+                {ENABLE_SPONSORS
+                  ? 'Local sponsors present Monthly and End-of-Year prizes on the '
+                  : `${APP_NAME} funds Monthly and End-of-Year Grand Prizes on the `}
+                <b>Prize Board (Iowa 18+)</b>. Verified #1 finishers get 14 days in-app to enter an Iowa shipping
+                address. Players anywhere (13+) can climb the <b>Everyone</b> board and unlock all 8 Iowa Rank titles!
               </p>
             </div>
 
@@ -197,38 +202,50 @@ export function OfficialRulesModal({
           </div>
         ) : (
           <div className="settings-text rules-scroll">
-            <p>
-              <b>No Purchase Necessary.</b> {APP_NAME} is free to play. Coins, boosters, and other purchasable items
-              never grant Pop Cans, raise the daily cap, or provide a ranking advantage. Clean 3★ puzzle clears require
-              zero boosters and earn bonus Pop Cans.
+            <p className="rules-highlight">
+              <b>No Purchase Necessary.</b> No purchase or payment of any kind is necessary to enter or win, and making
+              a purchase will not increase your chances of winning. {APP_NAME} is free to play. Coins, boosters,
+              diesel, and speed boosts are earned through play and cannot be bought with real money. They never award
+              Pop Cans or raise the daily cap. Watching ads is always optional and never awards Pop Cans.{' '}
+              <i>
+                (Placeholder Official Rules for launch — update final prize ARVs, contest dates, and organizer mailing
+                address prior to public prize periods.)
+              </i>
             </p>
-            {prize && (
+            {ENABLE_SPONSORS && prize ? (
               <p className="rules-highlight">
                 <b>Current Featured Prize:</b> {prize.title} · Presented by <b>{prize.sponsorName}</b> (Approximate
                 Retail Value: ${prize.arvUsd.toFixed(0)} USD).
               </p>
+            ) : (
+              <p>
+                <b>Active Self-Funded Prizes:</b>
+                <br />• <b>Monthly Prize:</b> {SELF_FUNDED_PRIZES.month.title} ({SELF_FUNDED_PRIZES.month.resetDate}).
+                <br />• <b>End-of-Year Grand Prize:</b> {SELF_FUNDED_PRIZES.year.title} (
+                {SELF_FUNDED_PRIZES.year.resetDate}).
+              </p>
             )}
             <p>
-              <b>Eligibility:</b> Anyone age 13 or older may create a handle and appear on the Everyone board.
-              Sponsored physical &amp; local prizes on the <b>Prize Board (Iowa 18+)</b> are open exclusively to legal
-              residents of the State of Iowa who are 18 years of age or older at the close of the applicable period.
-              Officers, employees, and immediate household members of the {APP_NAME} team or of the participating
-              sponsor funding that period&apos;s prize are not eligible to win that period&apos;s prize. Prizes are
-              awarded to the highest-ranked eligible verified player.
+              <b>Eligibility:</b> Anyone age 13 or older may create a handle and appear on the Everyone board. Physical
+              &amp; giveaway prizes on the <b>Prize Board (Iowa 18+)</b> are open exclusively to legal residents of the
+              State of Iowa who are 18 years of age or older at the close of the applicable period. Officers,
+              employees, and immediate household members of the {APP_NAME} team
+              {ENABLE_SPONSORS ? " or of any participating sponsor funding that period's prize" : ''} are not eligible
+              to win. Prizes are awarded to the highest-ranked eligible verified player. Void where prohibited.
             </p>
             <p>
-              <b>Periods (Central Time — America/Chicago):</b>
-              <br />• <b>Weekly:</b> Mondays 12:00 AM CT through Sundays 11:59:59 PM CT.
-              <br />• <b>Monthly:</b> 1st day of the month 12:00 AM CT through last day 11:59:59 PM CT.
-              <br />• <b>Year-End Grand Prize:</b> January 1 12:00 AM CT through December 31 11:59:59 PM CT.
+              <b>Leaderboard Periods (Central Time — America/Chicago):</b>
+              <br />• <b>Monthly Prize:</b> 1st day of the month 12:00 AM CT through last day 11:59:59 PM CT.
+              <br />• <b>End-of-Year Grand Prize:</b> January 1 12:00 AM CT through December 31 11:59:59 PM CT.
             </p>
             <p>
               <b>How Pop Cans Count:</b> First-time level clears (100), 3★ Clean Harvest bonus (+50), replays (10–40 by
               difficulty, halved if a booster is used and halved on same-day repeats), Daily Puzzle (150 + streak
-              bonus), Neighbors&apos; Postcards (100), and verified rewarded videos (10, max 5/day) count up to{' '}
+              bonus), and Neighbors&apos; Postcards (100) count up to{' '}
               <b>{DAILY_COUNTED_CAP.toLocaleString()} Pop Cans per day</b> toward Prize Boards. One-time County
-              Complete (+300) and curated player photo milestones (250 approved / 750 featured) count in full above the
-              daily cap. Pop Cans have no cash or redemption value and cannot be transferred.
+              Complete (+300) milestones count in full above the daily cap. Sharing, Neighbor Invites (+75 Coins after
+              Level 3), and approved Neighbor Postcards (+50–150 Coins) award in-game Coins only and never grant Pop
+              Cans. Pop Cans have no cash or redemption value and cannot be transferred.
             </p>
             <p>
               <b>Tie-Breakers:</b> Ties break in order by (1) most 3★ clears during the period, (2) most distinct
@@ -243,12 +260,13 @@ export function OfficialRulesModal({
               W-9 / 1099 reporting.
             </p>
             <p className="rules-disclaimer">
-              <b>Sponsor Role &amp; Fulfillment:</b> Prizes and in-store Neighbor Perks are donated by participating
-              Iowa sponsors (always marked &ldquo;Sponsored&rdquo; or &ldquo;Presented by&rdquo;) and shipped by the{' '}
-              {APP_NAME} team after verification. Participating sponsors do not administer the leaderboard, verify
-              gameplay, or select winners, and never receive player shipping addresses unless explicitly disclosed for a
-              specific prize. Google LLC is not a sponsor of, affiliated with, or responsible for conducting these
-              promotions.
+              <b>Organizer &amp; Platform Disclaimer:</b> Monthly and End-of-Year giveaways are administered and
+              fulfilled by the {APP_NAME} team after verification.{' '}
+              <b>
+                Google LLC is not a sponsor of, affiliated with, or responsible for conducting this giveaway or any{' '}
+                {APP_NAME} promotions.
+              </b>{' '}
+              Apple Inc. is also not a sponsor of or involved in this giveaway in any manner.
             </p>
           </div>
         )}
@@ -390,7 +408,7 @@ function JoinLeaderboardModal({
             onChange={(e) => setIowa18(e.target.checked)}
           />
           <span>
-            I am <b>18+ and live in Iowa</b> — include me on the Sponsored Prize Board.
+            I am <b>18+ and live in Iowa</b> — include me on the {ENABLE_SPONSORS ? 'Sponsored ' : ''}Prize Board.
           </span>
         </label>
 
@@ -577,17 +595,19 @@ function WinnersWallSection({ winners }: { winners: WinnersWallEntry[] }) {
 export function RanksTab({
   progress,
   onProfileSaved,
+  onRedeemInviteCode,
   onTap,
 }: {
   progress: Progress;
   onProfileSaved: (profile: LeaderboardProfile) => void;
+  onRedeemInviteCode?: (rawCode: string) => { ok: boolean; error?: string; unlockedCoins: number };
   onTap: () => void;
 }) {
   const now = useNow(1000);
   const settled = settleXpPeriods(progress, now);
   const unlocked = settled.unlockedLevel >= LEADERBOARD_UNLOCK;
   const sponsorBundle = useLiveSponsors();
-  const [period, setPeriod] = useState<LeaderboardPeriod>('week');
+  const [period, setPeriod] = useState<LeaderboardPeriod>('month');
   const [scope, setScope] = useState<LeaderboardScope>('prize');
   const [snapshot, setSnapshot] = useState<LeaderboardSnapshot | null>(null);
   const [awards, setAwards] = useState<PrizeAward[]>([]);
@@ -651,6 +671,9 @@ export function RanksTab({
   const activeAward = awards.find((a) =>
     ['pending_review', 'notified', 'claimed', 'shipped'].includes(a.status),
   );
+  const visibleWinners = ENABLE_SPONSORS
+    ? winnersWall
+    : winnersWall.filter((w) => !w.id.startsWith('wall-demo-') && w.periodKind !== 'week');
 
   const openGuide = (tab: 'guide' | 'rules' = 'guide') => {
     onTap();
@@ -718,7 +741,8 @@ export function RanksTab({
           </span>
           <p>Reach Level {LEADERBOARD_UNLOCK} to unlock the Prize Board</p>
           <span className="ranks-locked-sub">
-            Collect Pop Cans from puzzles to climb weekly, monthly &amp; year-end sponsor boards — no purchase needed!
+            Collect Pop Cans from puzzles to climb the Monthly Prize &amp; End-of-Year Grand Prize boards — no purchase
+            necessary!
           </span>
           <div className="ranks-locked-actions">
             <button type="button" className="ranks-rules-pill" onClick={() => openGuide('guide')}>
@@ -730,7 +754,11 @@ export function RanksTab({
           </div>
         </div>
 
-        <WinnersWallSection winners={winnersWall} />
+        <WinnersWallSection winners={visibleWinners} />
+
+        {onRedeemInviteCode && (
+          <NeighborInviteCard progress={settled} onRedeemCode={onRedeemInviteCode} onTap={onTap} />
+        )}
 
         <div className="me-row">
           <span className="me-rank">–</span>
@@ -759,53 +787,67 @@ export function RanksTab({
   }
 
   const remainingMs = snapshot ? Math.max(0, snapshot.resetsAtMs - now) : 0;
-  const periodLabel = period === 'week' ? "This week's prize" : period === 'month' ? "This month's prize" : 'Year-end grand prize';
-  const liveFlight = resolvePrizePresenter(sponsorBundle, period, now);
-  const bannerFlight: SponsorshipFlight | null =
-    liveFlight ??
-    (snapshot?.prize
-      ? {
-          id: snapshot.prize.sponsorshipId ?? snapshot.prize.id,
-          sponsorId: snapshot.prize.sponsorId ?? snapshot.prize.id,
-          sponsorName: snapshot.prize.sponsorName,
-          sponsorTagline: snapshot.prize.sponsorTagline,
-          sponsorUrl: snapshot.prize.sponsorUrl,
-          category: 'other_local',
-          brandColor: '#b85a1a',
-          homeTown: '',
-          homeCounty: 'Iowa',
-          placement: 'prize_presenter',
-          periodKind: period,
-          periodKey: snapshot.periodKey,
-          county: null,
-          startsOn: snapshot.periodKey,
-          endsOn: snapshot.periodKey,
-          status: 'live',
-          creative: {
-            prizeTitle: snapshot.prize.title,
-            prizeDescription: snapshot.prize.description,
-            arvUsd: snapshot.prize.arvUsd,
-          },
-        }
-      : null);
-  const bannerHasRealFlight = Boolean(liveFlight || snapshot?.prize?.sponsorshipId);
+  const activeSelfPeriod: 'month' | 'year' = period === 'year' ? 'year' : 'month';
+  const selfPrize = SELF_FUNDED_PRIZES[activeSelfPeriod];
+  const periodLabel = period === 'year' ? 'End-of-Year Grand Prize' : 'Monthly Prize';
+  const liveFlight = ENABLE_SPONSORS ? resolvePrizePresenter(sponsorBundle, period, now) : null;
+  const bannerFlight: SponsorshipFlight | null = ENABLE_SPONSORS
+    ? (liveFlight ??
+      (snapshot?.prize
+        ? {
+            id: snapshot.prize.sponsorshipId ?? snapshot.prize.id,
+            sponsorId: snapshot.prize.sponsorId ?? snapshot.prize.id,
+            sponsorName: snapshot.prize.sponsorName,
+            sponsorTagline: snapshot.prize.sponsorTagline,
+            sponsorUrl: snapshot.prize.sponsorUrl,
+            category: 'other_local',
+            brandColor: '#b85a1a',
+            homeTown: '',
+            homeCounty: 'Iowa',
+            placement: 'prize_presenter',
+            periodKind: period,
+            periodKey: snapshot.periodKey,
+            county: null,
+            startsOn: snapshot.periodKey,
+            endsOn: snapshot.periodKey,
+            status: 'live',
+            creative: {
+              prizeTitle: snapshot.prize.title,
+              prizeDescription: snapshot.prize.description,
+              arvUsd: snapshot.prize.arvUsd,
+            },
+          }
+        : null))
+    : null;
+  const bannerHasRealFlight = Boolean(ENABLE_SPONSORS && (liveFlight || snapshot?.prize?.sponsorshipId));
 
   return (
     <div className="ranks-tab">
       <div className="ranks-header-row">
         <h2 className="tab-title">Leaderboard</h2>
-        <button
-          type="button"
-          className="ranks-rules-icon-btn"
-          onClick={() => openGuide('guide')}
-          aria-label="How Pop Cans and Prizes work"
-        >
-          <HelpCircle size={15} /> How It Works
-        </button>
+        <div className="ranks-header-actions">
+          <button
+            type="button"
+            className="ranks-rules-icon-btn"
+            onClick={() => openGuide('rules')}
+            aria-label="Official Prize Rules"
+          >
+            <ScrollText size={14} /> Official Rules
+          </button>
+          <button
+            type="button"
+            className="ranks-rules-icon-btn ranks-help-only-btn"
+            onClick={() => openGuide('guide')}
+            aria-label="How Pop Cans and Prizes work"
+            title="How It Works"
+          >
+            <HelpCircle size={15} />
+          </button>
+        </div>
       </div>
 
-      <div className="seg-row seg-three">
-        {(['week', 'month', 'year'] as LeaderboardPeriod[]).map((item) => (
+      <div className="seg-row seg-two">
+        {(['month', 'year'] as const).map((item) => (
           <button
             key={item}
             className={period === item ? 'on' : ''}
@@ -814,7 +856,7 @@ export function RanksTab({
               setPeriod(item);
             }}
           >
-            {item === 'week' ? 'Week' : item === 'month' ? 'Month' : 'Year'}
+            {item === 'month' ? 'Monthly Prize' : 'End-of-Year'}
           </button>
         ))}
       </div>
@@ -890,7 +932,7 @@ export function RanksTab({
         </div>
       )}
 
-      {bannerFlight && (
+      {ENABLE_SPONSORS && bannerFlight ? (
         <SponsorLockup
           flight={bannerFlight}
           surface="ranks_banner"
@@ -907,6 +949,26 @@ export function RanksTab({
           }}
           onOpenRules={() => openGuide('rules')}
         />
+      ) : (
+        <div className="sponsor-banner self-prize-banner" data-period={activeSelfPeriod}>
+          <div className="sponsor-banner-top">
+            <span className="sponsor-eyebrow">
+              <Gift size={13} /> <b>{periodLabel}</b> · No purchase necessary
+            </span>
+            <span className="sponsor-tag self-prize-tag">Giveaway</span>
+          </div>
+          <h3 className="sponsor-prize-title">{selfPrize.title}</h3>
+          <p className="sponsor-prize-desc">{selfPrize.prizeDescription}</p>
+          <div className="sponsor-banner-foot">
+            <span className="sponsor-countdown">
+              <Clock size={13} /> {selfPrize.resetDate}
+              {remainingMs > 0 ? ` (${formatPeriodCountdown(remainingMs)} left)` : ''}
+            </span>
+            <button type="button" className="sponsor-rules-link" onClick={() => openGuide('rules')}>
+              <ShieldCheck size={13} /> Official Rules
+            </button>
+          </div>
+        </div>
       )}
 
       <button
@@ -943,6 +1005,10 @@ export function RanksTab({
             <b>Join the Leaderboard</b> — pick your Iowa handle &amp; county
           </span>
         </button>
+      )}
+
+      {onRedeemInviteCode && (
+        <NeighborInviteCard progress={settled} onRedeemCode={onRedeemInviteCode} onTap={onTap} />
       )}
 
       {settled.leaderboardProfile && scope === 'prize' && !settled.leaderboardProfile.prizeEligibleIowa18 && (
@@ -996,7 +1062,7 @@ export function RanksTab({
         ))}
       </div>
 
-      <WinnersWallSection winners={winnersWall} />
+      <WinnersWallSection winners={visibleWinners} />
 
       <div className="me-row me-row-live">
         <span className="me-rank">{snapshot?.me ? `#${snapshot.me.rank}` : '–'}</span>
@@ -1052,7 +1118,9 @@ export function RanksTab({
           onClose={() => setClaiming(null)}
         />
       )}
-      {offersOpen && <OffersModal bundle={sponsorBundle} progress={settled} onClose={() => setOffersOpen(false)} />}
+      {ENABLE_SPONSORS && offersOpen && (
+        <OffersModal bundle={sponsorBundle} progress={settled} onClose={() => setOffersOpen(false)} />
+      )}
     </div>
   );
 }

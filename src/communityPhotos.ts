@@ -72,6 +72,27 @@ export function formatCommunityCountyLabel(county: string): string {
   return `${trimmed} County`;
 }
 
+/**
+ * Strips accidental raw image filenames, extensions, or pixel dimensions (e.g. `IMG_4021.JPG`,
+ * `2048x1583`) and falls back to a warm `"Greetings from <Town/County>"` postcard heading.
+ */
+export function formatCommunityPhotoTitle(title: string, town: string, county: string): string {
+  let cleaned = (title ?? '')
+    .trim()
+    .replace(/\.(?:jpe?g|png|webp|gif|heic|heif|avif|bmp|tiff?)$/i, '')
+    .replace(/\s*\b\d{3,5}\s*[x×]\s*\d{3,5}\b/gi, '')
+    .replace(/\s*\(\d+\)\s*$/, '')
+    .trim();
+
+  if (/^(?:img|dsc|pxl|dcim|mvimg|screenshot|screen\s*shot|photo|image|untitled|whatsapp|fb_img|signal)[\s_-]*\d*$/i.test(cleaned) || /^\d[\d\s_-]*$/.test(cleaned)) {
+    cleaned = '';
+  }
+
+  if (cleaned) return cleaned;
+  const place = (town ?? '').trim() || formatCommunityCountyLabel(county);
+  return `Greetings from ${place || 'Iowa'}`;
+}
+
 class LocalCommunitySource implements CommunitySource {
   async list(): Promise<CommunityPhoto[]> {
     try {
@@ -82,6 +103,10 @@ class LocalCommunitySource implements CommunitySource {
       );
       return all
         .filter((item) => item.active !== false && Boolean(item.photo))
+        .map((item) => ({
+          ...item,
+          title: formatCommunityPhotoTitle(item.title, item.town, item.county),
+        }))
         .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
     } catch {
       return [];
@@ -92,12 +117,13 @@ class LocalCommunitySource implements CommunitySource {
 class SupabaseCommunitySource implements CommunitySource {
   private async toPhoto(row: CommunityRow): Promise<CommunityPhoto> {
     const supabase = await getSupabase();
+    const county = formatCommunityCountyLabel(row.county);
     return {
       id: row.id,
       submissionId: row.submission_id ?? undefined,
-      title: row.title,
+      title: formatCommunityPhotoTitle(row.title, row.town, county),
       town: row.town,
-      county: formatCommunityCountyLabel(row.county),
+      county,
       story: row.story,
       credit: row.credit,
       photo: supabase.storage.from('featured').getPublicUrl(row.photo_path).data.publicUrl,

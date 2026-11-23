@@ -3,12 +3,12 @@
  *
  * Verifies an Android Google Play Integrity token on Prize Board enrollment and prize claim.
  * Requires GOOGLE_PLAY_SERVICE_ACCOUNT_TOKEN (or OAuth bearer token) and checks package name
- * `com.postcardsfromiowa.game`, PLAY_RECOGNIZED app verdict, and MEETS_DEVICE_INTEGRITY.
+ * `com.postcardsfromthemidwest.game`, PLAY_RECOGNIZED app verdict, and MEETS_DEVICE_INTEGRITY.
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 
-const PACKAGE_NAME = 'com.postcardsfromiowa.game';
+const PACKAGE_NAME = 'com.postcardsfromthemidwest.game';
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });

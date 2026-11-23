@@ -4,7 +4,7 @@
  * Google AdMob Server-Side Verification (SSV) callback endpoint for rewarded ads.
  * Configure this URL in the AdMob console on your Rewarded Ad Unit, and pass the player's
  * auth uid in `userId` and a random `adNonce` in `customData` when calling showRewardVideoAd().
- * Once live, set `xp_config.ad_require_ssv = true` so ad Pop Cans count only after Google signs them.
+ * Rewarded ads never award Pop Cans, so this only records Google-signed ad completions for fraud auditing.
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 

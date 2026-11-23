@@ -8,3 +8,7 @@ dist-admin/
 .env.*.local
 supabase/.temp/
 supabase/.branches/
+.vscode/
+*.jks
+*.keystore
+

@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { Camera, MapPin, X } from 'lucide-react';
+import type { CommunityPhoto } from './communityPhotos';
 import type { Level } from './game';
 import { PostcardArt } from './PostcardArt';
 import photoCredits from './photo-credits.json';
@@ -66,7 +68,7 @@ export function PostmarkStamp({
 }) {
   const label = (town || 'IOWA').trim();
   const shortTown = label.length > 15 ? `${label.slice(0, 14).trim()}…` : label;
-  const bottomLabel = sublabel ?? (countyNumber ? `COUNTY ${countyNumber}/99` : 'POSTCARD');
+  const bottomLabel = sublabel ?? (countyNumber ? `CH.1 · ${countyNumber}/10` : 'POSTCARD');
   return (
     <svg className="postmark-stamp" viewBox="0 0 132 92" aria-hidden="true">
       <g transform="translate(45, 46)">
@@ -76,7 +78,7 @@ export function PostmarkStamp({
           {shortTown.toUpperCase()}
         </text>
         <line x1="-24" y1="-6" x2="24" y2="-6" stroke="#c9362b" strokeWidth="1.25" />
-        <text y="5.5" textAnchor="middle" fill="#b42920" fontSize="10.2" fontWeight="900" letterSpacing="1.3">
+        <text y="5.2" textAnchor="middle" fill="#b42920" fontSize="9" fontWeight="900" letterSpacing="0.85">
           IOWA ★ USA
         </text>
         <line x1="-24" y1="11" x2="24" y2="11" stroke="#c9362b" strokeWidth="1.25" />
@@ -92,4 +94,137 @@ export function PostmarkStamp({
     </svg>
   );
 }
+
+export function IowaPostageStamp() {
+  return (
+    <svg className="iowa-postage-stamp" viewBox="0 0 60 72" aria-hidden="true">
+      <defs>
+        <mask id="iowa-stamp-perfs">
+          <rect width="60" height="72" rx="3" fill="#fff" />
+          {[6, 15, 24, 33, 42, 51].map((x) => (
+            <g key={`h-${x}`}>
+              <circle cx={x} cy="0" r="2.3" fill="#000" />
+              <circle cx={x} cy="72" r="2.3" fill="#000" />
+            </g>
+          ))}
+          {[7, 16, 25, 34, 43, 52, 61].map((y) => (
+            <g key={`v-${y}`}>
+              <circle cx="0" cy={y} r="2.3" fill="#000" />
+              <circle cx="60" cy={y} r="2.3" fill="#000" />
+            </g>
+          ))}
+        </mask>
+        <clipPath id="iowa-stamp-art">
+          <rect x="6" y="7" width="48" height="58" rx="2" />
+        </clipPath>
+      </defs>
+      <g mask="url(#iowa-stamp-perfs)">
+        <rect width="60" height="72" rx="3" fill="#fffdf6" />
+        <rect x="4.5" y="5.5" width="51" height="61" rx="2" fill="#f7ebd0" stroke="#9e6d3b" strokeWidth="1.2" />
+        <g clipPath="url(#iowa-stamp-art)">
+          <rect x="6" y="7" width="48" height="44" fill="#fbe09c" />
+          <circle cx="30" cy="31" r="11.5" fill="#f5a638" opacity="0.88" />
+          <path d="M 6 40 Q 20 33, 36 39 T 54 37 L 54 54 L 6 54 Z" fill="#6ca44a" />
+          <path d="M 6 45 Q 22 40, 38 45 T 54 43 L 54 55 L 6 55 Z" fill="#467c33" />
+          {/* Little red country barn & silo */}
+          <rect x="37" y="29" width="4.2" height="12" rx="1.8" fill="#efe4cc" stroke="#7c4a21" strokeWidth="0.7" />
+          <path d="M 22 35 L 29.5 29.5 L 37 35 L 37 42 L 22 42 Z" fill="#c23b2b" stroke="#6a1f16" strokeWidth="0.8" />
+          <path d="M 21.3 35.3 L 29.5 29.2 L 37.7 35.3" fill="none" stroke="#fff9ec" strokeWidth="1.2" strokeLinecap="round" />
+          <rect x="27.3" y="36.5" width="4.4" height="5.5" fill="#fff9ec" opacity="0.92" />
+        </g>
+        <rect x="6" y="7" width="48" height="11" fill="rgba(255, 250, 236, 0.86)" />
+        <text x="30" y="15.2" textAnchor="middle" fill="#7c281b" fontSize="7.8" fontWeight="900" letterSpacing="1.3">
+          IOWA
+        </text>
+        <rect x="6" y="50" width="48" height="15" fill="#f7ebd0" />
+        <text x="30" y="59.8" textAnchor="middle" fill="#5b391b" fontSize="6.1" fontWeight="800" letterSpacing="0.7">
+          USA ★ MAIL
+        </text>
+        <rect x="6" y="7" width="48" height="58" rx="2" fill="none" stroke="#8a5a2d" strokeWidth="1" />
+      </g>
+    </svg>
+  );
+}
+
+export function NeighborPostcardCard({
+  photo,
+  titleId,
+  eyebrow,
+  stampSublabel,
+  className = '',
+  onClose,
+  children,
+}: {
+  photo: CommunityPhoto;
+  titleId: string;
+  eyebrow: string;
+  stampSublabel: string;
+  className?: string;
+  onClose?: () => void;
+  children?: ReactNode;
+}) {
+  const placeLabel = photo.town ? `${photo.town} · ${photo.county}` : photo.county;
+  const stampTown = photo.town || photo.county.replace(/ County$/i, '') || 'IOWA';
+  const startsWithGreetings = /^greetings\s+from\b/i.test(photo.title.trim());
+
+  return (
+    <div
+      className={`neighbor-postcard-card ${className}`.trim()}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <div className="neighbor-postcard-airmail neighbor-postcard-airmail-top" aria-hidden="true" />
+      <div className={`neighbor-postcard-head ${onClose ? 'has-close' : 'is-centered'}`.trim()}>
+        <div className="neighbor-postcard-eyebrow">
+          <Camera size={13} />
+          <span>{eyebrow}</span>
+        </div>
+        {onClose && (
+          <button className="sheet-close neighbor-postcard-close" onClick={onClose} aria-label="Close neighbor postcard">
+            <X size={18} />
+          </button>
+        )}
+      </div>
+
+      <div className="neighbor-postcard-photo-mat">
+        <img
+          className="neighbor-postcard-img"
+          src={photo.photo}
+          alt={`${photo.title} in ${placeLabel}`}
+        />
+      </div>
+
+      <div className="neighbor-postcard-back">
+        <div className="neighbor-postcard-rule" aria-hidden="true">
+          <span>✦ POST CARD ✦</span>
+        </div>
+        <div className="neighbor-postcard-columns">
+          <div className="neighbor-postcard-message">
+            <span className="neighbor-postcard-kicker">
+              {startsWithGreetings ? 'Iowa Road Trip' : 'Greetings from'}
+            </span>
+            <h2 id={titleId} className="neighbor-postcard-title">
+              {photo.title}
+            </h2>
+            <p className="neighbor-postcard-place">
+              <MapPin size={13} /> {placeLabel}
+            </p>
+            {photo.story && <p className="neighbor-postcard-story">{photo.story}</p>}
+            <p className="neighbor-postcard-credit">
+              Sent by <b>{photo.credit}</b>
+            </p>
+          </div>
+
+          <div className="neighbor-postcard-postage" aria-hidden="true">
+            <IowaPostageStamp />
+            <PostmarkStamp town={stampTown} sublabel={stampSublabel} />
+          </div>
+        </div>
+      </div>
+
+      {children && <div className="neighbor-postcard-actions">{children}</div>}
+      <div className="neighbor-postcard-airmail neighbor-postcard-airmail-bottom" aria-hidden="true" />
+    </div>
+  );
+}
+
 

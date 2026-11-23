@@ -9,6 +9,7 @@
  */
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Clock, ExternalLink, Fuel, Gift, ShieldCheck, Stamp, Ticket } from 'lucide-react';
+import { ENABLE_SPONSORS } from './brand';
 import {
   buildSponsorLink,
   sponsorService,
@@ -19,10 +20,20 @@ import {
   type SponsorSurface,
 } from './sponsors';
 
+const EMPTY_SPONSOR_BUNDLE: LiveSponsorBundle = {
+  day: '',
+  sponsorships: [],
+  roster: [],
+  offers: [],
+};
+
 export function useLiveSponsors(): LiveSponsorBundle {
-  const [bundle, setBundle] = useState<LiveSponsorBundle>(() => sponsorService().getCachedBundle());
+  const [bundle, setBundle] = useState<LiveSponsorBundle>(() =>
+    ENABLE_SPONSORS ? sponsorService().getCachedBundle() : EMPTY_SPONSOR_BUNDLE,
+  );
 
   useEffect(() => {
+    if (!ENABLE_SPONSORS) return undefined;
     let alive = true;
     const load = (force = false) => {
       void sponsorService()
@@ -39,7 +50,7 @@ export function useLiveSponsors(): LiveSponsorBundle {
     };
   }, []);
 
-  return bundle;
+  return ENABLE_SPONSORS ? bundle : EMPTY_SPONSOR_BUNDLE;
 }
 
 export function useSponsorImpression(
@@ -51,7 +62,7 @@ export function useSponsorImpression(
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (disabled || !node || !sponsorshipId) return undefined;
+    if (disabled || !ENABLE_SPONSORS || !node || !sponsorshipId) return undefined;
     if (sponsorTracker.hasImpressed(sponsorshipId, surface)) return undefined;
 
     const clearTimer = () => {
@@ -194,8 +205,8 @@ export function SponsorLockup({
   onOpenOffers?: () => void;
   extraFooter?: ReactNode;
 }) {
-  const attachRef = useSponsorImpression(flight?.id, surface, previewMode);
-  if (!flight) return null;
+  const attachRef = useSponsorImpression(flight?.id, surface, previewMode || !ENABLE_SPONSORS);
+  if ((!ENABLE_SPONSORS && !previewMode) || !flight) return null;
 
   const rawHref = flight.creative.targetUrl || flight.sponsorUrl;
   const outUrl = buildSponsorLink(rawHref, surface);

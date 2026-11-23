@@ -1,4 +1,4 @@
-// Builds Postcards from Iowa's brand art: app/web icons and the Google Play feature graphic.
+// Builds Postcards from the Midwest's brand art: app/web icons and the Google Play feature graphic.
 //
 // Usage: npm run build:brand
 //
@@ -201,21 +201,23 @@ async function postcardCard({ file, x, y, angle, reveal }) {
 
 function logoArt(cx, top, scale) {
   const word = textPath(bold, 'Postcards', { x: cx, y: top + 92 * scale, size: 104 * scale, maxWidth: 410 * scale });
-  // "from IOWA" laid out as one centered line.
-  const fromSize = 32 * scale;
-  const iowaSize = 50 * scale;
-  const fromW = semi.getAdvanceWidth('from', fromSize) + 2 * scale * 3;
-  const gap = 12 * scale;
-  const iowaW = bold.getAdvanceWidth('IOWA', iowaSize) + 4 * scale * 3;
-  const start = cx - (fromW + gap + iowaW) / 2;
-  const from = textPath(semi, 'from', { x: start, y: top + 162 * scale, size: fromSize, anchor: 'start', letterSpacing: 2 * scale });
-  const iowa = textPath(bold, 'IOWA', { x: start + fromW + gap, y: top + 164 * scale, size: iowaSize, anchor: 'start', letterSpacing: 4 * scale });
-  const rw = 300 * scale;
+  // "from the MIDWEST" laid out as one centered line inside the wider postage ribbon.
+  const fromSize = 27 * scale;
+  const regionSize = 39 * scale;
+  const fromText = 'from the';
+  const regionText = 'MIDWEST';
+  const fromW = semi.getAdvanceWidth(fromText, fromSize) + 1.5 * scale * (fromText.length - 1);
+  const gap = 11 * scale;
+  const regionW = bold.getAdvanceWidth(regionText, regionSize) + 2.5 * scale * (regionText.length - 1);
+  const start = cx - (fromW + gap + regionW) / 2;
+  const from = textPath(semi, fromText, { x: start, y: top + 160 * scale, size: fromSize, anchor: 'start', letterSpacing: 1.5 * scale });
+  const region = textPath(bold, regionText, { x: start + fromW + gap, y: top + 162 * scale, size: regionSize, anchor: 'start', letterSpacing: 2.5 * scale });
+  const rw = 392 * scale;
   const rh = 78 * scale;
   const rx = cx - rw / 2;
   const ry = top + 112 * scale;
-  const holes = Array.from({ length: 15 }, (_, i) => {
-    const hx = rx + 12 * scale + i * ((rw - 24 * scale) / 14);
+  const holes = Array.from({ length: 18 }, (_, i) => {
+    const hx = rx + 12 * scale + i * ((rw - 24 * scale) / 17);
     return `<circle cx="${hx}" cy="${ry}" r="${6 * scale}"/><circle cx="${hx}" cy="${ry + rh}" r="${6 * scale}"/>`;
   }).join('');
   return `
@@ -231,7 +233,7 @@ function logoArt(cx, top, scale) {
       <rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" rx="6" fill="#e5483d"/>
     </g>
     <rect x="${rx + 10 * scale}" y="${ry + 10 * scale}" width="${rw - 20 * scale}" height="${rh - 20 * scale}" rx="4" fill="none" stroke="#fffaf0" stroke-width="${3 * scale}" stroke-dasharray="${7 * scale} ${5 * scale}" opacity=".75"/>
-    <path d="${from}${iowa}" fill="#fffaf0"/>
+    <path d="${from}${region}" fill="#fffaf0"/>
   </g>
   <path d="${word}" transform="translate(0 ${10 * scale})" fill="#7a3510" stroke="#7a3510" stroke-width="${22 * scale}" stroke-linejoin="round"/>
   <path d="${word}" fill="#fffaf0" stroke="#fffaf0" stroke-width="${22 * scale}" stroke-linejoin="round"/>
@@ -241,7 +243,7 @@ function logoArt(cx, top, scale) {
 async function featureGraphic() {
   const cardArt = (await Promise.all(cards.map(postcardCard))).join('');
   const tagline = textPath(semi, 'A cozy tractor puzzle road trip', { x: 262, y: 394, size: 32, maxWidth: 400 });
-  const tagline2 = textPath(bold, 'across all 99 counties!', { x: 262, y: 434, size: 32, maxWidth: 400 });
+  const tagline2 = textPath(bold, 'Starting in Iowa — Chapter 1!', { x: 262, y: 434, size: 30, maxWidth: 400 });
   return svgDoc(1024, 500, `
   <defs>
     <linearGradient id="sky" x1="0" x2="0" y1="0" y2="1">

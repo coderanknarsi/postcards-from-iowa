@@ -19,9 +19,12 @@ if (!input) {
 
 // Strip a UTF-8 byte-order mark (added by some Windows editors) before parsing.
 const bundle = JSON.parse((await readFile(input, 'utf8')).replace(/^\uFEFF/, ''));
-const FORMAT = 'postcards-from-iowa-submission@1';
-if (bundle.format !== FORMAT) {
-  console.error(`Not a Level Studio export (expected format ${FORMAT}).`);
+const ACCEPTED_FORMATS = new Set([
+  'postcards-from-the-midwest-submission@1',
+  'postcards-from-iowa-submission@1',
+]);
+if (!ACCEPTED_FORMATS.has(bundle.format)) {
+  console.error('Not a Level Studio export (expected format postcards-from-the-midwest-submission@1).');
   process.exit(1);
 }
 const slug = String(bundle.slug ?? '');

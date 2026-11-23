@@ -6,13 +6,14 @@ const bundle = buildSync({ entryPoints: ['src/game.ts'], bundle: true, format: '
 const engine = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
 const RUNS = 200;
-const TUTORIAL = 3;
+const TUTORIAL = 2;
 // Loss-rate bands [min, max] in percent; keep in sync with scripts/tune-levels.mjs.
 const BANDS = {
-  Tutorial: { careful: [0, 5], random: [0, 35] },
+  Tutorial: { careful: [0, 5], random: [0, 45] },
   Easy: { careful: [0, 15], random: [35, 100] },
-  Normal: { careful: [16, 55], random: [70, 100] },
-  Hard: { careful: [56, 90], random: [90, 100] },
+  Normal: { careful: [16, 52], random: [70, 100] },
+  Hard: { careful: [53, 76], random: [90, 100] },
+  'Super Hard': { careful: [77, 95], random: [96, 100] },
 };
 // Simulation noise: a level counts as in-band within this many points.
 const SLACK = 8;

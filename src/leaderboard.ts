@@ -29,6 +29,26 @@ import {
   type LeaderboardScope,
 } from './xp';
 
+export interface SelfFundedPrize {
+  title: string;
+  prizeDescription: string;
+  resetDate: string;
+}
+
+/** Edit this to change the prize text shown on the Ranks tab and in the Official Rules while sponsors are off. */
+export const SELF_FUNDED_PRIZES: Record<'month' | 'year', SelfFundedPrize> = {
+  month: {
+    title: 'Iowa Gift Box',
+    prizeDescription: 'The #1 eligible player on the Iowa 18+ Prize Board wins a box of Iowa-made treats and goodies.',
+    resetDate: 'Resets the 1st of every month (CT)',
+  },
+  year: {
+    title: 'Grand Prize Iowa Getaway Package',
+    prizeDescription: 'The #1 eligible player of the year wins our End-of-Year Grand Prize Iowa getaway package.',
+    resetDate: 'Resets January 1 (CT)',
+  },
+};
+
 export interface SponsorPrize {
   id: string;
   periodKind: LeaderboardPeriod;

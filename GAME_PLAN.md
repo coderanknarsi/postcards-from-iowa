@@ -1,9 +1,8 @@
-# Postcards from Iowa — Game Plan
+# Postcards from the Midwest — Game Plan
 
-**Store title:** Postcards from Iowa: Puzzle · **Android package:** `com.postcardsfromiowa.game` · **Audience:** 13+ (not the Families program)
+**Store title:** Postcards from the Midwest · **Android package:** `com.postcardsfromthemidwest.game` · **Launch Edition:** Iowa Edition (Chapter 1) · **Audience:** 13+ (not the Families program)
 
-A cozy tile-collecting puzzle on a road trip through Iowa's 99 counties. Color-matched tractors drive out of the barn to
-collect pixel-art tiles, and clearing a county's landmark reveals a real photo postcard.
+A cozy tile-collecting puzzle road trip across the Midwest — launching with **Iowa Edition (Chapter 1: 10 Iowa Counties)** before expanding state-by-state. Color-matched tractors drive out of the barn to collect pixel-art tiles, and clearing a county's landmark reveals a real photo postcard.
 
 Brand constants live in `src/brand.ts`; brand art is built by `npm run build:brand` (see `branding/README.md`).
 Competitor research and development history are kept in `docs/internal/` (internal only; never publish).
@@ -80,30 +79,26 @@ How to add counties and levels: `LEVELS.md`. Making new art: `ART_GUIDE.md`.
 - **County Complete Milestone:** finishing all levels in a county triggers a full airmail Postcard Stamp celebration
   (with a circular town postmark and brass fanfare) and pays a one-time **+50 coin** and **+1 Diesel** top-up bonus.
 
-## 5. Monetization (AdMob + Google Play Billing)
+## 5. Monetization (AdMob + Future Supporter Pass)
 
-**Principle:** rewarded ads are optional and always give something; interstitials are rare and never interrupt play.
+**Principles:**
+- Ads and real-money purchases **never** award Pop Cans (XP) or competitive leaderboard items while real-world Monthly/Yearly prizes run.
+- Automatic post-level interstitials follow Google AdMob's official gaming guidance (`answer/6201350`): pre-loaded during gameplay, preceded by a ~0.95 s `"Level Passed!"` buffer so rapid tapping stops, and shown **before** the Victory / Postcard screen.
 
 | Placement | Format | Rule |
 |---|---|---|
-| Out of Slots rescue | Rewarded | Clears 2 slots. Once per attempt. |
-| Booster top-up | Rewarded | +1 booster. |
-| Fuel Stop | Rewarded | +1 diesel can (only offered when the tank isn't full). |
-| Between levels | Interstitial | Only after a win when the player taps Next. Never before level 10, at most every 2nd level, 90 s apart, never right after a rewarded ad. |
-| Banner | — | Off. |
+| Out of Slots rescue | Rewarded | Clears 2 slots. Once per attempt. Optional opt-in; 0 Pop Cans. |
+| Booster top-up | Rewarded | +1 booster. Optional opt-in; 0 Pop Cans. |
+| Fuel Stop | Rewarded | +1 diesel can (when tank isn't full). Optional opt-in; 0 Pop Cans. |
+| 2x Speed top-up | Rewarded | +8 minutes of 2x tractor speed. Optional opt-in; 0 Pop Cans. |
+| Post-level break | Interstitial | Automatic after every 2nd passed level (`INTERSTITIAL_EVERY_N_LEVELS = 2`, starting at Level 2), before the Victory screen. 45 s cooldown between interstitials; 40 s grace after any rewarded ad. |
+| Gameplay footer | Adaptive Banner | Dedicated reserved slot below `.booster-bar` during active puzzle play only (hidden on Home, overlays, Rescue, and Victory). |
 | App open / exit | — | Never. |
 
-| In-app product | Price | Contents |
-|---|---|---|
-| Bushel of Coins | $1.99 | 1,000 coins |
-| Wagon of Coins | $4.99 | 5,000 coins |
-| No Ads | $4.99 | Removes interstitials; rewarded ads stay optional and still pay |
-| Heartland Bundle | $7.99 | No Ads + 1,000 coins + 1 of each booster |
+- **Real-Money Store Gating:** Coin packs and booster bundles remain disabled (`ENABLE_REAL_MONEY_PURCHASES = false` in `src/brand.ts`) to protect Google Play Contest *"No Purchase Necessary"* rules.
+- **Supporter Pass Hook:** `progress.hasSupporterPass` (`shouldSuppressForcedAds()` in `src/ads.ts`) suppresses both the gameplay adaptive banner and post-level interstitials with zero competitive perks, ready for RevenueCat in Phase 2.
 
-**Integration:** Capacitor + `@capacitor-community/admob`, with Google UMP consent before `initialize()` and a "Privacy
-options" entry in Settings. All ad calls go through `src/ads.ts` (`showRewarded`), which shows a test ad on the web.
-Use Google's test ad IDs until release. Turn on AdMob ad review and block redirect categories. Billing via Google Play
-Billing (e.g. RevenueCat), with a Restore Purchases button.
+**Integration:** Capacitor + `@capacitor-community/admob`, with Google UMP consent before `initialize()`. All ad calls go through `src/ads.ts`, using official Google Android test ad unit IDs during closed testing and interactive stand-in ads in the browser.
 
 ## 6. Saved data
 

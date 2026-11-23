@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import '@fontsource/fredoka/500.css';
 import '@fontsource/fredoka/600.css';
 import '@fontsource/fredoka/700.css';
-import '../styles.css';
+import '../appStyles.css';
 import '../chapters.css';
 import '../boost.css';
 import '../submit.css';

@@ -59,8 +59,8 @@
 
 .speed-up-coins {
   position: absolute;
-  top: 16px;
-  left: 14px;
+  top: calc(16px + var(--safe-top));
+  left: calc(14px + var(--safe-left));
   height: 38px;
   display: inline-flex;
   align-items: center;
@@ -301,6 +301,73 @@
   color: #aab3e0;
 }
 
+/* AdMob-recommended brief end-of-level transition buffer before automatic interstitials */
+.post-level-ad-prep {
+  z-index: 48;
+  background: rgba(24, 13, 5, 0.72);
+  backdrop-filter: blur(3px);
+}
+
+.post-level-ad-prep-card {
+  width: min(100%, 276px);
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 20px 18px;
+  border-radius: 20px;
+  text-align: center;
+  color: #fff8ec;
+  background: linear-gradient(180deg, #5b3113 0%, #3d200b 100%);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 232, 188, 0.35),
+    0 0 0 3px #f6deb5,
+    0 14px 28px rgba(0, 0, 0, 0.45);
+}
+
+.post-level-ad-prep-badge {
+  padding: 3px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #3d200b;
+  background: #ffd454;
+}
+
+.post-level-ad-prep-text {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #fbe8c7;
+}
+
+.post-level-ad-prep-bar {
+  width: 100%;
+  height: 7px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.post-level-ad-prep-bar > span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  transform-origin: left center;
+  background: linear-gradient(90deg, #ffd454, #74d14c);
+  animation: ad-prep-fill 0.95s linear forwards;
+}
+
+@keyframes ad-prep-fill {
+  from {
+    transform: scaleX(0.08);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
 /* =================== TRAY WIDTH & HIDDEN BOX =================== */
 
 /* Column width stays compact and uniform whether the tray has 3, 4 or 5 columns; fewer columns sit centered. */
@@ -402,8 +469,8 @@
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   justify-items: center;
-  margin: auto -12px 0;
-  padding: 10px 14px max(12px, env(safe-area-inset-bottom));
+  margin: auto calc(-12px - var(--safe-right)) 0 calc(-12px - var(--safe-left));
+  padding: 10px calc(14px + var(--safe-right)) max(12px, var(--safe-bottom)) calc(14px + var(--safe-left));
   border-top: 4px solid #fff;
   border-radius: 26px 26px 0 0;
   background:
@@ -462,6 +529,54 @@
 .booster-bar + .armed-hint + .devtools,
 .booster-bar + .devtools {
   margin-top: 0;
+}
+
+.phone-game:has(.gameplay-banner-slot) .booster-bar {
+  padding-bottom: 12px;
+}
+
+.gameplay-banner-slot {
+  position: relative;
+  flex-shrink: 0;
+  min-height: var(--banner-slot-h, 52px);
+  margin: 0 calc(-12px - var(--safe-right)) 0 calc(-12px - var(--safe-left));
+  padding: 4px calc(12px + var(--safe-right)) 4px calc(12px + var(--safe-left));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-top: 3px solid #3f210b;
+  background: #1b130d;
+}
+
+.gameplay-banner-mock {
+  width: 100%;
+  max-width: 360px;
+  min-height: 42px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px dashed rgba(255, 224, 172, 0.35);
+  background: rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: #ead8be;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.gameplay-banner-tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #1b130d;
+  background: #ffd454;
+}
+
+.gameplay-banner-copy {
+  opacity: 0.88;
 }
 
 .booster {
@@ -959,7 +1074,6 @@
   pointer-events: none;
   z-index: 2;
   filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.28));
-  animation: chug 0.35s ease-in-out infinite alternate;
 }
 
 @keyframes chug {

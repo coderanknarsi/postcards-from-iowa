@@ -167,10 +167,16 @@ export function AdminPlaytestModal({
           >
             <HitchLinks rootRef={slotsRef} watch={game.slots} palette={currentLevel.palette} />
             {Array.from({ length: game.slotCapacity }, (_, index) => {
-              const slot = game.slots[index];
+              const slot = game.slots.find((item) => item.boxIndex === index);
               const hasSlotPartner =
-                Boolean(slot?.linkId) &&
-                game.slots.some((other) => other.linkId === slot?.linkId && other.id !== slot?.id);
+                slot != null &&
+                Boolean(slot.linkId) &&
+                game.slots.some(
+                  (other) =>
+                    other.linkId === slot.linkId &&
+                    other.id !== slot.id &&
+                    Math.abs(other.boxIndex - slot.boxIndex) === 1,
+                );
               return (
                 <div className={`slot-well ${index >= 5 ? 'slot-extra' : ''}`} key={index}>
                   {slot && (

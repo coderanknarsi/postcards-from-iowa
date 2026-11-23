@@ -30,6 +30,20 @@ const progBundle = buildSync({
   loader: { '.json': 'json' },
 });
 const prog = await import(`data:text/javascript;base64,${Buffer.from(progBundle.outputFiles[0].text).toString('base64')}`);
+const adsBundle = buildSync({
+  entryPoints: ['src/ads.ts'],
+  bundle: true,
+  format: 'esm',
+  write: false,
+});
+const ads = await import(`data:text/javascript;base64,${Buffer.from(adsBundle.outputFiles[0].text).toString('base64')}`);
+const shareBundle = buildSync({
+  entryPoints: ['src/share.ts'],
+  bundle: true,
+  format: 'esm',
+  write: false,
+});
+const sh = await import(`data:text/javascript;base64,${Buffer.from(shareBundle.outputFiles[0].text).toString('base64')}`);
 
 // 1. First clear & 3-star upgrade math
 {
@@ -82,13 +96,10 @@ assert.equal(xp.replayPopCans('Super Hard', false, 2), 10);
 assert.equal(xp.replayPopCans('Super Hard', false, 3), 5);
 assert.equal(xp.replayPopCans('Easy', true, 4), 5);
 
-// 3. Daily puzzle + streak & ads
+// 3. Daily puzzle + streak
 assert.deepEqual(xp.dailyPuzzlePopCans(1, false), { baseXp: 150, streakXp: 10, totalRawXp: 160 });
 assert.deepEqual(xp.dailyPuzzlePopCans(9, false), { baseXp: 150, streakXp: 70, totalRawXp: 220 });
 assert.deepEqual(xp.dailyPuzzlePopCans(4, true), { baseXp: 0, streakXp: 0, totalRawXp: 0 });
-assert.equal(xp.adWatchPopCans(0), 10);
-assert.equal(xp.adWatchPopCans(4), 10);
-assert.equal(xp.adWatchPopCans(5), 0);
 
 // 4. Daily cap (1,000 counted) & milestone exemptions
 {
@@ -162,10 +173,11 @@ assert.equal(xp.rankForPopCans(75_000).nextTitle, null);
   assert.equal(rp.verifyReplayProof(lvl, tampered).valid, false);
 }
 
-// 9. Progress Pop Cans recording (first clear, replay decay, daily streak, ads, photo approved -> featured 250 -> 750)
+// 9. Progress Pop Cans recording (first clear, replay decay, no ad XP, photo approved/featured pays Coins only)
 {
   const now = Date.UTC(2026, 10, 16, 18, 0, 0);
   let p = prog.defaultProgress(now);
+  const startCoins = p.coins;
   p = prog.recordWin(p, 1, 20, 40, 600, 3, null, { usedBooster: false, now });
   assert.equal(p.popCans, 150);
   assert.equal(p.xpCountedToday, 150);
@@ -177,19 +189,15 @@ assert.equal(xp.rankForPopCans(75_000).nextTitle, null);
   assert.equal(p.popCans, 160);
   p = prog.recordWin(p, 1, 0, 38, 600, 3, null, { usedBooster: false, now });
   assert.equal(p.popCans, 165);
+  assert.equal(p.coins, startCoins + 20);
 
-  // Ad watch: +10 up to 5 times
-  for (let i = 0; i < 6; i += 1) {
-    p = prog.recordAdWatchXp(p, `n-${i}`, now).progress;
-  }
-  assert.equal(p.adsWatchedToday, 5);
-  assert.equal(p.popCans, 215);
-
-  // Photo approved (+250) then featured (+500 -> +750 total), both exempt from daily cap
+  // Photo approved (+50 Coins) then featured (+100 Coins -> +150 Coins total), 0 Pop Cans to keep Prize Boards 100% puzzle skill
   let res = prog.reconcilePhotoSubmissionXp(p, [{ id: 'sub-1', title: 'Covered Bridge', status: 'approved' }], now);
   p = res.progress;
-  assert.equal(res.notices[0].xp, 250);
-  assert.equal(p.popCans, 465);
+  assert.equal(res.notices[0].coins, 50);
+  assert.equal(res.notices[0].xp, 0);
+  assert.equal(p.coins, startCoins + 20 + 50);
+  assert.equal(p.popCans, 165);
 
   res = prog.reconcilePhotoSubmissionXp(
     p,
@@ -197,8 +205,178 @@ assert.equal(xp.rankForPopCans(75_000).nextTitle, null);
     now,
   );
   p = res.progress;
-  assert.equal(res.notices[0].xp, 500);
-  assert.equal(p.popCans, 965);
+  assert.equal(res.notices[0].coins, 100);
+  assert.equal(res.notices[0].xp, 0);
+  assert.equal(p.coins, startCoins + 20 + 150);
+  assert.equal(p.popCans, 165);
+
+  // Post-level interstitial cadence: Level 1 onboarding exempt, every 2nd passed level eligible, Supporter Pass suppresses, 0 Pop Cans impact
+  assert.equal(p.levelsSinceInterstitial, 1);
+  assert.equal(
+    ads.shouldShowPostLevelInterstitial({
+      levelId: 1,
+      isCustom: false,
+      hasSupporterPass: false,
+      levelsSinceInterstitial: p.levelsSinceInterstitial,
+    }),
+    false,
+  );
+  assert.equal(
+    ads.shouldShowPostLevelInterstitial({
+      levelId: 2,
+      isCustom: false,
+      hasSupporterPass: false,
+      levelsSinceInterstitial: p.levelsSinceInterstitial,
+    }),
+    true,
+  );
+  p = prog.advanceInterstitialCadence(p, true);
+  assert.equal(p.levelsSinceInterstitial, 0);
+  assert.equal(p.popCans, 165);
+  assert.equal(
+    ads.shouldShowPostLevelInterstitial({
+      levelId: 3,
+      isCustom: false,
+      hasSupporterPass: false,
+      levelsSinceInterstitial: p.levelsSinceInterstitial,
+    }),
+    false,
+  );
+  p = prog.advanceInterstitialCadence(p, false);
+  assert.equal(p.levelsSinceInterstitial, 1);
+  assert.equal(
+    ads.shouldShowPostLevelInterstitial({
+      levelId: 4,
+      isCustom: false,
+      hasSupporterPass: false,
+      levelsSinceInterstitial: p.levelsSinceInterstitial,
+    }),
+    true,
+  );
+  assert.equal(
+    ads.shouldShowPostLevelInterstitial({
+      levelId: 4,
+      isCustom: false,
+      hasSupporterPass: true,
+      levelsSinceInterstitial: p.levelsSinceInterstitial,
+    }),
+    false,
+  );
 }
 
-console.log('xp:verify passed — earning rules, daily cap, Chicago periods, tie-breakers, handles, replay proofs, and progress verified.');
+// 10. Midwest rebrand: legacy localStorage migration + activeState default + next-state vote persistence
+{
+  const memoryStore = new Map();
+  const prevStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (k) => (memoryStore.has(k) ? memoryStore.get(k) : null),
+    setItem: (k, v) => {
+      memoryStore.set(k, String(v));
+    },
+    removeItem: (k) => {
+      memoryStore.delete(k);
+    },
+  };
+  try {
+    memoryStore.set(
+      'postcards-from-iowa:progress:v1',
+      JSON.stringify({
+        cleared: [gm.LEVELS[0].key, gm.LEVELS[1].key, gm.LEVELS[2].key],
+        coins: 245,
+        popCans: 320,
+      }),
+    );
+    const migrated = prog.loadProgress();
+    assert.deepEqual(migrated.cleared, [1, 2, 3]);
+    assert.equal(migrated.coins, 245);
+    assert.equal(migrated.popCans, 320);
+    assert.equal(migrated.activeState, 'IA');
+    assert.equal(migrated.votedNextState, null);
+    assert.ok(
+      memoryStore.has('postcards-from-the-midwest:progress:v1'),
+      'Legacy Iowa save should forward-migrate to postcards-from-the-midwest:progress:v1',
+    );
+
+    const voted = prog.recordNextStateVote(migrated, 'MN');
+    assert.equal(voted.votedNextState, 'MN');
+    assert.equal(voted.activeState, 'IA');
+    prog.saveProgress(voted);
+    assert.equal(prog.loadProgress().votedNextState, 'MN');
+  } finally {
+    globalThis.localStorage = prevStorage;
+  }
+}
+
+// 11. Verified Neighbor Invites (+75 Coins after Level 3, 0 Pop Cans) & Viral Share Builders
+{
+  const now = Date.UTC(2026, 10, 16, 18, 0, 0);
+  let p = prog.defaultProgress(now);
+  assert.ok(p.inviteCode.startsWith('IA-'), 'Generated invite code starts with IA-');
+
+  // Cannot redeem own invite code or own handle
+  assert.equal(prog.applyNeighborInviteCode(p, p.inviteCode).ok, false);
+  const withHandle = {
+    ...p,
+    leaderboardProfile: { handle: 'PolkFarmer', county: 'Polk County', joinedAt: '2026-11-16' },
+  };
+  assert.equal(prog.applyNeighborInviteCode(withHandle, 'polkfarmer').ok, false);
+
+  // Valid neighbor code links before Level 3 with 0 immediate coins & 0 Pop Cans
+  const linked = prog.applyNeighborInviteCode(p, 'BarnOwl99');
+  assert.equal(linked.ok, true);
+  assert.equal(linked.unlockedCoins, 0);
+  p = linked.progress;
+  assert.equal(p.referredByCode, 'BARNOWL99');
+  assert.equal(p.referredRewardClaimed, false);
+  assert.equal(p.popCans, 0);
+
+  // Cannot redeem a second invite code
+  assert.equal(prog.applyNeighborInviteCode(p, 'CornKing').ok, false);
+
+  // Clearing Levels 1 and 2 does not unlock referral bonus yet; clearing Level 3 unlocks +75 Coins & 0 extra Pop Cans
+  const baseCoins = p.coins;
+  p = prog.recordWin(p, 1, 10, 40, 500, 3, null, { usedBooster: false, now });
+  assert.equal(p.referredRewardClaimed, false);
+  p = prog.recordWin(p, 2, 10, 40, 500, 3, null, { usedBooster: false, now });
+  assert.equal(p.referredRewardClaimed, false);
+  assert.equal(p.coins, baseCoins + 20);
+  const popBeforeL3 = p.popCans;
+  p = prog.recordWin(p, 3, 10, 40, 500, 3, null, { usedBooster: false, now });
+  assert.equal(p.referredRewardClaimed, true);
+  assert.equal(p.coins, baseCoins + 30 + prog.REFERRAL_REWARD_COINS);
+  assert.equal(p.popCans - popBeforeL3, 150, 'Level 3 awards only gameplay Pop Cans (150), 0 referral Pop Cans');
+
+  // Inviter reconciliation pays +75 Coins per verified referral idempotently, 0 Pop Cans
+  const inviterStartCoins = p.coins;
+  const inviterStartPop = p.popCans;
+  const inv1 = prog.reconcileInviterReferrals(p, ['ref-a', 'ref-b']);
+  assert.equal(inv1.gainedCoins, 150);
+  assert.equal(inv1.newlyVerifiedCount, 2);
+  assert.equal(inv1.progress.coins, inviterStartCoins + 150);
+  assert.equal(inv1.progress.invitedNeighborsCount, 2);
+  assert.equal(inv1.progress.popCans, inviterStartPop);
+  const inv2 = prog.reconcileInviterReferrals(inv1.progress, ['ref-a', 'ref-b']);
+  assert.equal(inv2.gainedCoins, 0);
+
+  // Viral share text builders (Wordle-style spoiler-free Daily Puzzle + Landmark Postcard)
+  const dailyShare = sh.buildDailyResultShareText({
+    stars: 3,
+    usedBooster: false,
+    streak: 7,
+    inviteCode: 'PolkFarmer',
+  });
+  assert.ok(dailyShare.includes('Daily Puzzle'), 'Daily share header includes Daily Puzzle');
+  assert.ok(dailyShare.includes('🚜 ★★★ 3★ Clean Clear | 🔥 7-Day Streak'), 'Daily share includes spoiler-free 3★ + streak');
+  assert.ok(dailyShare.includes('referrer=invite_PolkFarmer'), 'Daily share link includes invite referrer');
+
+  const landmarkShare = sh.buildLandmarkShareText({
+    name: 'Roseman Covered Bridge',
+    location: 'Winterset',
+    county: 'Madison County',
+    inviteCode: 'PolkFarmer',
+  });
+  assert.ok(landmarkShare.includes('Roseman Covered Bridge'), 'Landmark share includes landmark title');
+  assert.ok(landmarkShare.includes('Can you beat my county?'), 'Landmark share includes neighbor challenge hook');
+}
+
+console.log('xp:verify passed — earning rules, daily cap, Chicago periods, tie-breakers, handles, replay proofs, referrals, share builders, and progress verified.');

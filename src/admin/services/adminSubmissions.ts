@@ -23,9 +23,11 @@ interface SubmissionRow {
   created_at: string;
   status: SubmissionStatus;
   title: string;
+  state_code?: string | null;
   county: string;
   town: string;
   story: string;
+  photographer?: string | null;
   credit: string;
   photo_path: string;
   width: number;
@@ -131,9 +133,11 @@ export async function listAdminSubmissions(): Promise<PhotoSubmission[]> {
     focusY: row.focus_y,
     zoom: row.zoom,
     title: row.title,
+    stateCode: row.state_code ?? 'IA',
     county: row.county,
     town: row.town,
     story: row.story,
+    photographer: row.photographer || row.credit,
     credit: row.credit,
     rightsConfirmed: true,
     reviewNote: row.review_note ?? undefined,

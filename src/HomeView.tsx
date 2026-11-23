@@ -1,0 +1,1652 @@
+import { useEffect, useMemo, useState, type MutableRefObject, type ReactNode } from 'react';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Flame,
+  Lock,
+  Mail,
+  Settings as SettingsIcon,
+  Share2,
+  ShieldCheck,
+  ShoppingBasket,
+  Trophy,
+  Vibrate,
+  Volume2,
+  VolumeX,
+  X,
+  Home as HomeIcon,
+  Plus,
+  Sparkles,
+  ScrollText,
+  Map as MapIcon,
+  RotateCcw,
+  Camera,
+  HeartHandshake,
+  Ticket,
+  Star,
+} from 'lucide-react';
+import { CHAPTERS, LEVELS, type Chapter, type Level } from './game';
+import iowaMap from './iowa-map.json';
+import { CREDITS, NeighborPostcardCard, PostcardPhoto, photoUrl } from './Postcard';
+import { homeCommunityPhotos, type CommunityPhoto } from './communityPhotos';
+import { SubmitPhotoModal } from './SubmitPhotoModal';
+import {
+  APP_NAME,
+  APP_VERSION,
+  EDITION_NAME,
+  ENABLE_REAL_MONEY_PURCHASES,
+  ENABLE_SPONSORS,
+  MIDWEST_STATES,
+} from './brand';
+import { Logo } from './Logo';
+import { formatDay, type FeaturedPuzzle } from './featured';
+import { DieselPill, useNow } from './diesel';
+import { BOOSTER_ICONS, BOOSTERS, type BoosterId } from './boosters';
+import { OffersModal, OurIowaSponsorsPanel } from './OffersModal';
+import { PopCan } from './PopCan';
+import { NeighborInviteCard } from './NeighborInviteCard';
+import { LEADERBOARD_UNLOCK, OfficialRulesModal, RanksTab } from './RanksTab';
+import {
+  buildLandmarkShareText,
+  buildNeighborSnapshotShareText,
+  shareContent,
+  shareLinkWithInvite,
+} from './share';
+import { SponsorLockup, useLiveSponsors } from './SponsorLockup';
+import {
+  resolvePrizePresenter,
+  resolveSponsoredPuzzleFlight,
+  sponsorInquiryHref,
+  type LiveSponsorBundle,
+} from './sponsors';
+import { formatPeriodCountdown, periodResetInfo, rankForPopCans } from './xp';
+import {
+  chapterComplete,
+  chapterOf,
+  chapterProgress,
+  chapterStars,
+  currentLevelId,
+  DAILY_BONUS_COINS,
+  levelById,
+  levelStars,
+  POSTCARD_LEVELS,
+  postcardsCollected,
+  todayDateKey,
+  totalStars,
+  type LeaderboardProfile,
+  type Progress,
+  type Settings,
+} from './progress';
+
+export type Tab = 'shop' | 'ranks' | 'home' | 'postcards';
+
+/* ---------- shared bits ---------- */
+
+function Coin({ size = 26 }: { size?: number }) {
+  return (
+    <svg className="coin" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
+      <circle cx="16" cy="17" r="14" fill="#c98a12" />
+      <circle cx="16" cy="15" r="14" fill="#ffc83a" />
+      <circle cx="16" cy="15" r="10.5" fill="#ffdb6e" stroke="#e7a51b" strokeWidth="1.5" />
+      <path d="M16 8.5l2 4.3 4.6.5-3.4 3.1 1 4.6L16 18.6l-4.2 2.4 1-4.6-3.4-3.1 4.6-.5z" fill="#f2a516" />
+    </svg>
+  );
+}
+
+function CoinPill({ coins, onAdd }: { coins: number; onAdd?: () => void }) {
+  return (
+    <button className="coin-pill" onClick={onAdd} aria-label={`${coins} coins. Open shop.`}>
+      <Coin />
+      <b>{coins.toLocaleString()}</b>
+      {onAdd && (
+        <span className="coin-plus">
+          <Plus size={11} strokeWidth={4} />
+        </span>
+      )}
+    </button>
+  );
+}
+
+function DailyRibbonBadge({ done, featured }: { done: boolean; featured: boolean }) {
+  const rosettePoints = Array.from({ length: 28 }, (_, i) => {
+    const angle = (i * Math.PI) / 14 - Math.PI / 2;
+    const radius = i % 2 === 0 ? 27.5 : 23.2;
+    const x = (32 + Math.cos(angle) * radius).toFixed(2);
+    const y = (29 + Math.sin(angle) * radius).toFixed(2);
+    return `${x},${y}`;
+  }).join(' ');
+
+  return (
+    <svg className="daily-rosette-svg" viewBox="0 0 64 68" aria-hidden="true">
+      <defs>
+        <linearGradient id="dailyRibbonTail" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={done ? '#3fb03a' : '#d84335'} />
+          <stop offset="100%" stopColor={done ? '#236f28' : '#98231a'} />
+        </linearGradient>
+        <linearGradient id="dailyGoldSeal" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={done ? '#c6f6be' : '#fff09c'} />
+          <stop offset="55%" stopColor={done ? '#6fd466' : '#ffc938'} />
+          <stop offset="100%" stopColor={done ? '#3aa236' : '#da8a12'} />
+        </linearGradient>
+      </defs>
+      {/* County Fair twin ribbon tails */}
+      <path
+        d="M 20 45 L 13 65 L 22 60 L 27 66 L 29 47 Z"
+        fill="url(#dailyRibbonTail)"
+        stroke="#fffaf0"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M 44 45 L 51 65 L 42 60 L 37 66 L 35 47 Z"
+        fill="url(#dailyRibbonTail)"
+        stroke="#fffaf0"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
+      {/* 14-petal golden harvest rosette */}
+      <polygon
+        points={rosettePoints}
+        fill="url(#dailyGoldSeal)"
+        stroke={done ? '#1e6423' : '#965307'}
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      <circle
+        cx="32"
+        cy="29"
+        r="19"
+        fill={done ? '#eefce9' : '#fffaf0'}
+        stroke={done ? '#45af40' : '#d68a18'}
+        strokeWidth="1.8"
+      />
+      {/* Crisp country calendar page */}
+      <rect
+        x="20"
+        y="18"
+        width="24"
+        height="22"
+        rx="4"
+        fill="#ffffff"
+        stroke={done ? '#2a7f2c' : '#8c4b14'}
+        strokeWidth="1.8"
+      />
+      <path
+        d="M 20 22 A 4 4 0 0 1 24 18 H 40 A 4 4 0 0 1 44 22 V 25.5 H 20 Z"
+        fill={done ? '#3fb03a' : '#d64233'}
+      />
+      {/* Calendar binder rings */}
+      <rect x="24.5" y="15.2" width="3" height="5.4" rx="1.5" fill="#5c3312" />
+      <rect x="36.5" y="15.2" width="3" height="5.4" rx="1.5" fill="#5c3312" />
+      {done ? (
+        <path
+          d="M 26.2 32.5 L 30.3 36.4 L 38.2 28.2"
+          fill="none"
+          stroke="#2f9431"
+          strokeWidth="3.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      ) : (
+        <path
+          d="M 32 26.8 L 33.7 30.4 L 37.7 30.9 L 34.8 33.6 L 35.5 37.5 L 32 35.6 L 28.5 37.5 L 29.2 33.6 L 26.3 30.9 L 30.3 30.4 Z"
+          fill={featured ? '#e5483d' : '#f2a516'}
+          stroke={featured ? '#9e261d' : '#a86408'}
+          strokeWidth="1"
+          strokeLinejoin="round"
+        />
+      )}
+    </svg>
+  );
+}
+
+/* ---------- home scene (original Iowa farm art) ---------- */
+
+function MascotTractor() {
+  return (
+    <svg className="mascot" viewBox="0 0 220 170" role="img" aria-label="Tilly the tractor">
+      <ellipse cx="110" cy="160" rx="92" ry="9" fill="rgba(60,30,10,.25)" />
+      <rect x="128" y="34" width="9" height="40" rx="3" fill="#3d3d3d" />
+      <rect x="125" y="28" width="15" height="8" rx="3" fill="#2a2a2a" />
+      <rect x="40" y="70" width="140" height="50" rx="14" fill="#2e8b3e" />
+      <rect x="96" y="76" width="92" height="40" rx="12" fill="#43a94f" />
+      <rect x="100" y="98" width="84" height="6" rx="3" fill="#ffd23f" />
+      <rect x="36" y="18" width="62" height="64" rx="10" fill="#2e8b3e" />
+      <rect x="30" y="10" width="74" height="13" rx="6" fill="#ffd23f" />
+      <rect x="46" y="28" width="42" height="34" rx="6" fill="#bfe8ff" />
+      <path d="M50 32h12l-14 22v-14z" fill="#fff" opacity=".6" />
+      {/* friendly face on the grille */}
+      <circle cx="160" cy="87" r="8" fill="#fff" />
+      <circle cx="184" cy="87" r="8" fill="#fff" />
+      <circle cx="162" cy="88" r="4" fill="#26323a" />
+      <circle cx="185" cy="88" r="4" fill="#26323a" />
+      <circle cx="163.5" cy="86.5" r="1.4" fill="#fff" />
+      <circle cx="186.5" cy="86.5" r="1.4" fill="#fff" />
+      <path d="M163 108q10 8 20 0" stroke="#1e5e28" strokeWidth="3.5" fill="none" strokeLinecap="round" />
+      <circle cx="154" cy="102" r="4" fill="#ff8aa0" opacity=".6" />
+      <circle cx="191" cy="102" r="4" fill="#ff8aa0" opacity=".6" />
+      {/* wheels */}
+      <circle cx="70" cy="125" r="36" fill="#26282c" />
+      <circle cx="70" cy="125" r="31" fill="none" stroke="#3c3f45" strokeWidth="5" strokeDasharray="6 5" />
+      <circle cx="70" cy="125" r="17" fill="#ffd23f" />
+      <circle cx="70" cy="125" r="6" fill="#d99c12" />
+      <circle cx="170" cy="138" r="21" fill="#26282c" />
+      <circle cx="170" cy="138" r="10" fill="#ffd23f" />
+      <circle cx="170" cy="138" r="4" fill="#d99c12" />
+    </svg>
+  );
+}
+
+function FarmScene() {
+  return (
+    <svg className="farm-scene" viewBox="0 0 400 700" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <defs>
+        <linearGradient id="sky" x2="0" y2="1">
+          <stop offset="0" stopColor="#6fb8ff" />
+          <stop offset=".55" stopColor="#bfe3ff" />
+          <stop offset="1" stopColor="#ffe7b8" />
+        </linearGradient>
+        <linearGradient id="field" x2="0" y2="1">
+          <stop offset="0" stopColor="#8fd14f" />
+          <stop offset="1" stopColor="#4fa83a" />
+        </linearGradient>
+      </defs>
+      <rect width="400" height="700" fill="url(#sky)" />
+      <circle cx="320" cy="120" r="42" fill="#fff3b0" opacity=".9" />
+      <g fill="#fff" opacity=".95">
+        <ellipse cx="80" cy="110" rx="46" ry="18" />
+        <ellipse cx="112" cy="98" rx="30" ry="20" />
+        <ellipse cx="250" cy="200" rx="40" ry="14" />
+        <ellipse cx="276" cy="190" rx="24" ry="15" />
+      </g>
+      <path d="M0 360 Q90 300 190 345 T400 330 V700 H0Z" fill="#7cbf5a" />
+      <path d="M0 400 Q120 350 240 395 T400 385 V700 H0Z" fill="url(#field)" />
+      {/* barn and silo on the horizon */}
+      <g transform="translate(318 322) scale(0.62)">
+        <rect x="-26" y="-10" width="18" height="70" rx="3" fill="#d9dde2" />
+        <path d="M-26 -10 a9 9 0 0 1 18 0z" fill="#8a9099" />
+        <rect x="0" y="20" width="70" height="44" fill="#d23c32" />
+        <path d="M-6 22 L8 2 L35 -10 L62 2 L76 22z" fill="#5b5f66" stroke="#fff" strokeWidth="3" strokeLinejoin="round" />
+        <rect x="23" y="34" width="24" height="30" fill="#fff" />
+        <rect x="26" y="37" width="18" height="27" fill="#a72a22" />
+        <path d="M26 37l18 27M44 37l-18 27" stroke="#fff" strokeWidth="2" />
+      </g>
+      {/* corn rows */}
+      <g stroke="#3e8f2e" strokeWidth="4" strokeLinecap="round" opacity=".55">
+        {Array.from({ length: 9 }, (_, i) => (
+          <path key={i} d={`M${-40 + i * 60} 700 L${150 + i * 12} 420`} />
+        ))}
+      </g>
+      {/* fence */}
+      <g stroke="#f5e6c8" strokeWidth="5" strokeLinecap="round">
+        <path d="M0 470 L130 455" />
+        <path d="M0 490 L130 475" />
+        {[10, 45, 80, 115].map((x) => (
+          <path key={x} d={`M${x} ${468 - x * 0.11} v34`} />
+        ))}
+      </g>
+    </svg>
+  );
+}
+
+/* ---------- tabs ---------- */
+
+const TILLY_QUIPS = [
+  'Ope! Ready to roll, neighbor?',
+  'Knee-high by the Fourth of July!',
+  'Save room for gas-station breakfast pizza!',
+  'Found any spring morels in the timber?',
+  'Pork tenderloin bigger than the plate!',
+  'Two-finger wave on every gravel road!',
+  'Meet ya by the Butter Cow at the Fair!',
+  'Watch for deer along Highway 30!',
+];
+
+function HomeTab({
+  progress,
+  onPlay,
+  onPlayDaily,
+  onOpenPostcards,
+  onOpenRanks,
+  onTap,
+  featuredToday,
+  pinnedNeighborPhoto,
+  onOpenNeighborPhoto,
+}: {
+  progress: Progress;
+  onPlay: () => void;
+  onPlayDaily: () => void;
+  onOpenPostcards: () => void;
+  onOpenRanks: () => void;
+  onTap: () => void;
+  /** Today's featured player photo, if one is scheduled. */
+  featuredToday: FeaturedPuzzle | null;
+  /** Current Neighbor Gallery snapshot pinned on the farm screen, if any. */
+  pinnedNeighborPhoto: CommunityPhoto | null;
+  onOpenNeighborPhoto: () => void;
+}) {
+  const [quipIndex, setQuipIndex] = useState(() => progress.cleared.length % TILLY_QUIPS.length);
+  // Tilly only talks when tapped, then the bubble fades away so the farm stays calm.
+  const [quipVisible, setQuipVisible] = useState(false);
+  useEffect(() => {
+    if (!quipVisible) return undefined;
+    const timer = window.setTimeout(() => setQuipVisible(false), 3200);
+    return () => window.clearTimeout(timer);
+  }, [quipVisible, quipIndex]);
+  const levelId = currentLevelId(progress);
+  const level = levelById(levelId);
+  const allDone = progress.cleared.length >= LEVELS.length;
+  const collected = postcardsCollected(progress);
+  const chapter = chapterOf(levelId);
+  const nextPostcard = LEVELS.find((item) => chapter.postcardIds.includes(item.id) && !progress.cleared.includes(item.id));
+  const nextPhoto = nextPostcard ? photoUrl(nextPostcard) : null;
+  const standing = rankForPopCans(progress.popCans);
+
+  const today = todayDateKey();
+  const dailyDone = progress.lastDailyDate === today;
+  const now = useNow(15_000);
+  const sponsorBundle = useLiveSponsors();
+  const weeklyPresenter = ENABLE_SPONSORS ? resolvePrizePresenter(sponsorBundle, 'week', now) : null;
+  const weekReset = periodResetInfo('week', now);
+  const sponsoredDaily =
+    ENABLE_SPONSORS && featuredToday
+      ? (featuredToday.sponsorName ??
+        (featuredToday.sponsorshipId || featuredToday.sponsorId
+          ? resolveSponsoredPuzzleFlight(sponsorBundle, today)?.sponsorName
+          : null) ??
+        null)
+      : null;
+
+  return (
+    <div className="home-tab">
+      <FarmScene />
+      <button className="collection-banner" onClick={onOpenPostcards} aria-label={`Postcards ${collected} of ${POSTCARD_LEVELS.length}. Open the Iowa map.`}>
+        <span className="banner-icon">
+          <Mail size={16} />
+        </span>
+        <span className="banner-track">
+          <span className="banner-fill" style={{ width: `${(collected / POSTCARD_LEVELS.length) * 100}%` }} />
+          <span className="banner-text">
+            Postcards {collected} / {POSTCARD_LEVELS.length}
+          </span>
+        </span>
+      </button>
+
+      <button
+        type="button"
+        className="home-rank-chip"
+        onClick={onOpenRanks}
+        aria-label={`Rank: ${standing.title}, ${progress.popCans} Pop Cans. Open Leaderboard.`}
+      >
+        <span className="home-rank-row">
+          <PopCan size={13} />
+          <span>{standing.title}</span>
+          <span className="home-rank-count">{progress.popCans.toLocaleString()}</span>
+        </span>
+        <span className="home-rank-bar" aria-hidden="true">
+          <span className="home-rank-fill" style={{ width: `${Math.round(standing.progressFraction * 100)}%` }} />
+        </span>
+      </button>
+
+      {!allDone && (
+        <button
+          className="next-stop"
+          onClick={onOpenPostcards}
+          aria-label={`Now touring ${chapter.county}, level ${level.chapterStep} of ${chapter.levelIds.length}. Open the Iowa map.`}
+        >
+          <span className="next-stop-photo" style={nextPhoto ? { backgroundImage: `url(${nextPhoto})` } : undefined}>
+            <Lock size={14} />
+          </span>
+          <span className="next-stop-label">
+            {chapter.county.replace(/ County$/, '')} {level.chapterStep}/{chapter.levelIds.length}
+          </span>
+        </button>
+      )}
+
+      <button
+        className={`daily-stop ${dailyDone ? 'is-done' : ''} ${featuredToday ? 'is-featured' : ''}`}
+        onClick={onPlayDaily}
+        aria-label={`Daily Puzzle${sponsoredDaily ? ` (Sponsored by ${sponsoredDaily})` : featuredToday ? `: a neighbor's photo, ${featuredToday.title}` : ''}${dailyDone ? ', completed today' : `, earn +${DAILY_BONUS_COINS} bonus coins`}. Streak: ${progress.dailyStreak} days.`}
+      >
+        <span className="daily-stop-emblem">
+          <DailyRibbonBadge done={dailyDone} featured={Boolean(featuredToday)} />
+          {progress.dailyStreak > 0 && (
+            <span className="daily-streak-badge">
+              <Flame size={11} fill="currentColor" /> {progress.dailyStreak}
+            </span>
+          )}
+        </span>
+        {featuredToday && (
+          <span className="daily-featured-badge" aria-hidden="true">
+            <Star size={10} fill="currentColor" />
+          </span>
+        )}
+        <span className="daily-stop-label">{sponsoredDaily ? 'Sponsored Daily' : 'Daily Puzzle'}</span>
+      </button>
+
+      {ENABLE_SPONSORS && (
+        <SponsorLockup
+          flight={weeklyPresenter}
+          surface="home_prize_card"
+          variant="home-card"
+          teaserNote={
+            progress.unlockedLevel < LEADERBOARD_UNLOCK
+              ? `Prize Board at Lv.${LEADERBOARD_UNLOCK}`
+              : undefined
+          }
+          countdownLabel={`Closes in ${formatPeriodCountdown(Math.max(0, weekReset.resetsAtMs - now))}`}
+          onPrimaryOpen={() => {
+            onTap();
+            onOpenRanks();
+          }}
+        />
+      )}
+
+      {pinnedNeighborPhoto && (
+        <button
+          type="button"
+          className={`neighbor-polaroid-pin ${weeklyPresenter ? 'has-sponsor-above' : ''}`}
+          onClick={() => {
+            onTap();
+            onOpenNeighborPhoto();
+          }}
+          aria-label={`Neighbor Snapshot: ${pinnedNeighborPhoto.title} (${pinnedNeighborPhoto.county}). Tap to view postcard.`}
+        >
+          <span className="neighbor-polaroid-tape" aria-hidden="true" />
+          <span
+            className="neighbor-polaroid-thumb"
+            style={{ backgroundImage: `url(${pinnedNeighborPhoto.photo})` }}
+          >
+            <span className="neighbor-polaroid-cam" aria-hidden="true">
+              <Camera size={10} />
+            </span>
+          </span>
+          <span className="neighbor-polaroid-caption">
+            {pinnedNeighborPhoto.town || pinnedNeighborPhoto.county.replace(/ County$/i, '')}
+          </span>
+        </button>
+      )}
+
+      <button
+        type="button"
+        className="mascot-button"
+        onClick={() => {
+          onTap();
+          if (quipVisible) setQuipIndex((index) => (index + 1) % TILLY_QUIPS.length);
+          setQuipVisible(true);
+        }}
+        aria-label="Tap Tilly the tractor for an Iowa saying"
+      >
+        {quipVisible && (
+          <span className="tilly-quip" key={quipIndex} role="status">
+            {TILLY_QUIPS[quipIndex]}
+          </span>
+        )}
+        <MascotTractor />
+      </button>
+
+      <div className="play-area">
+        <button className="play-button" onClick={onPlay}>
+          {allDone ? 'Play Again' : `Level ${levelId}`}
+        </button>
+        {/* Only flag the difficulty spikes; easy and normal levels just say "Level N". */}
+        {!allDone && (level.difficulty.tier === 'Hard' || level.difficulty.tier === 'Super Hard') && (
+          <span className={`tier-badge tier-${level.difficulty.tier.toLowerCase().replace(' ', '-')}`}>
+            {level.difficulty.tier} level
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const SHOP_ITEMS = [
+  { id: 'bushel', name: 'Bushel of Coins', detail: '1,000 coins', price: '$1.99' },
+  { id: 'wagon', name: 'Wagon of Coins', detail: '5,000 coins', price: '$4.99', badge: 'Best value' },
+];
+
+function ShopTab({
+  progress,
+  onBuyBooster,
+}: {
+  progress: Progress;
+  onBuyBooster: (id: BoosterId) => void;
+}) {
+  const coins = progress.coins;
+  const [notice, setNotice] = useState(false);
+  const reached = currentLevelId(progress);
+  return (
+    <div className="shop-tab">
+      <div className="awning" aria-hidden="true" />
+      <div className="shop-head">
+        <CoinPill coins={coins} />
+      </div>
+      <div className="shop-list">
+        <h3 className="shop-section">Boosters</h3>
+        {BOOSTERS.map((booster) => {
+          const Icon = BOOSTER_ICONS[booster.id];
+          const unlocked = reached >= booster.unlockLevel;
+          return (
+            <div key={booster.id} className={`shop-card shop-booster ${unlocked ? '' : 'shop-locked'}`}>
+              <div className="shop-art shop-booster-art">
+                <Icon />
+                <span className="shop-owned">x{progress.boosters[booster.id]}</span>
+              </div>
+              <div className="shop-info">
+                <b>{booster.name}</b>
+                <span>{unlocked ? booster.description : `Unlocks at Level ${booster.unlockLevel}`}</span>
+              </div>
+              <button
+                className="price-button coin-price"
+                disabled={!unlocked || coins < booster.coinCost}
+                onClick={() => onBuyBooster(booster.id)}
+                aria-label={`Buy ${booster.name} for ${booster.coinCost} coins`}
+              >
+                <Coin size={20} /> {booster.coinCost}
+              </button>
+            </div>
+          );
+        })}
+        {ENABLE_REAL_MONEY_PURCHASES && (
+          <>
+        <h3 className="shop-section">Remove Ads</h3>
+        <div className="noads-compare">
+          <div className="noads-option">
+            <span className="no-ads">ADS</span>
+            <b>No Ads</b>
+            <span>Ad-free road trip</span>
+            <button className="price-button" onClick={() => setNotice(true)}>
+              $4.99
+            </button>
+          </div>
+          <div className="noads-option noads-bundle">
+            <span className="shop-badge">55% OFF</span>
+            <span className="coin-stack">
+              <Coin size={30} />
+              <Coin size={30} />
+              <Coin size={30} />
+            </span>
+            <b>Heartland Bundle</b>
+            <span>No Ads + 1,000 coins + 1x all 4 boosters</span>
+            <button className="price-button" onClick={() => setNotice(true)}>
+              $7.99
+            </button>
+          </div>
+          <p className="noads-disclaimer">
+            Removes full-screen ads between levels. Optional reward ads stay available.
+          </p>
+        </div>
+        <h3 className="shop-section">Coin Packs</h3>
+        {SHOP_ITEMS.map((item) => (
+          <div key={item.id} className="shop-card">
+            {item.badge && <span className="shop-badge">{item.badge}</span>}
+            <div className="shop-art">
+              <span className="coin-stack">
+                <Coin size={34} />
+                <Coin size={34} />
+                <Coin size={34} />
+              </span>
+            </div>
+            <div className="shop-info">
+              <b>{item.name}</b>
+              <span>{item.detail}</span>
+            </div>
+            <button className="price-button" onClick={() => setNotice(true)}>
+              {item.price}
+            </button>
+          </div>
+        ))}
+          </>
+        )}
+        {!ENABLE_REAL_MONEY_PURCHASES && (
+          <p className="noads-disclaimer">
+            Coins are earned by playing. Clear new levels, finish counties, and play the Daily Puzzle to earn more.
+          </p>
+        )}
+      </div>
+      {notice && (
+        <div className="toast" role="status" onClick={() => setNotice(false)}>
+          In-app purchases open when Google Play Billing is active after launch.
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TractorBadge() {
+  return (
+    <svg viewBox="0 0 40 40" aria-hidden="true">
+      <rect x="6" y="18" width="26" height="10" rx="3" fill="#43a94f" />
+      <rect x="8" y="8" width="12" height="13" rx="2" fill="#2e8b3e" />
+      <rect x="10" y="11" width="8" height="6" rx="1" fill="#bfe8ff" />
+      <circle cx="13" cy="29" r="7" fill="#26282c" />
+      <circle cx="13" cy="29" r="3" fill="#ffd23f" />
+      <circle cx="29" cy="31" r="4.5" fill="#26282c" />
+      <circle cx="29" cy="31" r="2" fill="#ffd23f" />
+    </svg>
+  );
+}
+
+const MAP = iowaMap as { width: number; height: number; counties: { fips: string; name: string; d: string; cx: number; cy: number }[] };
+
+function countyState(progress: Progress, chapter: Chapter | undefined, currentChapter: number) {
+  if (!chapter) return 'future';
+  if (chapterComplete(progress, chapter)) return 'done';
+  if (chapter.index === currentChapter) return 'current';
+  return 'planned';
+}
+
+function IowaMap({
+  progress,
+  onPick,
+  onPickFuture,
+}: {
+  progress: Progress;
+  onPick: (chapter: Chapter) => void;
+  onPickFuture: (county: string) => void;
+}) {
+  const currentChapter = chapterOf(currentLevelId(progress)).index;
+  const byName = new Map(CHAPTERS.map((chapter) => [chapter.county.replace(/ County$/, ''), chapter]));
+  return (
+    <svg className="iowa-map" viewBox={`0 0 ${MAP.width} ${MAP.height}`} role="img" aria-label="Chapter One map of 10 playable Iowa counties and 89 photo-submission counties">
+      {MAP.counties.map((county) => {
+        const chapter = byName.get(county.name);
+        const state = countyState(progress, chapter, currentChapter);
+        return (
+          <path
+            key={county.fips}
+            d={county.d}
+            className={`county county-${state}`}
+            onClick={chapter ? () => onPick(chapter) : () => onPickFuture(county.name)}
+          >
+            <title>{chapter ? `${county.name} County (Chapter One)` : `${county.name} County · tap to send an Iowa photo`}</title>
+          </path>
+        );
+      })}
+      {MAP.counties
+        .filter((county) => byName.has(county.name))
+        .map((county) => {
+          const chapter = byName.get(county.name)!;
+          const state = countyState(progress, chapter, currentChapter);
+          return (
+            <g key={county.fips} className={`map-pin pin-${state}`} transform={`translate(${county.cx} ${county.cy})`}>
+              {state === 'current' && <circle className="pin-pulse" r="14" />}
+              <circle r="9" />
+              <text y="4">{chapter.index + 1}</text>
+            </g>
+          );
+        })}
+    </svg>
+  );
+}
+
+function NeighborsAlbum({
+  progress,
+  featured,
+  onPlay,
+}: {
+  progress: Progress;
+  featured: FeaturedPuzzle[];
+  onPlay: (puzzle: FeaturedPuzzle) => void;
+}) {
+  if (featured.length === 0) return null;
+  return (
+    <section className="neighbors" aria-labelledby="neighbors-title">
+      <header className="neighbors-head">
+        <h3 id="neighbors-title">
+          <Star size={16} fill="currentColor" /> Neighbors&apos; Postcards
+        </h3>
+        <small>
+          {featured.filter((item) => progress.neighborPostcards.includes(item.day)).length}/{featured.length} played · photos
+          from players
+        </small>
+      </header>
+      <div className="neighbors-row">
+        {featured.map((puzzle) => {
+          const played = progress.neighborPostcards.includes(puzzle.day);
+          return (
+            <button
+              key={puzzle.day}
+              className={`neighbor-card ${played ? 'played' : ''}`}
+              onClick={() => onPlay(puzzle)}
+              aria-label={`${puzzle.title}, ${puzzle.county}. Photo by ${puzzle.credit}. ${formatDay(puzzle.day)}. ${played ? 'Played. Tap to replay.' : 'Tap to play.'}`}
+            >
+              <span className="neighbor-photo" style={{ backgroundImage: `url(${puzzle.photo})` }}>
+                {played && (
+                  <span className="neighbor-check">
+                    <Check size={12} strokeWidth={3} />
+                  </span>
+                )}
+              </span>
+              <span className="neighbor-title">{puzzle.title}</span>
+              <span className="neighbor-meta">
+                {puzzle.credit} · {formatDay(puzzle.day)}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function PostcardsTab({
+  progress,
+  photoReward,
+  onOpen,
+  onPlayLevel,
+  onSendPhoto,
+  onOpenEditions,
+  onRedeemInviteCode,
+  onTap,
+  featured,
+  onPlayNeighbor,
+}: {
+  progress: Progress;
+  photoReward: number;
+  onOpen: (level: Level) => void;
+  onPlayLevel: (levelId: number) => void;
+  onSendPhoto: (county?: string) => void;
+  onOpenEditions: () => void;
+  onRedeemInviteCode?: (rawCode: string) => { ok: boolean; error?: string; unlockedCoins: number };
+  onTap: () => void;
+  featured: FeaturedPuzzle[];
+  onPlayNeighbor: (puzzle: FeaturedPuzzle) => void;
+}) {
+  const countiesDone = CHAPTERS.filter((chapter) => chapterComplete(progress, chapter)).length;
+  const currentChapter = chapterOf(currentLevelId(progress)).index;
+  const nextActiveId = currentLevelId(progress);
+  const votedState = MIDWEST_STATES.find((item) => item.code === progress.votedNextState) ?? null;
+  const scrollTo = (chapter: Chapter) =>
+    document.getElementById(`county-${chapter.index}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  return (
+    <div className="postcards-tab">
+      <div className="edition-pill-wrap">
+        <button
+          type="button"
+          className="edition-pill-btn"
+          onClick={onOpenEditions}
+          aria-label="Active edition: Iowa Edition. Open Midwest Postcard Rack to vote on upcoming states."
+        >
+          <Mail size={13} />
+          <span>{EDITION_NAME}</span>
+          <span className="edition-pill-sub">
+            {votedState ? `Next vote: ${votedState.code}` : 'Midwest Rack ▾'}
+          </span>
+        </button>
+      </div>
+      <h2 className="tab-title">Iowa Road Trip</h2>
+      <p className="tab-sub">
+        Chapter One: {countiesDone} of {CHAPTERS.length} Iowa Counties · {postcardsCollected(progress)}/{POSTCARD_LEVELS.length} postcards ·{' '}
+        {totalStars(progress)}/{LEVELS.length * 3} ★
+      </p>
+      <div className="map-card">
+        <IowaMap progress={progress} onPick={scrollTo} onPickFuture={(county) => onSendPhoto(county)} />
+        <div className="map-legend">
+          <span>
+            <i className="lg-done" /> Explored
+          </span>
+          <span>
+            <i className="lg-current" /> Touring now
+          </span>
+          <span>
+            <i className="lg-planned" /> Chapter 1 route
+          </span>
+          <span>
+            <i className="lg-future" /> Send a photo (89)
+          </span>
+        </div>
+      </div>
+
+      <button className="send-photo-card" onClick={() => onSendPhoto()}>
+        <span className="send-photo-icon">
+          <Camera size={24} />
+        </span>
+        <span className="send-photo-text">
+          <b>Share a Hometown Photo</b>
+          <small>Show off your home state in the Neighbor Gallery &amp; inspire new puzzle art!</small>
+        </span>
+        {photoReward > 0 && (
+          <span className="send-photo-reward">
+            <span className="coin-dot" /> +{photoReward}
+          </span>
+        )}
+      </button>
+
+      {onRedeemInviteCode && (
+        <NeighborInviteCard progress={progress} onRedeemCode={onRedeemInviteCode} onTap={onTap} />
+      )}
+
+      <NeighborsAlbum progress={progress} featured={featured} onPlay={onPlayNeighbor} />
+
+      <div className="county-list">
+        {CHAPTERS.map((chapter) => {
+          const done = chapterProgress(progress, chapter);
+          const stars = chapterStars(progress, chapter);
+          const hasClearedInChapter = chapter.levelIds.some((id) => progress.cleared.includes(id));
+          const locked = chapter.index > currentChapter && !hasClearedInChapter;
+          return (
+            <section key={chapter.index} id={`county-${chapter.index}`} className={`county-card ${locked ? 'locked' : ''}`}>
+              <header>
+                <span className="county-number">{chapter.index + 1}</span>
+                <span className="county-title">
+                  <b>{chapter.county}</b>
+                  <small>
+                    {chapter.seat} · {done}/{chapter.levelIds.length} levels · {stars}/{chapter.levelIds.length * 3} ★
+                  </small>
+                </span>
+                {done === chapter.levelIds.length && <span className="county-check">Explored</span>}
+              </header>
+              <span className="county-bar">
+                <span style={{ width: `${(done / chapter.levelIds.length) * 100}%` }} />
+              </span>
+              {!locked && (
+                <div className="county-levels" aria-label={`${chapter.county} levels`}>
+                  {chapter.levelIds.map((id) => {
+                    const lvl = levelById(id);
+                    const cleared = progress.cleared.includes(id);
+                    const isNext = id === nextActiveId && !cleared;
+                    const playable = id <= progress.unlockedLevel || cleared;
+                    const earned = levelStars(progress, lvl);
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`county-lvl-btn ${cleared ? 'is-cleared' : isNext ? 'is-next' : 'is-locked'}`}
+                        disabled={!playable}
+                        onClick={() => onPlayLevel(id)}
+                        aria-label={
+                          cleared
+                            ? `Replay Level ${id}: ${lvl.name} (${earned} stars)`
+                            : isNext
+                              ? `Play Level ${id}: ${lvl.name}`
+                              : `Level ${id} locked`
+                        }
+                      >
+                        <span className="county-lvl-num">{id}</span>
+                        {cleared ? (
+                          <span className="county-lvl-stars" aria-hidden="true">
+                            {'★'.repeat(earned)}
+                            {earned < 3 ? '☆' : ''}
+                          </span>
+                        ) : isNext ? (
+                          <span className="county-lvl-go">Play</span>
+                        ) : (
+                          <Lock size={11} />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="county-postcards">
+                {chapter.postcardIds.map((id) => {
+                  const level = levelById(id);
+                  const owned = progress.cleared.includes(id);
+                  const src = photoUrl(level);
+                  return (
+                    <button
+                      key={id}
+                      className={`mini-postcard ${owned ? 'owned' : 'locked'}`}
+                      disabled={!owned}
+                      onClick={() => onOpen(level)}
+                      aria-label={owned ? `Open postcard: ${level.name}` : `Locked postcard in ${chapter.county}`}
+                    >
+                      <span className="mini-photo" style={owned && src ? { backgroundImage: `url(${src})` } : undefined}>
+                        {!owned && <Lock size={18} />}
+                      </span>
+                      <span className="mini-name">{owned ? level.name : 'Postcard'}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })}
+        <button className="county-more" onClick={() => onSendPhoto()}>
+          Chapter One features 10 Iowa Counties — 89 more on the map! <u>Share a Hometown Photo</u>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- modals ---------- */
+
+export function PostcardViewer({
+  level,
+  inviteCode,
+  onClose,
+}: {
+  level: Level;
+  inviteCode?: string | null;
+  onClose: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const handleShare = async () => {
+    const outcome = await shareContent({
+      title: `${level.name} — ${APP_NAME}`,
+      text: buildLandmarkShareText({
+        name: level.name,
+        location: level.location,
+        county: level.county,
+        inviteCode,
+      }),
+      url: shareLinkWithInvite(inviteCode),
+      dialogTitle: 'Send Postcard',
+    });
+    if (outcome === 'copied') {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2200);
+    }
+  };
+
+  return (
+    <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="viewer-title" onClick={onClose}>
+      <div className="postcard postcard-static" onClick={(event) => event.stopPropagation()}>
+        <button className="sheet-close" onClick={onClose} aria-label="Close postcard">
+          <X size={18} />
+        </button>
+        <div className="postcard-photo">
+          <PostcardPhoto level={level} />
+        </div>
+        <div className="postcard-body">
+          <span className="postcard-stamp">
+            <Sparkles size={13} /> {level.county}
+          </span>
+          <h2 id="viewer-title">{level.name}</h2>
+          <p className="postcard-place">
+            {level.location} · {level.county}
+          </p>
+          <p className="postcard-history">{level.history}</p>
+          <button type="button" className="chunky chunky-blue postcard-share-btn" onClick={() => void handleShare()}>
+            <Share2 size={16} /> {copied ? 'Postcard Link Copied!' : 'Send Postcard'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function NeighborPhotoModal({
+  photos,
+  index,
+  inviteCode,
+  onChangeIndex,
+  onSendPhoto,
+  onClose,
+}: {
+  photos: CommunityPhoto[];
+  index: number;
+  inviteCode?: string | null;
+  onChangeIndex: (nextIndex: number) => void;
+  onSendPhoto: () => void;
+  onClose: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const photo = photos[index] ?? photos[0];
+  if (!photo) return null;
+  const multiple = photos.length > 1;
+
+  const handleShare = async () => {
+    const outcome = await shareContent({
+      title: `${photo.title} — ${APP_NAME}`,
+      text: buildNeighborSnapshotShareText({
+        title: photo.title,
+        town: photo.town,
+        county: photo.county,
+        credit: photo.credit,
+      }),
+      url: shareLinkWithInvite(inviteCode),
+      dialogTitle: 'Share Neighbor Postcard',
+    });
+    if (outcome === 'copied') {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2200);
+    }
+  };
+
+  return (
+    <div
+      className="overlay neighbor-modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="neighbor-snapshot-title"
+      onClick={onClose}
+    >
+      <NeighborPostcardCard
+        photo={photo}
+        titleId="neighbor-snapshot-title"
+        eyebrow="Neighbor Postcard"
+        stampSublabel="NEIGHBOR"
+        onClose={onClose}
+      >
+        {multiple && (
+          <div className="neighbor-polaroid-pager" aria-label="Browse neighbor snapshots">
+            <button
+              type="button"
+              className="neighbor-pager-btn"
+              onClick={() => onChangeIndex((index - 1 + photos.length) % photos.length)}
+              aria-label="Previous neighbor photo"
+            >
+              <ChevronLeft size={16} /> Prev
+            </button>
+            <span className="neighbor-pager-count">
+              {index + 1} / {photos.length}
+            </span>
+            <button
+              type="button"
+              className="neighbor-pager-btn"
+              onClick={() => onChangeIndex((index + 1) % photos.length)}
+              aria-label="Next neighbor photo"
+            >
+              Next <ChevronRight size={16} />
+            </button>
+          </div>
+        )}
+
+        <div className="neighbor-modal-actions">
+          <button type="button" className="neighbor-share-btn" onClick={() => void handleShare()}>
+            <Share2 size={14} /> {copied ? 'Copied!' : 'Share Postcard'}
+          </button>
+          <button type="button" className="neighbor-send-own" onClick={onSendPhoto}>
+            <Mail size={14} /> Share a photo from your town
+          </button>
+        </div>
+      </NeighborPostcardCard>
+    </div>
+  );
+}
+
+function MidwestRackModal({
+  votedNextState,
+  onVote,
+  onClose,
+}: {
+  votedNextState: string | null;
+  onVote: (stateCode: string | null) => void;
+  onClose: () => void;
+}) {
+  const liveEdition = MIDWEST_STATES[0];
+  const upcomingStates = MIDWEST_STATES.slice(1);
+  const votedName = upcomingStates.find((item) => item.code === votedNextState)?.name ?? null;
+
+  return (
+    <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="midwest-rack-title">
+      <div className="settings-sheet midwest-rack-sheet">
+        <div className="settings-head">
+          <h2 id="midwest-rack-title">Midwest Postcard Rack</h2>
+          <button className="sheet-close" onClick={onClose} aria-label="Close">
+            <X size={18} />
+          </button>
+        </div>
+
+        <p className="midwest-rack-lead">
+          <b>{APP_NAME}</b> starts its road trip right here in <b>Iowa</b>! All 100 Chapter One puzzles and Prize Board
+          giveaways feature real Iowa places first.
+        </p>
+
+        <div className="midwest-live-card" aria-current="true">
+          <div className="midwest-live-stamp">{liveEdition.code}</div>
+          <div className="midwest-live-copy">
+            <b>
+              {liveEdition.name} Edition <span className="midwest-live-pill">Playing Now</span>
+            </b>
+            <span>{liveEdition.summary}</span>
+          </div>
+          <Check size={20} strokeWidth={3} className="midwest-live-check" />
+        </div>
+
+        <div className="midwest-vote-head">
+          <h3>Where Should Tilly Roll Next?</h3>
+          <span>Tap a state to cast a vote for Chapter Two+</span>
+        </div>
+
+        {votedName && (
+          <div className="midwest-vote-banner" role="status">
+            <Sparkles size={15} />
+            <span>
+              Vote saved for <b>{votedName}</b> — thanks, neighbor!
+            </span>
+          </div>
+        )}
+
+        <div className="midwest-grid" role="group" aria-label="Upcoming Midwest state editions">
+          {upcomingStates.map((state) => {
+            const selected = votedNextState === state.code;
+            return (
+              <button
+                key={state.code}
+                type="button"
+                className={`midwest-state-btn ${selected ? 'is-voted' : ''}`}
+                aria-pressed={selected}
+                onClick={() => onVote(selected ? null : state.code)}
+              >
+                <span className="midwest-state-code">{state.code}</span>
+                <span className="midwest-state-info">
+                  <b>{state.name}</b>
+                  <small>{selected ? 'Voted next ✓' : state.nickname}</small>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="sheet-actions">
+          <button className="chunky chunky-green" onClick={onClose}>
+            <Check size={18} /> Back to {EDITION_NAME}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export type SettingsSubpanel = 'main' | 'privacy' | 'credits' | 'sponsors' | 'reset';
+
+function SettingsModal({
+  settings,
+  sponsorBundle,
+  panel,
+  onPanelChange,
+  onChange,
+  onReset,
+  onClose,
+  onOpenRules,
+  onOpenEditions,
+  onOpenOffers,
+}: {
+  settings: Settings;
+  sponsorBundle: LiveSponsorBundle;
+  panel: SettingsSubpanel;
+  onPanelChange: (panel: SettingsSubpanel) => void;
+  onChange: (settings: Settings) => void;
+  onReset: () => void;
+  onClose: () => void;
+  onOpenRules: () => void;
+  onOpenEditions: () => void;
+  onOpenOffers: () => void;
+}) {
+  const inquiryHref = sponsorInquiryHref();
+  const isExternalInquiry = /^https:\/\//i.test(inquiryHref);
+
+  return (
+    <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div className="settings-sheet">
+        <div className="settings-head">
+          <h2 id="settings-title">
+            {panel === 'main'
+              ? 'Settings'
+              : panel === 'privacy'
+                ? 'Privacy'
+                : panel === 'credits'
+                  ? 'Photo Credits'
+                  : panel === 'sponsors'
+                    ? 'Our Iowa Sponsors'
+                    : 'Reset?'}
+          </h2>
+          <button className="sheet-close" onClick={panel === 'main' ? onClose : () => onPanelChange('main')} aria-label="Close">
+            <X size={18} />
+          </button>
+        </div>
+
+        {panel === 'main' && (
+          <>
+            <div className="toggle-tray">
+              <button
+                className={`toggle-tile ${settings.sound ? '' : 'off'}`}
+                onClick={() => onChange({ ...settings, sound: !settings.sound })}
+                aria-pressed={settings.sound}
+              >
+                {settings.sound ? <Volume2 size={30} /> : <VolumeX size={30} />}
+                <span>Sound</span>
+              </button>
+              <button
+                className={`toggle-tile ${settings.vibration ? '' : 'off'}`}
+                onClick={() => onChange({ ...settings, vibration: !settings.vibration })}
+                aria-pressed={settings.vibration}
+              >
+                <Vibrate size={30} />
+                <span>Vibration</span>
+              </button>
+            </div>
+            <div className="sheet-actions">
+              <button
+                className="chunky chunky-green"
+                onClick={() => {
+                  onClose();
+                  onOpenEditions();
+                }}
+              >
+                <MapIcon size={18} /> Midwest Editions · Iowa
+              </button>
+              <button
+                className="chunky chunky-blue"
+                onClick={() => {
+                  onClose();
+                  onOpenRules();
+                }}
+              >
+                <Trophy size={18} /> Pop Cans &amp; Prize Rules
+              </button>
+              {ENABLE_SPONSORS && (
+                <>
+                  <button className="chunky chunky-green" onClick={() => onPanelChange('sponsors')}>
+                    <HeartHandshake size={18} /> Our Iowa Sponsors
+                  </button>
+                  <button
+                    className="chunky chunky-green"
+                    onClick={() => {
+                      onClose();
+                      onOpenOffers();
+                    }}
+                  >
+                    <Ticket size={18} /> Neighbor Perks ({sponsorBundle.offers.length})
+                  </button>
+                </>
+              )}
+              <button className="chunky chunky-blue" onClick={() => onPanelChange('credits')}>
+                <ScrollText size={18} /> Photo Credits
+              </button>
+              <button className="chunky chunky-green" onClick={() => onPanelChange('privacy')}>
+                <ShieldCheck size={18} /> Privacy Policy
+              </button>
+              <button className="chunky chunky-orange" onClick={() => onPanelChange('reset')}>
+                <RotateCcw size={18} /> Reset Progress
+              </button>
+            </div>
+            <Logo className="settings-logo" />
+            <p className="settings-version">
+              {APP_NAME} · {EDITION_NAME} · v{APP_VERSION}
+            </p>
+            {!ENABLE_SPONSORS && (
+              <p className="settings-sponsor-quiet">
+                <a
+                  className="settings-sponsor-quiet-link"
+                  href={inquiryHref}
+                  target={isExternalInquiry ? '_blank' : undefined}
+                  rel={isExternalInquiry ? 'noopener noreferrer' : undefined}
+                >
+                  <HeartHandshake size={12} /> Become a Sponsor
+                </a>
+              </p>
+            )}
+          </>
+        )}
+
+        {ENABLE_SPONSORS && panel === 'sponsors' && <OurIowaSponsorsPanel bundle={sponsorBundle} />}
+
+        {panel === 'privacy' && (
+          <div className="settings-text">
+            <p>
+              {APP_NAME} stores your puzzle progress, coins, Pop Cans, and settings on your device. Joining the public
+              Leaderboard at Level 10+ is optional and uses an anonymous ID plus the neighbor handle and home county you
+              choose (never put real full names, emails, or phone numbers in your handle).
+            </p>
+            <p>
+              If you win a Sponsored Prize on the Iowa 18+ Prize Board, we collect your name, email, and Iowa mailing
+              address solely to verify eligibility, ship your prize, and fulfill any required tax reporting. Winner
+              shipping details are never shown publicly or sold. Appearing on the Winners Wall (handle and county only)
+              requires your separate opt-in when claiming.
+            </p>
+            <p>
+              If you send us a photo, it is resized and its location data (GPS/EXIF) is removed on your device first. We
+              keep the photo, the details you type and your credit name only to review it and, if selected, show it in
+              the game with your credit. Ask us anytime to remove a photo or leaderboard profile.
+            </p>
+            <p>
+              The Google Play version shows ads through Google AdMob and asks for your consent where required. Direct
+              Iowa sponsor signs (Home prize card, Prize Board, Victory footer, Fuel Stop, and County Postcard stamps)
+              record aggregate view, tap, and salted daily unique-reach counts only, without personal tracking or
+              cross-app profiling. If you claim an optional in-store Neighbor Perk, your anonymous player ID and
+              assigned single-use coupon code are stored to prevent duplicate claims.
+            </p>
+          </div>
+        )}
+
+        {panel === 'credits' && (
+          <div className="settings-text credits-list">
+            <p>Photos come from Wikimedia Commons. Thank you to these photographers:</p>
+            {Array.from(
+              new Map(
+                LEVELS.filter((level) => level.photo).map((level) => [
+                  level.photo!.replace(/^postcards\//, '').replace(/\.[a-z]+$/i, ''),
+                  level.name,
+                ]),
+              ),
+            ).map(([slug, name]) => {
+              const entry = CREDITS[slug];
+              if (!entry) return null;
+              return (
+                <p key={slug}>
+                  <b>{name}:</b>{' '}
+                  {/^https?:/.test(entry.source) ? (
+                    <a href={entry.source} target="_blank" rel="noreferrer">
+                      {entry.credit.replace(/^Photo: /, '')}
+                    </a>
+                  ) : (
+                    <span>{entry.credit.replace(/^Photo: /, '')} (player photo)</span>
+                  )}
+                </p>
+              );
+            })}
+          </div>
+        )}
+
+        {panel === 'reset' && (
+          <div className="settings-text">
+            <p>This erases your levels, coins, Pop Cans, and postcards on this device. It can&apos;t be undone.</p>
+            <div className="sheet-actions">
+              <button
+                className="chunky chunky-orange"
+                onClick={() => {
+                  onReset();
+                  onPanelChange('main');
+                  onClose();
+                }}
+              >
+                <RotateCcw size={18} /> Yes, start over
+              </button>
+              <button className="chunky chunky-green" onClick={() => onPanelChange('main')}>
+                <Check size={18} /> Keep my progress
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- screen ---------- */
+
+const NAV: { tab: Tab; label: string; icon: ReactNode }[] = [
+  { tab: 'shop', label: 'Shop', icon: <ShoppingBasket size={30} /> },
+  { tab: 'ranks', label: 'Ranks', icon: <Trophy size={30} /> },
+  { tab: 'home', label: 'Home', icon: <HomeIcon size={30} /> },
+  { tab: 'postcards', label: 'Map', icon: <MapIcon size={30} /> },
+];
+
+export function HomeScreen({
+  progress,
+  onPlay,
+  onPlayLevel,
+  onPlayDaily,
+  onSettingsChange,
+  onReset,
+  onTap,
+  onBuyBooster,
+  photoReward,
+  onPhotoSubmitted,
+  featured,
+  featuredToday,
+  communityPhotos,
+  onViewCommunityPhoto,
+  onPlayNeighbor,
+  onOpenDiesel,
+  onProfileSaved,
+  onVoteNextState,
+  onRedeemInviteCode,
+  backActionRef,
+}: {
+  progress: Progress;
+  onPlay: () => void;
+  onPlayLevel: (levelId: number) => void;
+  onPlayDaily: () => void;
+  onSettingsChange: (settings: Settings) => void;
+  onReset: () => void;
+  onTap: () => void;
+  onBuyBooster: (id: BoosterId) => void;
+  /** Coins the next photo submission earns today. */
+  photoReward: number;
+  /** Pays the submission thank-you and returns the coins paid. */
+  onPhotoSubmitted: () => number;
+  /** Featured player-photo puzzles (newest first) and today's, if any. */
+  featured: FeaturedPuzzle[];
+  featuredToday: FeaturedPuzzle | null;
+  /** Approved Neighbor Gallery snapshots (merged with neighbor Daily Puzzles). */
+  communityPhotos: CommunityPhoto[];
+  /** Marks a Neighbor Gallery photo as viewed for smart rotation. */
+  onViewCommunityPhoto: (photoId: string) => void;
+  onPlayNeighbor: (puzzle: FeaturedPuzzle) => void;
+  /** Opens the Fuel Stop (diesel lives) sheet. */
+  onOpenDiesel: () => void;
+  /** Saves the player's public Leaderboard handle & county profile. */
+  onProfileSaved: (profile: LeaderboardProfile) => void;
+  /** Records a local smoke-test vote for the next Midwest state edition. */
+  onVoteNextState?: (stateCode: string | null) => void;
+  /** Links a neighbor's invite code (+75 Coins unlocked once Level 3 is cleared). */
+  onRedeemInviteCode?: (rawCode: string) => { ok: boolean; error?: string; unlockedCoins: number };
+  /** Optional ref allowing Android hardware back button to dismiss open Home modals/tabs cleanly. */
+  backActionRef?: MutableRefObject<(() => boolean) | null>;
+}) {
+  const [tab, setTab] = useState<Tab>('home');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsPanel, setSettingsPanel] = useState<SettingsSubpanel>('main');
+  const [editionsOpen, setEditionsOpen] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [offersOpen, setOffersOpen] = useState(false);
+  const [viewing, setViewing] = useState<Level | null>(null);
+  const [neighborModal, setNeighborModal] = useState<{ list: CommunityPhoto[]; index: number } | null>(null);
+  const sponsorBundle = useLiveSponsors();
+  const homePhotos = useMemo(
+    () => homeCommunityPhotos(communityPhotos, progress.seenCommunityPhotos),
+    [communityPhotos, progress.seenCommunityPhotos],
+  );
+  // undefined = closed; '' = open without a county; otherwise the county tapped on the map.
+  const [sendCounty, setSendCounty] = useState<string | undefined>(undefined);
+  const go = (next: Tab) => {
+    onTap();
+    setTab(next);
+  };
+
+  useEffect(() => {
+    if (!backActionRef) return undefined;
+    backActionRef.current = () => {
+      if (sendCounty !== undefined) {
+        setSendCounty(undefined);
+        return true;
+      }
+      if (neighborModal !== null) {
+        setNeighborModal(null);
+        return true;
+      }
+      if (viewing !== null) {
+        setViewing(null);
+        return true;
+      }
+      if (editionsOpen) {
+        setEditionsOpen(false);
+        return true;
+      }
+      if (rulesOpen) {
+        setRulesOpen(false);
+        return true;
+      }
+      if (offersOpen) {
+        setOffersOpen(false);
+        return true;
+      }
+      if (settingsOpen) {
+        if (settingsPanel !== 'main') {
+          setSettingsPanel('main');
+        } else {
+          setSettingsOpen(false);
+        }
+        return true;
+      }
+      if (tab !== 'home') {
+        setTab('home');
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      backActionRef.current = null;
+    };
+  }, [backActionRef, sendCounty, neighborModal, viewing, editionsOpen, rulesOpen, offersOpen, settingsOpen, settingsPanel, tab]);
+
+  const openNeighborModal = () => {
+    if (homePhotos.length === 0) return;
+    setNeighborModal({ list: homePhotos, index: 0 });
+    onViewCommunityPhoto(homePhotos[0].id);
+  };
+
+  return (
+    <div className={`home-screen tab-${tab}`}>
+      {tab === 'home' && (
+        <header className="home-top">
+          <button
+            type="button"
+            className="avatar avatar-button"
+            onClick={() => go('ranks')}
+            aria-label="Open Leaderboard"
+          >
+            <TractorBadge />
+          </button>
+          <CoinPill coins={progress.coins} onAdd={() => go('shop')} />
+          <DieselPill progress={progress} onClick={onOpenDiesel} />
+          <button
+            className="gear-button"
+            onClick={() => {
+              onTap();
+              setSettingsPanel('main');
+              setSettingsOpen(true);
+            }}
+            aria-label="Settings"
+          >
+            <SettingsIcon size={26} />
+          </button>
+        </header>
+      )}
+
+      <div className="tab-body">
+        {tab === 'home' && (
+          <HomeTab
+            progress={progress}
+            onPlay={onPlay}
+            onPlayDaily={onPlayDaily}
+            onOpenPostcards={() => go('postcards')}
+            onOpenRanks={() => go('ranks')}
+            onTap={onTap}
+            featuredToday={featuredToday}
+            pinnedNeighborPhoto={homePhotos[0] ?? null}
+            onOpenNeighborPhoto={openNeighborModal}
+          />
+        )}
+        {tab === 'shop' && <ShopTab progress={progress} onBuyBooster={onBuyBooster} />}
+        {tab === 'ranks' && (
+          <RanksTab
+            progress={progress}
+            onProfileSaved={onProfileSaved}
+            onRedeemInviteCode={onRedeemInviteCode}
+            onTap={onTap}
+          />
+        )}
+        {tab === 'postcards' && (
+          <PostcardsTab
+            progress={progress}
+            photoReward={photoReward}
+            onOpen={setViewing}
+            onPlayLevel={onPlayLevel}
+            onSendPhoto={(county) => {
+              onTap();
+              setSendCounty(county ?? '');
+            }}
+            onOpenEditions={() => {
+              onTap();
+              setEditionsOpen(true);
+            }}
+            onRedeemInviteCode={onRedeemInviteCode}
+            onTap={onTap}
+            featured={featured}
+            onPlayNeighbor={onPlayNeighbor}
+          />
+        )}
+      </div>
+
+      <nav className="bottom-nav" aria-label="Main menu">
+        {NAV.map((item) => (
+          <button
+            key={item.tab}
+            className={`nav-item ${tab === item.tab ? 'active' : ''}`}
+            onClick={() => go(item.tab)}
+            aria-current={tab === item.tab ? 'page' : undefined}
+          >
+            <span className={`nav-icon nav-${item.tab}`}>{item.icon}</span>
+            {tab === item.tab && <span className="nav-label">{item.label}</span>}
+          </button>
+        ))}
+      </nav>
+
+      {settingsOpen && (
+        <SettingsModal
+          settings={progress.settings}
+          sponsorBundle={sponsorBundle}
+          panel={settingsPanel}
+          onPanelChange={setSettingsPanel}
+          onChange={onSettingsChange}
+          onReset={onReset}
+          onClose={() => {
+            setSettingsPanel('main');
+            setSettingsOpen(false);
+          }}
+          onOpenRules={() => setRulesOpen(true)}
+          onOpenEditions={() => setEditionsOpen(true)}
+          onOpenOffers={() => setOffersOpen(true)}
+        />
+      )}
+      {editionsOpen && (
+        <MidwestRackModal
+          votedNextState={progress.votedNextState}
+          onVote={(stateCode) => {
+            onTap();
+            onVoteNextState?.(stateCode);
+          }}
+          onClose={() => setEditionsOpen(false)}
+        />
+      )}
+      {offersOpen && <OffersModal bundle={sponsorBundle} progress={progress} onClose={() => setOffersOpen(false)} />}
+      {rulesOpen && (
+        <OfficialRulesModal currentPopCans={progress.popCans} initialTab="guide" onClose={() => setRulesOpen(false)} />
+      )}
+      {viewing && (
+        <PostcardViewer
+          level={viewing}
+          inviteCode={progress.leaderboardProfile?.handle || progress.inviteCode}
+          onClose={() => setViewing(null)}
+        />
+      )}
+      {neighborModal && (
+        <NeighborPhotoModal
+          photos={neighborModal.list}
+          index={neighborModal.index}
+          inviteCode={progress.leaderboardProfile?.handle || progress.inviteCode}
+          onChangeIndex={(nextIdx) => {
+            onTap();
+            const target = neighborModal.list[nextIdx];
+            setNeighborModal({ list: neighborModal.list, index: nextIdx });
+            if (target) onViewCommunityPhoto(target.id);
+          }}
+          onSendPhoto={() => {
+            onTap();
+            setNeighborModal(null);
+            setSendCounty('');
+          }}
+          onClose={() => setNeighborModal(null)}
+        />
+      )}
+      {sendCounty !== undefined && (
+        <SubmitPhotoModal
+          initialCounty={sendCounty || undefined}
+          rewardCoins={photoReward}
+          onSubmitted={onPhotoSubmitted}
+          onClose={() => setSendCounty(undefined)}
+          onTap={onTap}
+        />
+      )}
+    </div>
+  );
+}

@@ -21,15 +21,19 @@ export interface NewPhotoSubmission {
   photo: string;
   width: number;
   height: number;
-  /** Player's framing for the square puzzle crop. */
+  /** Default/studio framing for optional square puzzle crop in Admin Studio. */
   focusX: number;
   focusY: number;
   zoom: number;
   title: string;
+  /** Two-letter Midwest state code where the photo was taken (defaults to 'IA'). */
+  stateCode?: string;
   county: string;
   town: string;
   story: string;
-  /** Name the player typed for credit. Publicly we only show the first name + town. */
+  /** Full name of the person who took the photo (provenance record for admin review). */
+  photographer?: string;
+  /** Name the player typed for public photo credit on the postcard. */
   credit: string;
   /** Player confirmed they took the photo and grant permission to use it in the game. */
   rightsConfirmed: true;
@@ -166,23 +170,31 @@ export class SupabaseSubmissionAdapter implements SubmissionService {
       );
       // A retry after a half-finished send finds the photo already uploaded; that's fine.
       if (stored.error && !/exists|duplicate/i.test(stored.error.message)) return false;
-      const inserted = await withTimeout(
+      const baseRow = {
+        id: record.id,
+        title: record.title,
+        county: record.county,
+        town: record.town,
+        story: record.story,
+        credit: record.credit,
+        rights_confirmed: true,
+        photo_path: path,
+        width: record.width,
+        height: record.height,
+        focus_x: record.focusX,
+        focus_y: record.focusY,
+        zoom: record.zoom,
+      };
+      let inserted = await withTimeout(
         supabase.from('submissions').insert({
-          id: record.id,
-          title: record.title,
-          county: record.county,
-          town: record.town,
-          story: record.story,
-          credit: record.credit,
-          rights_confirmed: true,
-          photo_path: path,
-          width: record.width,
-          height: record.height,
-          focus_x: record.focusX,
-          focus_y: record.focusY,
-          zoom: record.zoom,
+          ...baseRow,
+          state_code: record.stateCode ?? 'IA',
+          photographer: record.photographer ?? record.credit,
         }),
       );
+      if (inserted.error && /column|schema cache/i.test(inserted.error.message)) {
+        inserted = await withTimeout(supabase.from('submissions').insert(baseRow));
+      }
       return !inserted.error || /duplicate/i.test(inserted.error.message);
     } catch {
       return false;

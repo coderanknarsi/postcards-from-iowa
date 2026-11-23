@@ -1,33 +1,30 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
-import { Camera, Check, ChevronLeft, Clock, ImagePlus, Mail, MapPin, ShieldCheck, Star, X, XCircle } from 'lucide-react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { Camera, Check, ChevronLeft, Clock, ImagePlus, Mail, MapPin, RefreshCw, ShieldCheck, Sparkles, Star, X, XCircle } from 'lucide-react';
 import iowaMap from './iowa-map.json';
 import {
   cropRect,
   DEFAULT_CROP,
-  loadImage,
   loadImageFile,
   MIN_PHOTO_SIDE,
   normalizePhoto,
-  quantizePhoto,
   type CropSettings,
 } from './photoToLevel';
 import { submissionService, type PhotoSubmission } from './submissions';
 import type { ArtFile } from './levels';
-import { APP_NAME } from './brand';
+import { APP_NAME, DEFAULT_STATE_CODE, MIDWEST_STATES } from './brand';
 import { formatDay } from './featured';
-import { todayDateKey } from './progress';
+import { PHOTO_APPROVED_COINS, PHOTO_FEATURED_BONUS_COINS, todayDateKey } from './progress';
 
 export const IOWA_COUNTIES = (iowaMap as { counties: { name: string }[] }).counties
   .map((county) => county.name)
   .sort((a, b) => a.localeCompare(b));
 
-type Step = 'start' | 'frame' | 'details' | 'done';
+type Step = 'start' | 'details' | 'done';
 
 interface Draft {
   photo: string;
   width: number;
   height: number;
-  image: HTMLImageElement;
 }
 
 const STATUS_LABEL: Record<PhotoSubmission['status'], string> = {
@@ -35,6 +32,14 @@ const STATUS_LABEL: Record<PhotoSubmission['status'], string> = {
   approved: 'Approved!',
   rejected: 'Not selected',
 };
+
+function suggestCreditFromPhotographer(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '';
+  if (parts.length === 1) return parts[0].slice(0, 32);
+  const lastInitial = parts[parts.length - 1][0]?.toUpperCase() ?? '';
+  return `${parts[0]} ${lastInitial}.`.slice(0, 40);
+}
 
 export function ArtPreview({ art, className }: { art: ArtFile; className?: string }) {
   const size = art.rows.length;
@@ -49,7 +54,7 @@ export function ArtPreview({ art, className }: { art: ArtFile; className?: strin
   );
 }
 
-/** Draws the square crop of a photo into a canvas so players see exactly what the puzzle will use. */
+/** Draws the square crop of a photo into a canvas for Admin Level Studio tuning. */
 export function CropPreview({ image, crop, className }: { image: HTMLImageElement; crop: CropSettings; className?: string }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
@@ -80,12 +85,14 @@ export function SubmitPhotoModal({
 }) {
   const [step, setStep] = useState<Step>('start');
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [crop, setCrop] = useState<CropSettings>(DEFAULT_CROP);
   const [title, setTitle] = useState('');
-  const [county, setCounty] = useState(initialCounty?.replace(/ County$/, '') ?? '');
+  const [stateCode, setStateCode] = useState(DEFAULT_STATE_CODE);
+  const [county, setCounty] = useState(initialCounty?.replace(/ County$/i, '') ?? '');
   const [town, setTown] = useState('');
-  const [story, setStory] = useState('');
+  const [photographer, setPhotographer] = useState('');
   const [credit, setCredit] = useState('');
+  const [creditEdited, setCreditEdited] = useState(false);
+  const [story, setStory] = useState('');
   const [rights, setRights] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -104,15 +111,6 @@ export function SubmitPhotoModal({
     void refreshSent();
   }, []);
 
-  const preview = useMemo(() => {
-    if (!draft) return null;
-    try {
-      return quantizePhoto(draft.image, { ...crop, size: 20, colors: 7, saturation: 1.25, mergeDistance: 14 });
-    } catch {
-      return null;
-    }
-  }, [draft, crop]);
-
   const choose = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -125,10 +123,8 @@ export function SubmitPhotoModal({
         throw new Error(`That photo is too small. Please use one at least ${MIN_PHOTO_SIDE}px on each side.`);
       }
       const normalized = normalizePhoto(original);
-      const image = await loadImage(normalized.dataUrl);
-      setDraft({ photo: normalized.dataUrl, width: normalized.width, height: normalized.height, image });
-      setCrop(DEFAULT_CROP);
-      setStep('frame');
+      setDraft({ photo: normalized.dataUrl, width: normalized.width, height: normalized.height });
+      setStep('details');
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : 'That photo could not be opened.');
     } finally {
@@ -136,7 +132,41 @@ export function SubmitPhotoModal({
     }
   };
 
-  const canSend = Boolean(draft && title.trim().length >= 3 && county && credit.trim() && rights && !busy);
+  const handlePhotographerChange = (value: string) => {
+    setPhotographer(value);
+    if (!creditEdited) {
+      setCredit(suggestCreditFromPhotographer(value));
+    }
+  };
+
+  const cleanCountyInput = county.trim().replace(/ County$/i, '').trim();
+  const canSend = Boolean(
+    draft &&
+      title.trim().length >= 3 &&
+      cleanCountyInput.length >= 2 &&
+      town.trim().length >= 2 &&
+      photographer.trim().length >= 2 &&
+      credit.trim().length >= 1 &&
+      rights &&
+      !busy,
+  );
+
+  const formattedCounty =
+    stateCode === 'IA'
+      ? `${cleanCountyInput} County`.slice(0, 40)
+      : `${cleanCountyInput} County (${stateCode})`.slice(0, 40);
+
+  const formattedTown = (() => {
+    const cleanTown = town.trim();
+    if (!cleanTown) return '';
+    if (stateCode === 'IA') return cleanTown.slice(0, 40);
+    const suffix = `, ${stateCode}`;
+    if (cleanTown.toUpperCase().endsWith(suffix)) return cleanTown.slice(0, 40);
+    return `${cleanTown.slice(0, 40 - suffix.length)}${suffix}`;
+  })();
+
+  const livePlaceLabel = [town.trim() || cleanCountyInput || 'Your Town', stateCode].filter(Boolean).join(', ');
+  const liveCreditBadge = `Photo: ${credit.trim() || 'Your Name'}${town.trim() ? ` · ${town.trim()}, ${stateCode}` : ` · ${stateCode}`}`;
 
   const send = async () => {
     if (!draft || !canSend) return;
@@ -147,11 +177,13 @@ export function SubmitPhotoModal({
         photo: draft.photo,
         width: draft.width,
         height: draft.height,
-        ...crop,
+        ...DEFAULT_CROP,
         title: title.trim(),
-        county: `${county} County`,
-        town: town.trim(),
+        stateCode,
+        county: formattedCounty,
+        town: formattedTown,
         story: story.trim(),
+        photographer: photographer.trim(),
         credit: credit.trim(),
         rightsConfirmed: true,
       });
@@ -176,20 +208,19 @@ export function SubmitPhotoModal({
 
   const back = () => {
     onTap();
-    if (step === 'frame') setStep('start');
-    else if (step === 'details') setStep('frame');
+    if (step === 'details') setStep('start');
   };
 
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="submit-title">
       <div className="settings-sheet submit-sheet">
         <div className="settings-head">
-          {(step === 'frame' || step === 'details') && (
+          {step === 'details' && (
             <button className="sheet-back" onClick={back} aria-label="Back">
               <ChevronLeft size={20} />
             </button>
           )}
-          <h2 id="submit-title">Send an Iowa Postcard</h2>
+          <h2 id="submit-title">Share a Hometown Postcard</h2>
           <button className="sheet-close" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
@@ -205,14 +236,14 @@ export function SubmitPhotoModal({
                 <Mail size={30} />
               </span>
               <p>
-                Got a great photo from around Iowa? A covered bridge, hometown mural, water tower, county fair, or barn
-                quilt? Approved photos can appear as Neighbor Snapshots on the Home screen and between levels—or become
-                a featured Daily Puzzle—with your first name and town on the postcard!
+                Snap or share a favorite photo from your home state! Approved photos appear as{' '}
+                <b>real-photo Neighbor Postcards</b> on the Home screen and between levels—and our favorite local
+                landmarks, murals, and icons inspire new <b>hand-crafted puzzle levels</b>, credited to you!
               </p>
             </div>
             {initialCounty && (
               <p className="submit-county-pill">
-                <MapPin size={14} /> {initialCounty.replace(/ County$/, '')} County needs postcards!
+                <MapPin size={14} /> {initialCounty.replace(/ County$/, '')} County needs hometown photos!
               </p>
             )}
             <div className="sheet-actions">
@@ -225,7 +256,9 @@ export function SubmitPhotoModal({
             </div>
             <p className="submit-reward">
               <span className="coin-dot" />{' '}
-              {rewardCoins > 0 ? `+${rewardCoins} coins thank-you for today's photo` : "Today's coin thank-you is collected. Send more anytime!"}
+              {rewardCoins > 0
+                ? `+${rewardCoins} coins thank-you today · +${PHOTO_APPROVED_COINS} coins when approved!`
+                : `Today's thank-you is collected · Approved photos earn +${PHOTO_APPROVED_COINS} coins!`}
             </p>
             {error && <p className="submit-error">{error}</p>}
             {sent.length > 0 && (
@@ -264,50 +297,6 @@ export function SubmitPhotoModal({
           </div>
         )}
 
-        {step === 'frame' && draft && (
-          <div className="submit-body">
-            <p className="submit-hint">Frame the square for the puzzle. The postcard shows your whole photo.</p>
-            <div className="submit-frame-row">
-              <CropPreview image={draft.image} crop={crop} className="submit-crop" />
-              {preview && (
-                <span className="submit-pixel">
-                  <ArtPreview art={preview} />
-                  <small>Puzzle preview</small>
-                </span>
-              )}
-            </div>
-            <div className="submit-sliders">
-              {draft.width > draft.height || crop.zoom > 1 ? (
-                <label>
-                  <span>Left ↔ Right</span>
-                  <input type="range" min={0} max={1} step={0.01} value={crop.focusX} onChange={(e) => setCrop({ ...crop, focusX: Number(e.target.value) })} />
-                </label>
-              ) : null}
-              {draft.height > draft.width || crop.zoom > 1 ? (
-                <label>
-                  <span>Up ↕ Down</span>
-                  <input type="range" min={0} max={1} step={0.01} value={crop.focusY} onChange={(e) => setCrop({ ...crop, focusY: Number(e.target.value) })} />
-                </label>
-              ) : null}
-              <label>
-                <span>Zoom</span>
-                <input type="range" min={1} max={2.5} step={0.05} value={crop.zoom} onChange={(e) => setCrop({ ...crop, zoom: Number(e.target.value) })} />
-              </label>
-            </div>
-            <div className="sheet-actions">
-              <button
-                className="chunky chunky-green"
-                onClick={() => {
-                  onTap();
-                  setStep('details');
-                }}
-              >
-                Looks good <Check size={18} />
-              </button>
-            </div>
-          </div>
-        )}
-
         {step === 'details' && draft && (
           <form
             className="submit-body submit-form"
@@ -316,46 +305,135 @@ export function SubmitPhotoModal({
               void send();
             }}
           >
+            <div className="submit-postcard-preview" aria-label="Postcard preview">
+              <div className="submit-postcard-photo-wrap">
+                <img src={draft.photo} alt={title.trim() || 'Your postcard preview'} className="submit-postcard-img" />
+                <span className="submit-postcard-stamp-pill">
+                  <MapPin size={11} /> {livePlaceLabel}
+                </span>
+                <span className="submit-postcard-credit-pill">{liveCreditBadge}</span>
+              </div>
+              <div className="submit-postcard-SwapRow">
+                <span>
+                  <Sparkles size={13} /> Full photo shown on your Neighbor Postcard
+                </span>
+                <button
+                  type="button"
+                  className="submit-swap-btn"
+                  onClick={() => pickRef.current?.click()}
+                >
+                  <RefreshCw size={12} /> Change photo
+                </button>
+              </div>
+            </div>
+
             <label className="submit-field">
-              <span>What is it? *</span>
-              <input value={title} maxLength={60} placeholder="e.g. Winterset Water Tower" onChange={(e) => setTitle(e.target.value)} required />
+              <span>What is in the photo? *</span>
+              <input
+                value={title}
+                maxLength={60}
+                placeholder="e.g. Covered Bridge, Town Water Tower, Pickleball Courts"
+                onChange={(e) => setTitle(e.target.value)}
+                required
+              />
             </label>
+
             <div className="submit-two">
               <label className="submit-field">
-                <span>County *</span>
-                <select value={county} onChange={(e) => setCounty(e.target.value)} required>
-                  <option value="">Choose…</option>
-                  {IOWA_COUNTIES.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
+                <span>Home State *</span>
+                <select
+                  value={stateCode}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setStateCode(next);
+                    if (next !== stateCode) setCounty('');
+                  }}
+                >
+                  {MIDWEST_STATES.map((st) => (
+                    <option key={st.code} value={st.code}>
+                      {st.name} ({st.code})
                     </option>
                   ))}
                 </select>
               </label>
+
               <label className="submit-field">
-                <span>Town</span>
-                <input value={town} maxLength={40} placeholder="e.g. Winterset" onChange={(e) => setTown(e.target.value)} />
+                <span>{stateCode === 'IA' ? 'Iowa County *' : 'County or Region *'}</span>
+                {stateCode === 'IA' ? (
+                  <select value={county} onChange={(e) => setCounty(e.target.value)} required>
+                    <option value="">Choose…</option>
+                    {IOWA_COUNTIES.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    value={county}
+                    maxLength={28}
+                    placeholder="e.g. Olmsted"
+                    onChange={(e) => setCounty(e.target.value)}
+                    required
+                  />
+                )}
               </label>
             </div>
+
             <label className="submit-field">
-              <span>Tell us about it</span>
+              <span>Town or Exact Spot *</span>
+              <input
+                value={town}
+                maxLength={34}
+                placeholder="e.g. Winterset — City Park"
+                onChange={(e) => setTown(e.target.value)}
+                required
+              />
+            </label>
+
+            <div className="submit-two">
+              <label className="submit-field">
+                <span>Taken by (Photographer) *</span>
+                <input
+                  value={photographer}
+                  maxLength={60}
+                  placeholder="e.g. Mark Miller"
+                  onChange={(e) => handlePhotographerChange(e.target.value)}
+                  required
+                />
+              </label>
+              <label className="submit-field">
+                <span>Name for Photo Credit *</span>
+                <input
+                  value={credit}
+                  maxLength={40}
+                  placeholder="e.g. Mark M."
+                  onChange={(e) => {
+                    setCreditEdited(true);
+                    setCredit(e.target.value);
+                  }}
+                  required
+                />
+              </label>
+            </div>
+
+            <label className="submit-field">
+              <span>Why is this spot special? (Postcard note &amp; puzzle inspiration)</span>
               <textarea
                 value={story}
                 maxLength={280}
                 rows={3}
-                placeholder="A fun fact or memory for the back of the postcard"
+                placeholder="A fun fact, local memory, or why this landmark would inspire a cool puzzle piece!"
                 onChange={(e) => setStory(e.target.value)}
               />
             </label>
-            <label className="submit-field">
-              <span>Photo credit name *</span>
-              <input value={credit} maxLength={40} placeholder="We show your first name and town" onChange={(e) => setCredit(e.target.value)} required />
-            </label>
+
             <label className="submit-rights">
               <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />
               <span>
-                <ShieldCheck size={14} /> I took this photo myself, and I give {APP_NAME} permission to use it in the
-                game and its store listing, credited with my first name and town.
+                <ShieldCheck size={14} /> I took this photo myself (or have permission from the photographer) and grant{' '}
+                {APP_NAME} permission to feature it in the Neighbor Gallery, store listing, and as inspiration for
+                puzzle art, credited as <b>{credit.trim() || 'your credit name'}</b>.
               </span>
             </label>
             {error && <p className="submit-error">{error}</p>}
@@ -365,8 +443,9 @@ export function SubmitPhotoModal({
               </button>
             </div>
             <p className="submit-fine">
-              Photos are resized and location data is removed before sending. Our team reviews every photo before it
-              appears in the game.
+              Location metadata (EXIF/GPS) is stripped automatically on your phone before sending. Every photo is
+              reviewed before appearing in the Neighbor Gallery (+{PHOTO_APPROVED_COINS} coins when approved, +
+              {PHOTO_FEATURED_BONUS_COINS} bonus coins if featured!).
             </p>
           </form>
         )}
@@ -378,8 +457,8 @@ export function SubmitPhotoModal({
             </span>
             <h3>Postcard sent!</h3>
             <p>
-              Thanks, neighbor! Once reviewed, your photo can appear in the Neighbor Gallery on Home &amp; between
-              levels—or as a featured Daily Puzzle.
+              Thanks, neighbor! Once reviewed, your photo can appear in the <b>Neighbor Gallery</b> on Home &amp;
+              between levels (+{PHOTO_APPROVED_COINS} coins) and help inspire future hand-crafted puzzle pieces!
             </p>
             {paid > 0 && (
               <p className="coin-reward">

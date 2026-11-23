@@ -1,4 +1,5 @@
 import type { Session, User } from '@supabase/supabase-js';
+import { APP_NAME, STORAGE_PREFIX } from '../../brand';
 import {
   adminSupabaseConfigured,
   canUseAdminDevSandbox,
@@ -195,7 +196,7 @@ export async function updateAdminPassword(newPassword: string): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
-const PENDING_TOTP_STORAGE_KEY = 'postcards-from-iowa:admin-pending-totp';
+const PENDING_TOTP_STORAGE_KEY = `${STORAGE_PREFIX}:admin-pending-totp`;
 
 interface StoredPendingTotp extends TotpEnrollment {
   userId: string;
@@ -278,7 +279,7 @@ export async function beginTotpEnrollment(forceReset = false): Promise<TotpEnrol
   }
   const { data, error } = await sb.auth.mfa.enroll({
     factorType: 'totp',
-    friendlyName: 'Postcards from Iowa Admin',
+    friendlyName: `${APP_NAME} Admin`,
   });
   if (error || !data) throw new Error(error?.message ?? 'Could not start TOTP MFA enrollment.');
   const enrollment: TotpEnrollment = {

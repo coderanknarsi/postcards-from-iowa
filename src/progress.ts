@@ -1,9 +1,10 @@
+import { Capacitor } from '@capacitor/core';
+import { Preferences } from '@capacitor/preferences';
 import { CHAPTERS, LEVELS, parSeconds, type Chapter, type Level } from './game';
 import { BOOSTERS, type BoosterId } from './boosters';
-import { STORAGE_PREFIX } from './brand';
+import { DEFAULT_STATE_CODE, LEGACY_STORAGE_PREFIX, MIDWEST_STATES, STORAGE_PREFIX } from './brand';
 import type { ReplayProof } from './replayProof';
 import {
-  adWatchPopCans,
   applyDailyCap,
   campaignClearPopCans,
   chicagoDateKey,
@@ -21,9 +22,64 @@ import {
   type XpEventKind,
 } from './xp';
 
-// The Postcards from Iowa save. Bump the version (and list the old key in LEGACY_KEYS) if the format changes.
+// The Postcards from the Midwest save. Bump the version (and list old keys in LEGACY_KEYS) if the format changes.
 const STORAGE_KEY = `${STORAGE_PREFIX}:progress:v1`;
-const LEGACY_KEYS: string[] = [];
+const LEGACY_KEYS: string[] = [`${LEGACY_STORAGE_PREFIX}:progress:v1`];
+
+const VALID_STATE_CODES = new Set(MIDWEST_STATES.map((s) => s.code));
+
+function isNativeApp(): boolean {
+  return typeof window !== 'undefined' && Capacitor.isNativePlatform();
+}
+
+function isStoredSaveObject(raw: string): boolean {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Restores or seeds the player's save in @capacitor/preferences before the React tree mounts.
+ * On Android, WebView localStorage can be evicted by OS cache cleanup, whereas Capacitor
+ * Preferences persists in native SharedPreferences.
+ */
+export async function hydrateNativeProgress(): Promise<void> {
+  if (!isNativeApp()) return;
+  try {
+    const localRaw = localStorage.getItem(STORAGE_KEY);
+    if (!localRaw || !isStoredSaveObject(localRaw)) {
+      const { value } = await Preferences.get({ key: STORAGE_KEY });
+      if (value && isStoredSaveObject(value)) {
+        localStorage.setItem(STORAGE_KEY, value);
+        return;
+      }
+      for (const legacyKey of LEGACY_KEYS) {
+        const localLegacy = localStorage.getItem(legacyKey);
+        if (localLegacy && isStoredSaveObject(localLegacy)) {
+          localStorage.setItem(STORAGE_KEY, localLegacy);
+          await Preferences.set({ key: STORAGE_KEY, value: localLegacy });
+          return;
+        }
+        const legacyPref = await Preferences.get({ key: legacyKey });
+        if (legacyPref.value && isStoredSaveObject(legacyPref.value)) {
+          localStorage.setItem(STORAGE_KEY, legacyPref.value);
+          await Preferences.set({ key: STORAGE_KEY, value: legacyPref.value });
+          return;
+        }
+      }
+      return;
+    }
+    const { value } = await Preferences.get({ key: STORAGE_KEY });
+    if (!value) {
+      await Preferences.set({ key: STORAGE_KEY, value: localRaw });
+    }
+  } catch {
+    // Native preferences or WebView storage unavailable; fall back to defaults cleanly.
+  }
+}
 
 export interface Settings {
   sound: boolean;
@@ -51,7 +107,6 @@ export interface PendingXpEvent {
   usedBooster?: boolean;
   clearSeconds?: number;
   streak?: number;
-  adNonce?: string;
   proof?: ReplayProof | null;
 }
 
@@ -111,6 +166,24 @@ export interface Progress {
   seenRoadsidePhotos: string[];
   /** Regular campaign level clears since the last Between-Level Roadside Snapshot card. */
   levelsSinceSnapshot: number;
+  /** Passed levels since the last automatic post-level interstitial ad (persisted across sessions). */
+  levelsSinceInterstitial: number;
+  /** Gameplay-neutral Supporter Pass entitlement (removes forced banners & interstitials; zero gameplay perks). */
+  hasSupporterPass: boolean;
+  /** Active Midwest state edition code (defaults to 'IA' for the 100-Iowan pilot). */
+  activeState: string;
+  /** Optional local smoke-test vote for which Midwest state edition to build next. */
+  votedNextState: string | null;
+  /** Player's personal shareable Neighbor Invite code (e.g. 'IA-7K4M2'). */
+  inviteCode: string;
+  /** Invite code entered from a neighbor (unlocks +75 Coins for both once 3 campaign levels are cleared). */
+  referredByCode: string | null;
+  /** True once this player's own +75 Coin invitee bonus has been paid after clearing Level 3. */
+  referredRewardClaimed: boolean;
+  /** Verified neighbors who entered this player's code and cleared Level 3. */
+  invitedNeighborsCount: number;
+  /** Verified referral IDs already credited (+75 Coins each) on this device. */
+  rewardedReferralIds: string[];
   /** Diesel (lives): cans in the tank, 0..MAX_DIESEL. A lost road-trip level burns one. */
   diesel: number;
   /** Epoch ms when the next can refills, or null while the tank is full. */
@@ -124,8 +197,6 @@ export interface Progress {
   xpRawToday: number;
   /** Non-exempt Pop Cans earned today that count toward Prize Boards (0..DAILY_COUNTED_CAP). */
   xpCountedToday: number;
-  /** Rewarded ads that paid Pop Cans today (0..5). */
-  adsWatchedToday: number;
   /** Same-day campaign replay counts by level key (drives halving decay). */
   replaysToday: Record<string, number>;
   xpWeek: PeriodTally;
@@ -154,6 +225,28 @@ export const ROADSIDE_SNAPSHOT_CADENCE = 3;
 export const CLEAN_BOOSTER_DROP_CHANCE = 0.25;
 /** Thank-you coins for sending a photo, paid at most once per day so uploads can't be farmed. */
 export const SUBMISSION_BONUS_COINS = 25;
+/** One-time Coin bonus when a submitted photo is approved for the Neighbor Gallery (0 Pop Cans — protects Prize Board). */
+export const PHOTO_APPROVED_COINS = 50;
+/** Additional Coin bonus when an approved photo is featured as a Daily Puzzle (+150 Coins total, 0 Pop Cans). */
+export const PHOTO_FEATURED_BONUS_COINS = 100;
+/** Verified Neighbor Invite reward (+75 Coins for both neighbors once the new neighbor clears Level 3; 0 Pop Cans). */
+export const REFERRAL_REWARD_COINS = 75;
+export const REFERRAL_REQUIRED_CLEARS = 3;
+
+const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export function generateNeighborInviteCode(): string {
+  let body = '';
+  for (let i = 0; i < 5; i += 1) {
+    const idx = Math.floor(Math.random() * INVITE_ALPHABET.length);
+    body += INVITE_ALPHABET[idx];
+  }
+  return `IA-${body}`;
+}
+
+export function normalizeInviteCode(raw: string): string {
+  return raw.trim().toUpperCase().replace(/\s+/g, '');
+}
 const MINUTE = 60 * 1000;
 /** Free 2x Speed Boost time for new players (15 minutes). */
 export const FREE_SPEED_MS = 15 * MINUTE;
@@ -202,6 +295,15 @@ export function defaultProgress(now = Date.now()): Progress {
     seenCommunityPhotos: [],
     seenRoadsidePhotos: [],
     levelsSinceSnapshot: 0,
+    levelsSinceInterstitial: 1,
+    hasSupporterPass: false,
+    activeState: DEFAULT_STATE_CODE,
+    votedNextState: null,
+    inviteCode: generateNeighborInviteCode(),
+    referredByCode: null,
+    referredRewardClaimed: false,
+    invitedNeighborsCount: 0,
+    rewardedReferralIds: [],
     diesel: MAX_DIESEL,
     dieselRefillAt: null,
     unlimitedDieselUntil: 0,
@@ -209,7 +311,6 @@ export function defaultProgress(now = Date.now()): Progress {
     xpDay: chicagoDateKey(now),
     xpRawToday: 0,
     xpCountedToday: 0,
-    adsWatchedToday: 0,
     replaysToday: {},
     xpWeek: emptyPeriodTally(chicagoWeekKey(now)),
     xpMonth: emptyPeriodTally(chicagoMonthKey(now)),
@@ -255,6 +356,15 @@ interface StoredProgress {
   seenCommunityPhotos?: string[];
   seenRoadsidePhotos?: string[];
   levelsSinceSnapshot?: number;
+  levelsSinceInterstitial?: number;
+  hasSupporterPass?: boolean;
+  activeState?: string;
+  votedNextState?: string | null;
+  inviteCode?: string;
+  referredByCode?: string | null;
+  referredRewardClaimed?: boolean;
+  invitedNeighborsCount?: number;
+  rewardedReferralIds?: string[];
   diesel?: number;
   dieselRefillAt?: number | null;
   unlimitedDieselUntil?: number;
@@ -262,7 +372,6 @@ interface StoredProgress {
   xpDay?: string;
   xpRawToday?: number;
   xpCountedToday?: number;
-  adsWatchedToday?: number;
   replaysToday?: Record<string, number>;
   xpWeek?: PeriodTally;
   xpMonth?: PeriodTally;
@@ -374,7 +483,6 @@ export function settleXpPeriods(progress: Progress, now = Date.now()): Progress 
     xpDay: day,
     xpRawToday: progress.xpDay === day ? progress.xpRawToday : 0,
     xpCountedToday: progress.xpDay === day ? progress.xpCountedToday : 0,
-    adsWatchedToday: progress.xpDay === day ? progress.adsWatchedToday : 0,
     replaysToday: progress.xpDay === day ? progress.replaysToday : {},
     xpWeek: progress.xpWeek.key === weekKey ? progress.xpWeek : emptyPeriodTally(weekKey),
     xpMonth: progress.xpMonth.key === monthKey ? progress.xpMonth : emptyPeriodTally(monthKey),
@@ -389,15 +497,34 @@ function firstUnclearedId(cleared: number[]): number {
 
 export function loadProgress(now = Date.now()): Progress {
   const base = defaultProgress(now);
-  const saved = read(STORAGE_KEY);
+  let saved = read(STORAGE_KEY);
+  if (!saved) {
+    for (const legacyKey of LEGACY_KEYS) {
+      const legacySaved = read(legacyKey);
+      if (legacySaved) {
+        saved = legacySaved;
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(legacySaved));
+        } catch {
+          // Ignore storage quota errors during one-time prefix migration.
+        }
+        break;
+      }
+    }
+  }
   if (!saved) return base;
-  const cleared = Array.isArray(saved.cleared)
+  const clearedFromKeys = Array.isArray(saved.cleared)
     ? (saved.cleared as unknown[])
         .map((key) => (typeof key === 'string' ? idByKey.get(key) : undefined))
         .filter((id): id is number => id !== undefined)
-        .sort((a, b) => a - b)
     : [];
-  const stars = sanitizeStarsMap(saved.stars, cleared);
+  const stars = sanitizeStarsMap(saved.stars, clearedFromKeys);
+  const clearedSet = new Set<number>(clearedFromKeys);
+  for (const key of Object.keys(stars)) {
+    const id = idByKey.get(key);
+    if (id !== undefined) clearedSet.add(id);
+  }
+  const cleared = [...clearedSet].sort((a, b) => a - b);
   const settings = (saved.settings ?? {}) as Partial<Settings>;
   const hasStoredPopCans = Number.isInteger(saved.popCans);
   const backfill = hasStoredPopCans ? null : computeLegacyBackfill(cleared, stars);
@@ -452,6 +579,37 @@ export function loadProgress(now = Date.now()): Progress {
     levelsSinceSnapshot: Number.isInteger(saved.levelsSinceSnapshot)
       ? Math.max(0, saved.levelsSinceSnapshot as number)
       : 0,
+    levelsSinceInterstitial: Number.isInteger(saved.levelsSinceInterstitial)
+      ? Math.max(0, saved.levelsSinceInterstitial as number)
+      : base.levelsSinceInterstitial,
+    hasSupporterPass: Boolean(saved.hasSupporterPass),
+    activeState:
+      typeof saved.activeState === 'string' && VALID_STATE_CODES.has(saved.activeState)
+        ? saved.activeState
+        : DEFAULT_STATE_CODE,
+    votedNextState:
+      typeof saved.votedNextState === 'string' &&
+      saved.votedNextState !== DEFAULT_STATE_CODE &&
+      VALID_STATE_CODES.has(saved.votedNextState)
+        ? saved.votedNextState
+        : null,
+    inviteCode:
+      typeof saved.inviteCode === 'string' && /^[A-Z0-9_-]{3,20}$/i.test(saved.inviteCode.trim())
+        ? normalizeInviteCode(saved.inviteCode)
+        : base.inviteCode,
+    referredByCode:
+      typeof saved.referredByCode === 'string' && /^[A-Z0-9_-]{3,20}$/i.test(saved.referredByCode.trim())
+        ? normalizeInviteCode(saved.referredByCode)
+        : null,
+    referredRewardClaimed: Boolean(saved.referredRewardClaimed),
+    invitedNeighborsCount: Number.isInteger(saved.invitedNeighborsCount)
+      ? Math.max(0, saved.invitedNeighborsCount as number)
+      : 0,
+    rewardedReferralIds: Array.isArray(saved.rewardedReferralIds)
+      ? (saved.rewardedReferralIds as unknown[])
+          .filter((id): id is string => typeof id === 'string' && id.length > 0)
+          .slice(-500)
+      : [],
     diesel: Number.isInteger(saved.diesel) ? Math.max(0, Math.min(MAX_DIESEL, saved.diesel as number)) : base.diesel,
     dieselRefillAt: Number.isFinite(saved.dieselRefillAt) ? (saved.dieselRefillAt as number) : null,
     unlimitedDieselUntil: Number.isFinite(saved.unlimitedDieselUntil) ? (saved.unlimitedDieselUntil as number) : 0,
@@ -462,7 +620,6 @@ export function loadProgress(now = Date.now()): Progress {
       sameXpDay && Number.isInteger(saved.xpCountedToday)
         ? Math.max(0, Math.min(DAILY_COUNTED_CAP, saved.xpCountedToday as number))
         : 0,
-    adsWatchedToday: sameXpDay && Number.isInteger(saved.adsWatchedToday) ? Math.max(0, saved.adsWatchedToday as number) : 0,
     replaysToday: sameXpDay ? sanitizeNumberMap(saved.replaysToday) : {},
     xpWeek: sanitizePeriodTally(saved.xpWeek, chicagoWeekKey(now)),
     xpMonth: sanitizePeriodTally(saved.xpMonth, chicagoMonthKey(now)),
@@ -470,7 +627,9 @@ export function loadProgress(now = Date.now()): Progress {
     claimedMilestones: Array.isArray(saved.claimedMilestones)
       ? (saved.claimedMilestones as unknown[]).filter((item): item is string => typeof item === 'string')
       : backfill?.milestones ?? [],
-    pendingXpQueue: Array.isArray(saved.pendingXpQueue) ? (saved.pendingXpQueue as PendingXpEvent[]).slice(-250) : [],
+    pendingXpQueue: Array.isArray(saved.pendingXpQueue)
+      ? (saved.pendingXpQueue as PendingXpEvent[]).filter((event) => event?.kind !== 'ad_reward').slice(-250)
+      : [],
     leaderboardProfile: sanitizeProfile(saved.leaderboardProfile),
   };
   return settleXpPeriods(settleDiesel(loaded, now), now);
@@ -494,6 +653,15 @@ export function saveProgress(progress: Progress): void {
     seenCommunityPhotos: progress.seenCommunityPhotos.slice(-120),
     seenRoadsidePhotos: progress.seenRoadsidePhotos.slice(-120),
     levelsSinceSnapshot: progress.levelsSinceSnapshot,
+    levelsSinceInterstitial: progress.levelsSinceInterstitial,
+    hasSupporterPass: progress.hasSupporterPass,
+    activeState: progress.activeState,
+    votedNextState: progress.votedNextState,
+    inviteCode: progress.inviteCode,
+    referredByCode: progress.referredByCode,
+    referredRewardClaimed: progress.referredRewardClaimed,
+    invitedNeighborsCount: progress.invitedNeighborsCount,
+    rewardedReferralIds: progress.rewardedReferralIds.slice(-500),
     diesel: progress.diesel,
     dieselRefillAt: progress.dieselRefillAt,
     unlimitedDieselUntil: progress.unlimitedDieselUntil,
@@ -501,7 +669,6 @@ export function saveProgress(progress: Progress): void {
     xpDay: progress.xpDay,
     xpRawToday: progress.xpRawToday,
     xpCountedToday: progress.xpCountedToday,
-    adsWatchedToday: progress.adsWatchedToday,
     replaysToday: progress.replaysToday,
     xpWeek: progress.xpWeek,
     xpMonth: progress.xpMonth,
@@ -510,10 +677,14 @@ export function saveProgress(progress: Progress): void {
     pendingXpQueue: progress.pendingXpQueue.slice(-250),
     leaderboardProfile: progress.leaderboardProfile,
   };
+  const serialized = JSON.stringify(stored);
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+    localStorage.setItem(STORAGE_KEY, serialized);
   } catch {
-    // Storage full or disabled; progress just won't persist.
+    // Storage full or disabled; native preferences may still persist below.
+  }
+  if (isNativeApp()) {
+    void Preferences.set({ key: STORAGE_KEY, value: serialized }).catch(() => undefined);
   }
 }
 
@@ -523,6 +694,12 @@ export function clearProgress(): void {
     LEGACY_KEYS.forEach((key) => localStorage.removeItem(key));
   } catch {
     // Ignore.
+  }
+  if (isNativeApp()) {
+    void Preferences.remove({ key: STORAGE_KEY }).catch(() => undefined);
+    LEGACY_KEYS.forEach((key) => {
+      void Preferences.remove({ key }).catch(() => undefined);
+    });
   }
 }
 
@@ -598,7 +775,6 @@ interface InternalXpEventSpec {
   usedBooster?: boolean;
   clearSeconds?: number;
   streak?: number;
-  adNonce?: string;
   proof?: ReplayProof | null;
 }
 
@@ -644,7 +820,6 @@ function applyXpBatch(
         usedBooster: spec.usedBooster,
         clearSeconds: spec.clearSeconds,
         streak: spec.streak,
-        adNonce: spec.adNonce,
         proof: spec.proof ?? null,
       });
     }
@@ -734,11 +909,6 @@ export function previewNeighborWinXp(
   const already = settled.neighborPostcards.includes(day) || settled.claimedMilestones.includes(`neighbor:${day}`);
   const xp = neighborPostcardPopCans(already);
   return summarizeGrantLines(settled, xp > 0 ? [{ label: "Neighbor's Postcard", xp }] : [], now);
-}
-
-export function previewAdWatchXp(progress: Progress, now = Date.now()): number {
-  const settled = settleXpPeriods(progress, now);
-  return adWatchPopCans(settled.adsWatchedToday);
 }
 
 /** Records a win: coins (plus county milestone bonus), Pop Cans XP, stars, best time/score, optional booster drop, and next unlock. */
@@ -862,6 +1032,20 @@ export function recordWin(
     updated = applyXpBatch(updated, specs, { now });
   }
 
+  // Unlock verified Neighbor Invite (+75 Coins, 0 Pop Cans) once the player clears Level 3.
+  if (
+    !opts.devFinished &&
+    updated.referredByCode &&
+    !updated.referredRewardClaimed &&
+    updated.cleared.length >= REFERRAL_REQUIRED_CLEARS
+  ) {
+    updated = {
+      ...updated,
+      coins: updated.coins + REFERRAL_REWARD_COINS,
+      referredRewardClaimed: true,
+    };
+  }
+
   return countyJustCompleted ? addDiesel(updated, COUNTY_BONUS_DIESEL, now) : updated;
 }
 
@@ -872,6 +1056,24 @@ function prevOrZero(value: number | undefined): number {
 export function levelStars(progress: Progress, level: Pick<Level, 'id' | 'key'>): 0 | 2 | 3 {
   if (progress.stars[level.key]) return progress.stars[level.key];
   return progress.cleared.includes(level.id) ? 3 : 0;
+}
+
+/** Updates the persisted post-level interstitial counter after a level clear. */
+export function advanceInterstitialCadence(progress: Progress, showedInterstitial: boolean): Progress {
+  return {
+    ...progress,
+    levelsSinceInterstitial: showedInterstitial ? 0 : progress.levelsSinceInterstitial + 1,
+  };
+}
+
+/** Records a player's 1-tap local vote for which Midwest state edition to expand to next. */
+export function recordNextStateVote(progress: Progress, stateCode: string | null): Progress {
+  const nextVote =
+    stateCode && stateCode !== DEFAULT_STATE_CODE && VALID_STATE_CODES.has(stateCode) ? stateCode : null;
+  return {
+    ...progress,
+    votedNextState: nextVote,
+  };
 }
 
 export function totalStars(progress: Progress): number {
@@ -1110,85 +1312,147 @@ export function recordNeighborPostcard(
   return updated;
 }
 
-/** Credits +10 Pop Cans for completing a rewarded video ad (up to 5 per Chicago day). */
-export function recordAdWatchXp(progress: Progress, adNonce?: string, now = Date.now()): { progress: Progress; earnedXp: number } {
-  const settled = settleXpPeriods(progress, now);
-  const rawXp = adWatchPopCans(settled.adsWatchedToday);
-  if (rawXp <= 0) return { progress: settled, earnedXp: 0 };
-  const slot = settled.adsWatchedToday;
-  const next = applyXpBatch(
-    { ...settled, adsWatchedToday: slot + 1 },
-    [
-      {
-        kind: 'ad_reward',
-        ref: `${settled.xpDay}:${slot}`,
-        rawXp,
-        adNonce: adNonce ?? `ad-${settled.xpDay}-${slot}`,
-      },
-    ],
-    { now },
-  );
-  return { progress: next, earnedXp: rawXp };
-}
-
 export interface PhotoXpNotice {
   id: string;
   title: string;
   kind: 'approved' | 'featured';
+  coins: number;
+  /** Always 0 — photo approvals reward Coins rather than Pop Cans so Monthly/Yearly Prize Boards stay 100% puzzle skill. */
   xp: number;
 }
 
 /**
- * Pays one-time milestone Pop Cans when any of the player's submitted photos become approved (250) or featured (750 total).
- * Never pays on upload — only once a reviewer approves or features the photo.
+ * Pays one-time bonus Coins when any of the player's submitted photos become approved (+50 Coins)
+ * or featured as a Daily Puzzle (+100 Coins more = +150 total).
+ * Never awards Pop Cans so Monthly & Yearly Prize Boards cannot be skewed by photo uploads.
  */
 export function reconcilePhotoSubmissionXp(
   progress: Progress,
   submissions: ReadonlyArray<{ id: string; title: string; status: string; featuredOn?: string; galleryPublished?: boolean }>,
   now = Date.now(),
 ): { progress: Progress; notices: PhotoXpNotice[] } {
-  let updated = settleXpPeriods(progress, now);
+  const settled = settleXpPeriods(progress, now);
   const notices: PhotoXpNotice[] = [];
-  const specs: InternalXpEventSpec[] = [];
+  let bonusCoins = 0;
+  const nextMilestones = [...settled.claimedMilestones];
 
   for (const item of submissions) {
     const approvedKey = `photo_approved:${item.id}`;
     const featuredKey = `photo_featured:${item.id}`;
     const isFeatured = Boolean(item.featuredOn);
     const isApproved = item.status === 'approved' || Boolean(item.galleryPublished) || isFeatured;
-    let gained = 0;
+    let gainedCoins = 0;
 
-    if (isApproved && !updated.claimedMilestones.includes(approvedKey)) {
-      specs.push({
-        kind: 'photo_approved',
-        ref: item.id,
-        rawXp: DEFAULT_XP_CONFIG.photoApproved,
-        milestoneKey: approvedKey,
-      });
-      gained += DEFAULT_XP_CONFIG.photoApproved;
+    if (isApproved && !nextMilestones.includes(approvedKey)) {
+      nextMilestones.push(approvedKey);
+      gainedCoins += PHOTO_APPROVED_COINS;
     }
-    if (isFeatured && !updated.claimedMilestones.includes(featuredKey)) {
-      specs.push({
-        kind: 'photo_featured',
-        ref: item.id,
-        rawXp: DEFAULT_XP_CONFIG.photoFeaturedBonus,
-        milestoneKey: featuredKey,
-      });
-      gained += DEFAULT_XP_CONFIG.photoFeaturedBonus;
+    if (isFeatured && !nextMilestones.includes(featuredKey)) {
+      nextMilestones.push(featuredKey);
+      gainedCoins += PHOTO_FEATURED_BONUS_COINS;
     }
-    if (gained > 0) {
+    if (gainedCoins > 0) {
+      bonusCoins += gainedCoins;
       notices.push({
         id: item.id,
-        title: item.title || 'Your Iowa photo',
+        title: item.title || 'Your hometown photo',
         kind: isFeatured ? 'featured' : 'approved',
-        xp: gained,
+        coins: gainedCoins,
+        xp: 0,
       });
     }
   }
 
-  if (specs.length === 0) return { progress: updated, notices: [] };
-  updated = applyXpBatch(updated, specs, { now });
-  return { progress: updated, notices };
+  if (bonusCoins === 0) return { progress: settled, notices: [] };
+  return {
+    progress: {
+      ...settled,
+      coins: settled.coins + bonusCoins,
+      claimedMilestones: nextMilestones,
+    },
+    notices,
+  };
+}
+
+export function activeInviteCode(progress: Progress): string {
+  return progress.leaderboardProfile?.handle || progress.inviteCode;
+}
+
+export function validateInviteCodeInput(
+  progress: Progress,
+  rawCode: string,
+): { ok: true; code: string } | { ok: false; reason: string } {
+  if (progress.referredByCode) {
+    return { ok: false, reason: `You already linked Neighbor Code ${progress.referredByCode}.` };
+  }
+  const clean = normalizeInviteCode(rawCode);
+  if (clean.length < 3 || clean.length > 20 || !/^[A-Z0-9_-]+$/.test(clean)) {
+    return { ok: false, reason: 'Enter a 3–20 character Neighbor Code or Leaderboard handle.' };
+  }
+  const ownCode = normalizeInviteCode(progress.inviteCode);
+  const ownHandle = progress.leaderboardProfile ? normalizeInviteCode(progress.leaderboardProfile.handle) : '';
+  if (clean === ownCode || (ownHandle && clean === ownHandle)) {
+    return { ok: false, reason: "You can't enter your own Neighbor Code — share it with a friend!" };
+  }
+  return { ok: true, code: clean };
+}
+
+/**
+ * Links a neighbor's invite code. If the player has already cleared 3+ campaign levels,
+ * immediately unlocks +75 Coins (0 Pop Cans); otherwise holds pending until Level 3 is cleared.
+ */
+export function applyNeighborInviteCode(
+  progress: Progress,
+  rawCode: string,
+): { progress: Progress; ok: boolean; error?: string; unlockedCoins: number } {
+  const check = validateInviteCodeInput(progress, rawCode);
+  if (!check.ok) return { progress, ok: false, error: check.reason, unlockedCoins: 0 };
+
+  const eligibleNow = progress.cleared.length >= REFERRAL_REQUIRED_CLEARS;
+  const unlockedCoins = eligibleNow ? REFERRAL_REWARD_COINS : 0;
+  return {
+    ok: true,
+    unlockedCoins,
+    progress: {
+      ...progress,
+      referredByCode: check.code,
+      referredRewardClaimed: eligibleNow,
+      coins: progress.coins + unlockedCoins,
+    },
+  };
+}
+
+/**
+ * Credits +75 Coins per newly verified neighbor referral (0 Pop Cans) on the inviter's device.
+ */
+export function reconcileInviterReferrals(
+  progress: Progress,
+  verifiedReferralIds: ReadonlyArray<string>,
+): { progress: Progress; gainedCoins: number; newlyVerifiedCount: number } {
+  const seen = new Set(progress.rewardedReferralIds);
+  const fresh: string[] = [];
+  for (const id of verifiedReferralIds) {
+    const clean = id.trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      fresh.push(clean);
+    }
+  }
+  const nextCount = Math.max(progress.invitedNeighborsCount, seen.size);
+  if (fresh.length === 0 && nextCount === progress.invitedNeighborsCount) {
+    return { progress, gainedCoins: 0, newlyVerifiedCount: 0 };
+  }
+  const gainedCoins = fresh.length * REFERRAL_REWARD_COINS;
+  return {
+    gainedCoins,
+    newlyVerifiedCount: fresh.length,
+    progress: {
+      ...progress,
+      coins: progress.coins + gainedCoins,
+      invitedNeighborsCount: nextCount,
+      rewardedReferralIds: [...progress.rewardedReferralIds, ...fresh].slice(-500),
+    },
+  };
 }
 
 /** Drops synced XP events from the offline queue and reconciles to authoritative server totals when provided. */

@@ -1,7 +1,7 @@
 {
-  "name": "Postcards from Iowa",
-  "short_name": "Postcards IA",
-  "description": "A cozy tractor tile puzzle road trip across all 99 Iowa counties.",
+  "name": "Postcards from the Midwest",
+  "short_name": "Postcards MW",
+  "description": "A cozy tractor tile puzzle road trip — Starting in Iowa (Chapter One: 10 Iowa Counties).",
   "id": "/",
   "start_url": "/",
   "display": "standalone",

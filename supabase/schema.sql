@@ -279,8 +279,8 @@ create table if not exists public.xp_config (
   ad_reward int not null default 10,
   ad_daily_limit int not null default 5,
   county_complete int not null default 300,
-  photo_approved int not null default 250,
-  photo_featured_bonus int not null default 500,
+  photo_approved int not null default 0,
+  photo_featured_bonus int not null default 0,
   daily_counted_cap int not null default 1000,
   ad_require_ssv boolean not null default false,
   require_play_integrity boolean not null default false,
@@ -2356,4 +2356,118 @@ drop trigger if exists trg_audit_players on public.players;
 create trigger trg_audit_players after update on public.players for each row execute function public.audit_admin_table_change();
 drop trigger if exists trg_audit_anomaly_flags on public.anomaly_flags;
 create trigger trg_audit_anomaly_flags after update on public.anomaly_flags for each row execute function public.audit_admin_table_change();
+
+-- ---------- Postcards from the Midwest: submission provenance & verified Neighbor Referrals ----------
+alter table public.submissions add column if not exists state_code text not null default 'IA' check (char_length(state_code) between 2 and 3);
+alter table public.submissions add column if not exists photographer text not null default '' check (char_length(photographer) <= 60);
+update public.xp_config set photo_approved = 0, photo_featured_bonus = 0 where id = 1;
+
+-- Shareable Neighbor Codes (maps a player's short code or leaderboard handle to their auth uid).
+create table if not exists public.neighbor_invite_codes (
+  code text primary key check (char_length(code) between 3 and 20 and code ~ '^[A-Z0-9_-]+$'),
+  inviter_id uuid not null references auth.users on delete cascade,
+  created_at timestamptz not null default now()
+);
+create index if not exists neighbor_invite_codes_inviter_idx on public.neighbor_invite_codes (inviter_id);
+alter table public.neighbor_invite_codes enable row level security;
+drop policy if exists "players read own invite codes" on public.neighbor_invite_codes;
+create policy "players read own invite codes" on public.neighbor_invite_codes
+  for select to authenticated using (inviter_id = auth.uid() or public.is_admin());
+
+-- Verified Level-3 Neighbor Referrals (+75 Coins on device, 0 Pop Cans — never touches Prize Boards).
+create table if not exists public.neighbor_referrals (
+  id uuid primary key default gen_random_uuid(),
+  inviter_id uuid not null references auth.users on delete cascade,
+  invitee_id uuid not null unique references auth.users on delete cascade,
+  invite_code text not null check (char_length(invite_code) between 3 and 20),
+  created_at timestamptz not null default now(),
+  level3_verified_at timestamptz,
+  check (inviter_id <> invitee_id)
+);
+create index if not exists neighbor_referrals_inviter_idx on public.neighbor_referrals (inviter_id, level3_verified_at);
+alter table public.neighbor_referrals enable row level security;
+drop policy if exists "players read own referrals" on public.neighbor_referrals;
+create policy "players read own referrals" on public.neighbor_referrals
+  for select to authenticated using (inviter_id = auth.uid() or invitee_id = auth.uid() or public.is_admin());
+
+create or replace function public.register_invite_code(p_code text) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_uid uuid := auth.uid();
+  v_clean text := upper(regexp_replace(coalesce(p_code, ''), '\s+', '', 'g'));
+begin
+  if v_uid is null then
+    raise exception 'Authentication required.';
+  end if;
+  if char_length(v_clean) < 3 or char_length(v_clean) > 20 or v_clean !~ '^[A-Z0-9_-]+$' then
+    raise exception 'Invalid Neighbor Code.';
+  end if;
+  insert into public.neighbor_invite_codes (code, inviter_id)
+  values (v_clean, v_uid)
+  on conflict (code) do nothing;
+end;
+$$;
+revoke all on function public.register_invite_code(text) from public, anon;
+grant execute on function public.register_invite_code(text) to authenticated;
+
+create or replace function public.claim_neighbor_invite(p_code text, p_cleared_count int default 0) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_uid uuid := auth.uid();
+  v_clean text := upper(regexp_replace(coalesce(p_code, ''), '\s+', '', 'g'));
+  v_inviter uuid;
+  v_row public.neighbor_referrals;
+begin
+  if v_uid is null then
+    raise exception 'Authentication required.';
+  end if;
+  if char_length(v_clean) < 3 or char_length(v_clean) > 20 then
+    return jsonb_build_object('ok', false, 'reason', 'invalid_code');
+  end if;
+
+  select inviter_id into v_inviter from public.neighbor_invite_codes where code = v_clean;
+  if v_inviter is null then
+    select id into v_inviter from public.players where upper(handle) = v_clean limit 1;
+  end if;
+  if v_inviter is null or v_inviter = v_uid then
+    return jsonb_build_object('ok', false, 'reason', 'not_found_or_self');
+  end if;
+
+  insert into public.neighbor_referrals (inviter_id, invitee_id, invite_code, level3_verified_at)
+  values (
+    v_inviter,
+    v_uid,
+    v_clean,
+    case when coalesce(p_cleared_count, 0) >= 3 then now() else null end
+  )
+  on conflict (invitee_id) do update
+    set level3_verified_at = coalesce(
+      public.neighbor_referrals.level3_verified_at,
+      case when coalesce(p_cleared_count, 0) >= 3 then now() else null end
+    )
+  returning * into v_row;
+
+  return jsonb_build_object(
+    'ok', true,
+    'referralId', v_row.id,
+    'verified', v_row.level3_verified_at is not null
+  );
+end;
+$$;
+revoke all on function public.claim_neighbor_invite(text, int) from public, anon;
+grant execute on function public.claim_neighbor_invite(text, int) to authenticated;
+
+create or replace function public.my_verified_referrals()
+returns table (id uuid, invite_code text, verified_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select r.id, r.invite_code, r.level3_verified_at as verified_at
+  from public.neighbor_referrals r
+  where r.inviter_id = auth.uid()
+    and r.level3_verified_at is not null
+  order by r.level3_verified_at asc
+  limit 200;
+$$;
+revoke all on function public.my_verified_referrals() from public, anon;
+grant execute on function public.my_verified_referrals() to authenticated;
+
 
