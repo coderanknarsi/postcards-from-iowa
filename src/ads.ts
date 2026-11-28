@@ -26,10 +26,10 @@ import {
   INTERSTITIAL_EVERY_N_LEVELS,
   INTERSTITIAL_MIN_LEVEL,
 } from './brand';
-import { trackEvent } from './analytics';
+import { trackAdCompleted, type TrackedAdPlacement } from './analytics';
 
 export type RewardedResult = 'rewarded' | 'dismissed' | 'unavailable';
-export type AdPlacement = 'speed-boost' | 'continue' | 'double-coins' | 'booster' | 'diesel';
+export type AdPlacement = 'speed-boost' | 'continue' | 'double-coins' | 'booster' | 'diesel' | 'daily-reward';
 
 export type InterstitialPlacement = 'post-level';
 export type InterstitialResult = 'shown' | 'skipped' | 'unavailable';
@@ -45,6 +45,42 @@ export const GOOGLE_ANDROID_TEST_INTERSTITIAL_UNIT_ID = 'ca-app-pub-394025609994
 
 /** Official Google Android test Anchored Adaptive Banner Ad Unit ID for closed-test builds. */
 export const GOOGLE_ANDROID_TEST_BANNER_UNIT_ID = 'ca-app-pub-3940256099942544/9214589741';
+
+/** Official Google iOS test App ID (configured in ios/App/App/Info.plist). */
+export const GOOGLE_IOS_TEST_APP_ID = 'ca-app-pub-3940256099942544~1458002511';
+
+/** Official Google iOS test Rewarded Ad Unit ID for TestFlight builds. */
+export const GOOGLE_IOS_TEST_REWARDED_UNIT_ID = 'ca-app-pub-3940256099942544/1712485313';
+
+/** Official Google iOS test Interstitial Ad Unit ID for TestFlight builds. */
+export const GOOGLE_IOS_TEST_INTERSTITIAL_UNIT_ID = 'ca-app-pub-3940256099942544/4411468910';
+
+/** Official Google iOS test Anchored Adaptive Banner Ad Unit ID for TestFlight builds. */
+export const GOOGLE_IOS_TEST_BANNER_UNIT_ID = 'ca-app-pub-3940256099942544/2435281174';
+
+function envAdUnit(key: string, fallback: string): { adId: string; isTesting: boolean } {
+  const custom = ((import.meta.env?.[key] as string | undefined) ?? '').trim();
+  return custom ? { adId: custom, isTesting: false } : { adId: fallback, isTesting: true };
+}
+
+function activeAdUnits(): {
+  rewarded: { adId: string; isTesting: boolean };
+  interstitial: { adId: string; isTesting: boolean };
+  banner: { adId: string; isTesting: boolean };
+} {
+  if (isNativeIos()) {
+    return {
+      rewarded: envAdUnit('VITE_ADMOB_IOS_REWARDED_ID', GOOGLE_IOS_TEST_REWARDED_UNIT_ID),
+      interstitial: envAdUnit('VITE_ADMOB_IOS_INTERSTITIAL_ID', GOOGLE_IOS_TEST_INTERSTITIAL_UNIT_ID),
+      banner: envAdUnit('VITE_ADMOB_IOS_BANNER_ID', GOOGLE_IOS_TEST_BANNER_UNIT_ID),
+    };
+  }
+  return {
+    rewarded: envAdUnit('VITE_ADMOB_ANDROID_REWARDED_ID', GOOGLE_ANDROID_TEST_REWARDED_UNIT_ID),
+    interstitial: envAdUnit('VITE_ADMOB_ANDROID_INTERSTITIAL_ID', GOOGLE_ANDROID_TEST_INTERSTITIAL_UNIT_ID),
+    banner: envAdUnit('VITE_ADMOB_ANDROID_BANNER_ID', GOOGLE_ANDROID_TEST_BANNER_UNIT_ID),
+  };
+}
 
 /** Minimum cooldown between two forced interstitials to protect AdMob traffic quality on fast replays. */
 export const MIN_INTERSTITIAL_GAP_MS = 45_000;
@@ -73,6 +109,14 @@ let bannerChain: Promise<void> = Promise.resolve();
 
 export function isNativeAndroid(): boolean {
   return typeof window !== 'undefined' && Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+}
+
+export function isNativeIos(): boolean {
+  return typeof window !== 'undefined' && Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'ios';
+}
+
+export function isNativeMobile(): boolean {
+  return isNativeAndroid() || isNativeIos();
 }
 
 /** Single entitlement gate for all forced ads (post-level interstitials + gameplay bottom banner). */
@@ -105,19 +149,22 @@ export function shouldShowPostLevelInterstitial(opts: {
  * Safe to call repeatedly; shares a single in-flight initialization promise and retries if an offline attempt fails.
  */
 export async function ensureAdMobInitialized(): Promise<boolean> {
-  if (!isNativeAndroid()) return false;
+  if (!isNativeMobile()) return false;
   if (admobInitPromise) return admobInitPromise;
 
   admobInitPromise = (async () => {
     let canRequestAds = true;
     try {
+      if (isNativeIos()) {
+        await AdMob.requestTrackingAuthorization().catch(() => undefined);
+      }
       let consentInfo = await AdMob.requestConsentInfo();
       if (consentInfo.isConsentFormAvailable && consentInfo.status === AdmobConsentStatus.REQUIRED) {
         consentInfo = await AdMob.showConsentForm();
       }
       canRequestAds = consentInfo.canRequestAds;
     } catch {
-      // UMP may fail when offline or before a Play Console GDPR message is published; proceed to test-mode init.
+      // UMP may fail when offline or before a consent message is published; proceed to SDK init.
     }
 
     if (!canRequestAds) {
@@ -126,8 +173,10 @@ export async function ensureAdMobInitialized(): Promise<boolean> {
     }
 
     try {
+      const units = activeAdUnits();
+      const usingTestIds = units.rewarded.isTesting && units.interstitial.isTesting && units.banner.isTesting;
       await AdMob.initialize({
-        initializeForTesting: true,
+        initializeForTesting: usingTestIds,
       });
       return true;
     } catch {
@@ -140,11 +189,11 @@ export async function ensureAdMobInitialized(): Promise<boolean> {
 }
 
 /**
- * Pre-loads the next native Android interstitial while the player is solving the puzzle,
+ * Pre-loads the next native interstitial while the player is solving the puzzle,
  * eliminating carrier-latency pop-in at the end of the level (AdMob answer/6201350).
  */
 export async function preloadInterstitial(hasSupporterPass = false): Promise<string | null> {
-  if (!isNativeAndroid() || shouldSuppressForcedAds(hasSupporterPass)) return null;
+  if (!isNativeMobile() || shouldSuppressForcedAds(hasSupporterPass)) return null;
   if (preparedInterstitialAdId) return preparedInterstitialAdId;
   if (interstitialPreparePromise) return interstitialPreparePromise;
 
@@ -152,9 +201,10 @@ export async function preloadInterstitial(hasSupporterPass = false): Promise<str
     const ready = await ensureAdMobInitialized();
     if (!ready) return null;
     try {
+      const unit = activeAdUnits().interstitial;
       const loaded = await AdMob.prepareInterstitial({
-        adId: GOOGLE_ANDROID_TEST_INTERSTITIAL_UNIT_ID,
-        isTesting: true,
+        adId: unit.adId,
+        isTesting: unit.isTesting,
         immersiveMode: true,
       });
       preparedInterstitialAdId = loaded.adUnitId;
@@ -247,9 +297,10 @@ async function showNativeAndroidRewarded(): Promise<RewardedResult> {
       }),
     );
 
+    const unit = activeAdUnits().rewarded;
     const loaded = await AdMob.prepareRewardVideoAd({
-      adId: GOOGLE_ANDROID_TEST_REWARDED_UNIT_ID,
-      isTesting: true,
+      adId: unit.adId,
+      isTesting: unit.isTesting,
       immersiveMode: true,
     });
 
@@ -282,15 +333,32 @@ export function registerInterstitialPresenter(next: InterstitialPresenter | null
   interstitialPresenter = next;
 }
 
+function toTrackedAdPlacement(placement: AdPlacement): TrackedAdPlacement {
+  switch (placement) {
+    case 'continue':
+      return 'rescue';
+    case 'speed-boost':
+      return 'speed';
+    case 'double-coins':
+      return 'double_coins';
+    case 'diesel':
+      return 'diesel';
+    case 'booster':
+      return 'booster';
+    case 'daily-reward':
+      return 'daily_reward';
+  }
+}
+
 export async function showRewarded(placement: AdPlacement): Promise<RewardedResult> {
-  const result = isNativeAndroid()
+  const result = isNativeMobile()
     ? await showNativeAndroidRewarded()
     : presenter
       ? await presenter(placement)
       : 'unavailable';
   if (result === 'rewarded') {
     lastRewardedClosedAt = Date.now();
-    trackEvent('rewarded_ad_completed', { placement });
+    trackAdCompleted(toTrackedAdPlacement(placement));
   }
   return result;
 }
@@ -302,14 +370,14 @@ export async function showInterstitial(
   if (!opts?.force && shouldSuppressForcedAds(Boolean(opts?.hasSupporterPass))) {
     return 'skipped';
   }
-  const result = isNativeAndroid()
+  const result = isNativeMobile()
     ? await showNativeAndroidInterstitial()
     : interstitialPresenter
       ? await interstitialPresenter(placement)
       : 'unavailable';
   if (result === 'shown') {
     lastInterstitialClosedAt = Date.now();
-    trackEvent('interstitial_shown', { placement });
+    trackAdCompleted('interstitial');
   }
   return result;
 }
@@ -326,7 +394,7 @@ export function syncGameplayBanner(opts: {
   const shouldShow = opts.visible && ENABLE_GAMEPLAY_BANNER && !shouldSuppressForcedAds(opts.hasSupporterPass);
   activeBannerHeightCallback = opts.onHeightChange ?? null;
 
-  if (!isNativeAndroid()) {
+  if (!isNativeMobile()) {
     opts.onHeightChange?.(shouldShow ? 52 : 0);
     return Promise.resolve();
   }
@@ -375,12 +443,13 @@ export function syncGameplayBanner(opts: {
           if (adaptive && adaptive.height > 0) {
             lastBannerHeightDp = Math.ceil(adaptive.height);
           }
+          const bannerUnit = activeAdUnits().banner;
           await AdMob.showBanner({
-            adId: GOOGLE_ANDROID_TEST_BANNER_UNIT_ID,
+            adId: bannerUnit.adId,
             adSize: BannerAdSize.ADAPTIVE_BANNER,
             position: BannerAdPosition.BOTTOM_CENTER,
             margin: 0,
-            isTesting: true,
+            isTesting: bannerUnit.isTesting,
           });
           bannerCreated = true;
           bannerDisplayed = true;

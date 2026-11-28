@@ -15,7 +15,9 @@ import {
   dailyPuzzlePopCans,
   DEFAULT_XP_CONFIG,
   isMilestoneExempt,
+  minPhysicalDailyClearMs,
   neighborPostcardPopCans,
+  periodKeysForDateKey,
   rankForPopCans,
   type LeaderboardPeriod,
   type PuzzleTier,
@@ -90,6 +92,8 @@ export interface PeriodTally {
   key: string;
   countedXp: number;
   threeStarClears: number;
+  cleanDailyCount: number;
+  cleanDailyTotalMs: number;
   playDays: string[];
   reachedAt: string;
 }
@@ -106,6 +110,10 @@ export interface PendingXpEvent {
   stars?: 2 | 3;
   usedBooster?: boolean;
   clearSeconds?: number;
+  /** Active wall-clock milliseconds for clean 3★ Daily Puzzle clears (tiebreaker metric). */
+  clearMs?: number;
+  /** Board tile count used for server-side physical floor validation on Daily Puzzle clears. */
+  tileCount?: number;
   streak?: number;
   proof?: ReplayProof | null;
 }
@@ -150,6 +158,8 @@ export interface Progress {
   stars: Record<string, 2 | 3>;
   /** Fastest clear time (in simulation seconds) per level key. */
   bestTimes: Record<string, number>;
+  /** Best clean 3★ active wall-clock milliseconds per Central Time Daily Puzzle date (`YYYY-MM-DD`). */
+  bestCleanDailyMs: Record<string, number>;
   /** Highest score earned per level key. */
   bestScores: Record<string, number>;
   /** Consecutive days completing the Daily Iowa Harvest challenge. */
@@ -188,8 +198,14 @@ export interface Progress {
   diesel: number;
   /** Epoch ms when the next can refills, or null while the tank is full. */
   dieselRefillAt: number | null;
-  /** Epoch ms until which diesel is unlimited (0 = off). */
+  /** epoch ms until which diesel is unlimited (0 = off). */
   unlimitedDieselUntil: number;
+  /** America/Chicago YYYY-MM-DD for `dailyRewardsClaimedStep`. */
+  dailyRewardsDay: string | null;
+  /** Sequential steps claimed today on the Daily Rewards ladder (0..DAILY_REWARD_TIERS.length). */
+  dailyRewardsClaimedStep: number;
+  /** America/Chicago YYYY-MM-DD when Daily Rewards was last auto-opened on Home. */
+  dailyRewardsAutoShownDay: string | null;
   /** Lifetime uncapped Pop Cans (XP). Drives Iowa rank titles; never spent or bought. */
   popCans: number;
   /** America/Chicago YYYY-MM-DD for today's Pop Cans counters. */
@@ -233,6 +249,29 @@ export const PHOTO_FEATURED_BONUS_COINS = 100;
 export const REFERRAL_REWARD_COINS = 75;
 export const REFERRAL_REQUIRED_CLEARS = 3;
 
+export type DailyRewardKind = 'unlimited_diesel' | 'coins' | 'booster';
+
+export interface DailyRewardTier {
+  step: number;
+  requiresAd: boolean;
+  kind: DailyRewardKind;
+  /** Minutes for `unlimited_diesel`, coin count for `coins`, item count for `booster`. */
+  amount: number;
+  label: string;
+}
+
+/**
+ * Colony Flow-style sequential Daily Rewards ladder (resets at midnight America/Chicago; always 0 Pop Cans).
+ * Step 0 is an instant free login gift; Steps 1..4 unlock sequentially via optional rewarded ads.
+ */
+export const DAILY_REWARD_TIERS: ReadonlyArray<DailyRewardTier> = [
+  { step: 0, requiresAd: false, kind: 'unlimited_diesel', amount: 15, label: '15m Unlimited Diesel' },
+  { step: 1, requiresAd: true, kind: 'coins', amount: 50, label: '+50 Coins' },
+  { step: 2, requiresAd: true, kind: 'coins', amount: 75, label: '+75 Coins' },
+  { step: 3, requiresAd: true, kind: 'booster', amount: 1, label: '1 Booster' },
+  { step: 4, requiresAd: true, kind: 'coins', amount: 125, label: '+125 Coins' },
+];
+
 const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 export function generateNeighborInviteCode(): string {
@@ -272,6 +311,8 @@ const emptyPeriodTally = (key: string): PeriodTally => ({
   key,
   countedXp: 0,
   threeStarClears: 0,
+  cleanDailyCount: 0,
+  cleanDailyTotalMs: 0,
   playDays: [],
   reachedAt: new Date(0).toISOString(),
 });
@@ -287,6 +328,7 @@ export function defaultProgress(now = Date.now()): Progress {
     boosters: emptyBoosters(),
     stars: {},
     bestTimes: {},
+    bestCleanDailyMs: {},
     bestScores: {},
     dailyStreak: 0,
     lastDailyDate: null,
@@ -307,6 +349,9 @@ export function defaultProgress(now = Date.now()): Progress {
     diesel: MAX_DIESEL,
     dieselRefillAt: null,
     unlimitedDieselUntil: 0,
+    dailyRewardsDay: chicagoDateKey(now),
+    dailyRewardsClaimedStep: 0,
+    dailyRewardsAutoShownDay: null,
     popCans: 0,
     xpDay: chicagoDateKey(now),
     xpRawToday: 0,
@@ -348,6 +393,7 @@ interface StoredProgress {
   boosters: BoosterCounts;
   stars?: Record<string, 2 | 3>;
   bestTimes?: Record<string, number>;
+  bestCleanDailyMs?: Record<string, number>;
   bestScores?: Record<string, number>;
   dailyStreak?: number;
   lastDailyDate?: string | null;
@@ -368,6 +414,9 @@ interface StoredProgress {
   diesel?: number;
   dieselRefillAt?: number | null;
   unlimitedDieselUntil?: number;
+  dailyRewardsDay?: string | null;
+  dailyRewardsClaimedStep?: number;
+  dailyRewardsAutoShownDay?: string | null;
   popCans?: number;
   xpDay?: string;
   xpRawToday?: number;
@@ -412,6 +461,53 @@ function sanitizeNumberMap(raw: unknown): Record<string, number> {
   return clean;
 }
 
+function sanitizeCleanDailyMsMap(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== 'object') return {};
+  const entries = Object.entries(raw as Record<string, unknown>)
+    .filter(
+      ([key, value]) =>
+        /^\d{4}-\d{2}-\d{2}$/.test(key) && Number.isFinite(value) && (value as number) > 0 && (value as number) <= 86_400_000,
+    )
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(-400);
+  const clean: Record<string, number> = {};
+  for (const [key, value] of entries) {
+    clean[key] = Math.round(value as number);
+  }
+  return clean;
+}
+
+function syncPeriodCleanDailyStats(
+  tally: PeriodTally,
+  period: LeaderboardPeriod,
+  bestCleanDailyMs: Record<string, number>,
+): PeriodTally {
+  let count = 0;
+  let totalMs = 0;
+  for (const [dateKey, ms] of Object.entries(bestCleanDailyMs)) {
+    if (!Number.isFinite(ms) || ms <= 0) continue;
+    const keys = periodKeysForDateKey(dateKey);
+    const matches =
+      period === 'week'
+        ? keys.weekKey === tally.key
+        : period === 'month'
+          ? keys.monthKey === tally.key
+          : keys.yearKey === tally.key;
+    if (matches) {
+      count += 1;
+      totalMs += Math.round(ms);
+    }
+  }
+  if (tally.cleanDailyCount === count && tally.cleanDailyTotalMs === totalMs) {
+    return tally;
+  }
+  return {
+    ...tally,
+    cleanDailyCount: count,
+    cleanDailyTotalMs: totalMs,
+  };
+}
+
 function sanitizePeriodTally(raw: unknown, expectedKey: string): PeriodTally {
   if (!raw || typeof raw !== 'object') return emptyPeriodTally(expectedKey);
   const obj = raw as Partial<PeriodTally>;
@@ -420,6 +516,8 @@ function sanitizePeriodTally(raw: unknown, expectedKey: string): PeriodTally {
     key: expectedKey,
     countedXp: Number.isInteger(obj.countedXp) ? Math.max(0, obj.countedXp as number) : 0,
     threeStarClears: Number.isInteger(obj.threeStarClears) ? Math.max(0, obj.threeStarClears as number) : 0,
+    cleanDailyCount: Number.isInteger(obj.cleanDailyCount) ? Math.max(0, obj.cleanDailyCount as number) : 0,
+    cleanDailyTotalMs: Number.isInteger(obj.cleanDailyTotalMs) ? Math.max(0, obj.cleanDailyTotalMs as number) : 0,
     playDays: Array.isArray(obj.playDays)
       ? (obj.playDays as unknown[]).filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))
       : [],
@@ -470,11 +568,18 @@ export function settleXpPeriods(progress: Progress, now = Date.now()): Progress 
   const weekKey = chicagoWeekKey(now);
   const monthKey = chicagoMonthKey(now);
   const yearKey = chicagoYearKey(now);
+  const baseWeek = progress.xpWeek.key === weekKey ? progress.xpWeek : emptyPeriodTally(weekKey);
+  const baseMonth = progress.xpMonth.key === monthKey ? progress.xpMonth : emptyPeriodTally(monthKey);
+  const baseYear = progress.xpYear.key === yearKey ? progress.xpYear : emptyPeriodTally(yearKey);
+  const xpWeek = syncPeriodCleanDailyStats(baseWeek, 'week', progress.bestCleanDailyMs);
+  const xpMonth = syncPeriodCleanDailyStats(baseMonth, 'month', progress.bestCleanDailyMs);
+  const xpYear = syncPeriodCleanDailyStats(baseYear, 'year', progress.bestCleanDailyMs);
   if (
     progress.xpDay === day &&
-    progress.xpWeek.key === weekKey &&
-    progress.xpMonth.key === monthKey &&
-    progress.xpYear.key === yearKey
+    progress.dailyRewardsDay === day &&
+    xpWeek === progress.xpWeek &&
+    xpMonth === progress.xpMonth &&
+    xpYear === progress.xpYear
   ) {
     return progress;
   }
@@ -484,9 +589,11 @@ export function settleXpPeriods(progress: Progress, now = Date.now()): Progress 
     xpRawToday: progress.xpDay === day ? progress.xpRawToday : 0,
     xpCountedToday: progress.xpDay === day ? progress.xpCountedToday : 0,
     replaysToday: progress.xpDay === day ? progress.replaysToday : {},
-    xpWeek: progress.xpWeek.key === weekKey ? progress.xpWeek : emptyPeriodTally(weekKey),
-    xpMonth: progress.xpMonth.key === monthKey ? progress.xpMonth : emptyPeriodTally(monthKey),
-    xpYear: progress.xpYear.key === yearKey ? progress.xpYear : emptyPeriodTally(yearKey),
+    dailyRewardsDay: day,
+    dailyRewardsClaimedStep: progress.dailyRewardsDay === day ? progress.dailyRewardsClaimedStep : 0,
+    xpWeek,
+    xpMonth,
+    xpYear,
   };
 }
 
@@ -530,6 +637,11 @@ export function loadProgress(now = Date.now()): Progress {
   const backfill = hasStoredPopCans ? null : computeLegacyBackfill(cleared, stars);
   const xpDay = chicagoDateKey(now);
   const sameXpDay = saved.xpDay === xpDay;
+  const savedRewardsDay =
+    typeof saved.dailyRewardsDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(saved.dailyRewardsDay)
+      ? saved.dailyRewardsDay
+      : null;
+  const sameRewardsDay = savedRewardsDay === xpDay;
 
   const rawSeenFeatures = Array.isArray(saved.seenFeatures)
     ? (saved.seenFeatures as unknown[]).filter((item): item is string => typeof item === 'string')
@@ -559,6 +671,7 @@ export function loadProgress(now = Date.now()): Progress {
     ) as BoosterCounts,
     stars,
     bestTimes: sanitizeNumberMap(saved.bestTimes),
+    bestCleanDailyMs: sanitizeCleanDailyMsMap(saved.bestCleanDailyMs),
     bestScores: sanitizeNumberMap(saved.bestScores),
     dailyStreak: Number.isInteger(saved.dailyStreak) ? Math.max(0, saved.dailyStreak as number) : 0,
     lastDailyDate: typeof saved.lastDailyDate === 'string' ? saved.lastDailyDate : null,
@@ -613,6 +726,15 @@ export function loadProgress(now = Date.now()): Progress {
     diesel: Number.isInteger(saved.diesel) ? Math.max(0, Math.min(MAX_DIESEL, saved.diesel as number)) : base.diesel,
     dieselRefillAt: Number.isFinite(saved.dieselRefillAt) ? (saved.dieselRefillAt as number) : null,
     unlimitedDieselUntil: Number.isFinite(saved.unlimitedDieselUntil) ? (saved.unlimitedDieselUntil as number) : 0,
+    dailyRewardsDay: xpDay,
+    dailyRewardsClaimedStep:
+      sameRewardsDay && Number.isInteger(saved.dailyRewardsClaimedStep)
+        ? Math.max(0, Math.min(DAILY_REWARD_TIERS.length, saved.dailyRewardsClaimedStep as number))
+        : 0,
+    dailyRewardsAutoShownDay:
+      typeof saved.dailyRewardsAutoShownDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(saved.dailyRewardsAutoShownDay)
+        ? saved.dailyRewardsAutoShownDay
+        : null,
     popCans: hasStoredPopCans ? Math.max(0, saved.popCans as number) : backfill!.popCans,
     xpDay,
     xpRawToday: sameXpDay && Number.isInteger(saved.xpRawToday) ? Math.max(0, saved.xpRawToday as number) : 0,
@@ -645,6 +767,7 @@ export function saveProgress(progress: Progress): void {
     boosters: progress.boosters,
     stars: progress.stars,
     bestTimes: progress.bestTimes,
+    bestCleanDailyMs: progress.bestCleanDailyMs,
     bestScores: progress.bestScores,
     dailyStreak: progress.dailyStreak,
     lastDailyDate: progress.lastDailyDate,
@@ -665,6 +788,9 @@ export function saveProgress(progress: Progress): void {
     diesel: progress.diesel,
     dieselRefillAt: progress.dieselRefillAt,
     unlimitedDieselUntil: progress.unlimitedDieselUntil,
+    dailyRewardsDay: progress.dailyRewardsDay,
+    dailyRewardsClaimedStep: progress.dailyRewardsClaimedStep,
+    dailyRewardsAutoShownDay: progress.dailyRewardsAutoShownDay,
     popCans: progress.popCans,
     xpDay: progress.xpDay,
     xpRawToday: progress.xpRawToday,
@@ -774,6 +900,8 @@ interface InternalXpEventSpec {
   stars?: 2 | 3;
   usedBooster?: boolean;
   clearSeconds?: number;
+  clearMs?: number;
+  tileCount?: number;
   streak?: number;
   proof?: ReplayProof | null;
 }
@@ -819,6 +947,8 @@ function applyXpBatch(
         stars: spec.stars,
         usedBooster: spec.usedBooster,
         clearSeconds: spec.clearSeconds,
+        clearMs: spec.clearMs,
+        tileCount: spec.tileCount,
         streak: spec.streak,
         proof: spec.proof ?? null,
       });
@@ -939,11 +1069,11 @@ export function recordWin(
   if (key) {
     stars[key] = (Math.max(stars[key] ?? 0, earnedStars) as 2 | 3);
   }
-  if (key && clearSeconds !== undefined && clearSeconds > 0) {
+  if (key && !opts.devFinished && clearSeconds !== undefined && clearSeconds > 0) {
     const prev = bestTimes[key];
     if (prev === undefined || clearSeconds < prev) bestTimes[key] = Math.round(clearSeconds);
   }
-  if (key && score !== undefined && score > prevOrZero(bestScores[key])) {
+  if (key && !opts.devFinished && score !== undefined && score > prevOrZero(bestScores[key])) {
     bestScores[key] = Math.round(score);
   }
   const boosters = bonusBooster
@@ -1101,12 +1231,18 @@ export function totalScore(progress: Progress): number {
   return Object.values(progress.bestScores).reduce((sum, pts) => sum + pts, 0);
 }
 
-/** Local calendar date as YYYY-MM-DD. */
-export function todayDateKey(now = new Date()): string {
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+/** Updates the persisted gameplay-neutral Supporter Pass flag after billing startup/purchase/restore. */
+export function setSupporterPassStatus(progress: Progress, hasSupporterPass: boolean): Progress {
+  if (progress.hasSupporterPass === hasSupporterPass) return progress;
+  return {
+    ...progress,
+    hasSupporterPass,
+  };
+}
+
+/** Central Time (`America/Chicago`) calendar date as YYYY-MM-DD (matches Pop Cans & Daily Puzzle rollover). */
+export function todayDateKey(now: number | Date = Date.now()): string {
+  return chicagoDateKey(now);
 }
 
 function previousDateKey(dateKey: string): string {
@@ -1123,36 +1259,108 @@ export function recordDailyWin(
   score: number,
   /** Set when today's Daily Puzzle was a featured player photo. */
   featured = false,
-  opts: { stars?: 2 | 3; usedBooster?: boolean; proof?: ReplayProof | null; devFinished?: boolean; now?: number } = {},
+  opts: {
+    stars?: 2 | 3;
+    usedBooster?: boolean;
+    usedRescue?: boolean;
+    /** Active wall-clock milliseconds (pausing when backgrounded or modal open). */
+    elapsedMs?: number;
+    clearMs?: number;
+    tileCount?: number;
+    proof?: ReplayProof | null;
+    devFinished?: boolean;
+    now?: number;
+  } = {},
 ): Progress {
   const now = opts.now ?? Date.now();
+  const isoNow = new Date(now).toISOString();
   let settled = settleXpPeriods(progress, now);
   const key = featured ? `featured-${dateKey}` : `daily-${dateKey}`;
   if (featured) settled = recordNeighborPostcard(settled, dateKey, 0, 0, { awardXp: false, now });
+
+  const earnedStars = opts.stars ?? 3;
+  const usedBooster = Boolean(opts.usedBooster || opts.usedRescue || earnedStars < 3);
+  const isCleanThreeStar = earnedStars === 3 && !usedBooster && !opts.usedRescue;
+
+  const suppliedMs = opts.elapsedMs ?? opts.clearMs;
+  const rawElapsedMs =
+    suppliedMs !== undefined && Number.isFinite(suppliedMs) && suppliedMs > 0
+      ? Math.round(suppliedMs)
+      : clearSeconds > 0
+        ? Math.round(clearSeconds * 1000)
+        : 0;
+  const floorMs = minPhysicalDailyClearMs(opts.tileCount ?? 16);
+  const validCleanMs = !opts.devFinished && isCleanThreeStar && rawElapsedMs >= floorMs ? rawElapsedMs : null;
+
+  const prevCleanBest = settled.bestCleanDailyMs[dateKey];
+  const improvedCleanTime =
+    validCleanMs !== null && (prevCleanBest === undefined || validCleanMs < prevCleanBest);
+  const bestCleanDailyMs = improvedCleanTime
+    ? sanitizeCleanDailyMsMap({ ...settled.bestCleanDailyMs, [dateKey]: validCleanMs })
+    : settled.bestCleanDailyMs;
+
   const bestTimes = { ...settled.bestTimes };
   const bestScores = { ...settled.bestScores };
+  const stars = { ...settled.stars };
+  stars[key] = (Math.max(stars[key] ?? 0, earnedStars) as 2 | 3);
   if (clearSeconds > 0 && (bestTimes[key] === undefined || clearSeconds < bestTimes[key])) {
     bestTimes[key] = Math.round(clearSeconds);
   }
   if (score > 0 && (bestScores[key] === undefined || score > bestScores[key])) {
     bestScores[key] = Math.round(score);
   }
+
+  // Same-day replay: 0 extra Pop Cans and 0 bonus coins; only updates clean 3★ best time if faster & clean.
   if (settled.lastDailyDate === dateKey) {
-    return { ...settled, bestTimes, bestScores };
+    let replayNext: Progress = settleXpPeriods(
+      {
+        ...settled,
+        stars,
+        bestTimes,
+        bestCleanDailyMs,
+        bestScores,
+      },
+      now,
+    );
+    if (improvedCleanTime && validCleanMs !== null && !opts.devFinished) {
+      const speedEvent: PendingXpEvent = {
+        id: newEventId(),
+        kind: 'daily_speed',
+        ref: `${dateKey}:${validCleanMs}`,
+        rawXp: 0,
+        countedXp: 0,
+        createdAt: isoNow,
+        levelKey: key,
+        stars: 3,
+        usedBooster: false,
+        clearSeconds,
+        clearMs: validCleanMs,
+        tileCount: opts.tileCount,
+        proof: opts.proof ?? null,
+      };
+      const queued: PendingXpEvent[] = [...replayNext.pendingXpQueue, speedEvent].slice(-250);
+      replayNext = { ...replayNext, pendingXpQueue: queued };
+    }
+    return replayNext;
   }
+
   const continuesStreak = settled.lastDailyDate === previousDateKey(dateKey);
   const nextStreak = continuesStreak ? settled.dailyStreak + 1 : 1;
-  let updated: Progress = {
-    ...settled,
-    coins: settled.coins + reward,
-    dailyStreak: nextStreak,
-    lastDailyDate: dateKey,
-    bestTimes,
-    bestScores,
-  };
+  let updated: Progress = settleXpPeriods(
+    {
+      ...settled,
+      coins: settled.coins + reward,
+      dailyStreak: nextStreak,
+      lastDailyDate: dateKey,
+      stars,
+      bestTimes,
+      bestCleanDailyMs,
+      bestScores,
+    },
+    now,
+  );
   if (!opts.devFinished) {
     const calc = dailyPuzzlePopCans(nextStreak, false);
-    const earnedStars = opts.stars ?? 3;
     updated = applyXpBatch(
       updated,
       [
@@ -1161,11 +1369,13 @@ export function recordDailyWin(
           ref: dateKey,
           rawXp: calc.totalRawXp,
           milestoneKey: `daily:${dateKey}`,
-          earnedThreeStar: earnedStars === 3,
+          earnedThreeStar: isCleanThreeStar,
           levelKey: key,
           stars: earnedStars,
-          usedBooster: opts.usedBooster ?? earnedStars < 3,
+          usedBooster,
           clearSeconds,
+          clearMs: validCleanMs ?? undefined,
+          tileCount: opts.tileCount,
           streak: nextStreak,
           proof: opts.proof,
         },
@@ -1270,8 +1480,12 @@ export function recordNeighborPostcard(
   const alreadyCollected = settled.neighborPostcards.includes(day) || settled.claimedMilestones.includes(`neighbor:${day}`);
   const bestTimes = { ...settled.bestTimes };
   const bestScores = { ...settled.bestScores };
-  if (clearSeconds > 0 && (bestTimes[key] === undefined || clearSeconds < bestTimes[key])) bestTimes[key] = Math.round(clearSeconds);
-  if (score > 0 && (bestScores[key] === undefined || score > bestScores[key])) bestScores[key] = Math.round(score);
+  if (!opts.devFinished && clearSeconds > 0 && (bestTimes[key] === undefined || clearSeconds < bestTimes[key])) {
+    bestTimes[key] = Math.round(clearSeconds);
+  }
+  if (!opts.devFinished && score > 0 && (bestScores[key] === undefined || score > bestScores[key])) {
+    bestScores[key] = Math.round(score);
+  }
   const neighborPostcards = settled.neighborPostcards.includes(day)
     ? settled.neighborPostcards
     : [...settled.neighborPostcards, day].sort();
@@ -1552,4 +1766,87 @@ export function formatCountdown(ms: number): string {
   const m = Math.floor((total % 3600) / 60);
   const sec = String(total % 60).padStart(2, '0');
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}
+
+/* ---------- Daily Rewards Ladder (0 Pop Cans — Fair-Play Safe) ---------- */
+
+export function settleDailyRewards(progress: Progress, now = Date.now()): Progress {
+  const day = chicagoDateKey(now);
+  if (progress.dailyRewardsDay === day) return progress;
+  return {
+    ...progress,
+    dailyRewardsDay: day,
+    dailyRewardsClaimedStep: 0,
+  };
+}
+
+export function currentDailyRewardStep(progress: Progress, now = Date.now()): number {
+  const day = chicagoDateKey(now);
+  if (progress.dailyRewardsDay !== day) return 0;
+  return Math.max(0, Math.min(DAILY_REWARD_TIERS.length, progress.dailyRewardsClaimedStep));
+}
+
+export function hasUnclaimedDailyReward(progress: Progress, now = Date.now()): boolean {
+  return currentDailyRewardStep(progress, now) < DAILY_REWARD_TIERS.length;
+}
+
+export function hasFreeDailyReward(progress: Progress, now = Date.now()): boolean {
+  return currentDailyRewardStep(progress, now) === 0;
+}
+
+export function markDailyRewardsAutoShown(progress: Progress, now = Date.now()): Progress {
+  const day = chicagoDateKey(now);
+  if (progress.dailyRewardsAutoShownDay === day && progress.dailyRewardsDay === day) return progress;
+  const settled = settleDailyRewards(progress, now);
+  return {
+    ...settled,
+    dailyRewardsAutoShownDay: day,
+  };
+}
+
+/**
+ * Claims the next available step on today's Daily Rewards ladder.
+ * Grants Coins, Unlimited Diesel, or 1 unlocked Booster — strictly 0 Pop Cans so Prize Boards stay 100% skill-based.
+ */
+export function claimNextDailyReward(
+  progress: Progress,
+  opts: { now?: number; random?: () => number } = {},
+): { progress: Progress; claimed: DailyRewardTier | null; grantedBooster: BoosterId | null } {
+  const now = opts.now ?? Date.now();
+  const random = opts.random ?? Math.random;
+  const day = chicagoDateKey(now);
+  const settled = settleDailyRewards(progress, now);
+  const step = currentDailyRewardStep(settled, now);
+  if (step >= DAILY_REWARD_TIERS.length) {
+    return { progress: settled, claimed: null, grantedBooster: null };
+  }
+
+  const tier = DAILY_REWARD_TIERS[step];
+  let updated: Progress = {
+    ...settled,
+    dailyRewardsDay: day,
+    dailyRewardsClaimedStep: step + 1,
+    dailyRewardsAutoShownDay: day,
+  };
+  let grantedBooster: BoosterId | null = null;
+
+  if (tier.kind === 'unlimited_diesel') {
+    updated = grantUnlimitedDiesel(updated, tier.amount * MINUTE, now);
+  } else if (tier.kind === 'coins') {
+    updated = { ...updated, coins: updated.coins + tier.amount };
+  } else if (tier.kind === 'booster') {
+    const unlocked = BOOSTERS.filter((b) => updated.unlockedLevel >= b.unlockLevel);
+    const pool = unlocked.length > 0 ? unlocked : [BOOSTERS[0]];
+    const picked = pool[Math.min(pool.length - 1, Math.max(0, Math.floor(random() * pool.length)))];
+    grantedBooster = picked.id;
+    updated = {
+      ...updated,
+      boosters: {
+        ...updated.boosters,
+        [picked.id]: updated.boosters[picked.id] + tier.amount,
+      },
+    };
+  }
+
+  return { progress: updated, claimed: tier, grantedBooster };
 }

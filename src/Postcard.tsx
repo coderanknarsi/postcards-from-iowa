@@ -1,11 +1,271 @@
-import { useState, type ReactNode } from 'react';
-import { Camera, MapPin, X } from 'lucide-react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { Camera, MapPin, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { CommunityPhoto } from './communityPhotos';
 import type { Level } from './game';
 import { PostcardArt } from './PostcardArt';
 import photoCredits from './photo-credits.json';
 
 export const CREDITS = photoCredits as Record<string, { credit: string; source: string; license: string }>;
+
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 4;
+
+function clampZoom(value: number): number {
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Number(value.toFixed(2))));
+}
+
+export function PhotoLightbox({
+  src,
+  alt,
+  title,
+  subtitle,
+  credit,
+  onClose,
+}: {
+  src: string;
+  alt: string;
+  title?: string;
+  subtitle?: string;
+  credit?: string;
+  onClose: () => void;
+}) {
+  const [scale, setScale] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const gestureRef = useRef<{
+    moved: boolean;
+    wasPinch: boolean;
+    startX: number;
+    startY: number;
+    lastPinchDist: number | null;
+  }>({
+    moved: false,
+    wasPinch: false,
+    startX: 0,
+    startY: 0,
+    lastPinchDist: null,
+  });
+
+  const applyScale = (nextScale: number) => {
+    const clamped = clampZoom(nextScale);
+    setScale(clamped);
+    if (clamped <= 1.01) {
+      setPan({ x: 0, y: 0 });
+    }
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      } else if (event.key === '+' || event.key === '=') {
+        event.preventDefault();
+        setScale((s) => clampZoom(s + 0.5));
+      } else if (event.key === '-') {
+        event.preventDefault();
+        setScale((s) => {
+          const next = clampZoom(s - 0.5);
+          if (next <= 1.01) setPan({ x: 0, y: 0 });
+          return next;
+        });
+      } else if (event.key === '0') {
+        event.preventDefault();
+        setScale(1);
+        setPan({ x: 0, y: 0 });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [onClose]);
+
+  const handleWheel = (event: ReactWheelEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const delta = event.deltaY < 0 ? 0.35 : -0.35;
+    applyScale(scale + delta);
+  };
+
+  const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointersRef.current.size === 1) {
+      gestureRef.current = {
+        moved: false,
+        wasPinch: false,
+        startX: event.clientX,
+        startY: event.clientY,
+        lastPinchDist: null,
+      };
+    } else if (pointersRef.current.size === 2) {
+      const pts = Array.from(pointersRef.current.values());
+      gestureRef.current.wasPinch = true;
+      gestureRef.current.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+    }
+  };
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const prev = pointersRef.current.get(event.pointerId);
+    if (!prev) return;
+    pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+    if (pointersRef.current.size === 2) {
+      const pts = Array.from(pointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      if (gestureRef.current.lastPinchDist && gestureRef.current.lastPinchDist > 8) {
+        const ratio = dist / gestureRef.current.lastPinchDist;
+        applyScale(scale * ratio);
+      }
+      gestureRef.current.lastPinchDist = dist;
+      gestureRef.current.moved = true;
+      return;
+    }
+
+    if (pointersRef.current.size === 1) {
+      const totalMove = Math.hypot(
+        event.clientX - gestureRef.current.startX,
+        event.clientY - gestureRef.current.startY,
+      );
+      if (totalMove > 6) {
+        gestureRef.current.moved = true;
+      }
+      if (scale > 1.01) {
+        setIsDragging(true);
+        const dx = event.clientX - prev.x;
+        const dy = event.clientY - prev.y;
+        const maxOffset = (scale - 1) * 320;
+        setPan((current) => ({
+          x: Math.max(-maxOffset, Math.min(maxOffset, current.x + dx)),
+          y: Math.max(-maxOffset, Math.min(maxOffset, current.y + dy)),
+        }));
+      }
+    }
+  };
+
+  const handlePointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    pointersRef.current.delete(event.pointerId);
+    if (pointersRef.current.size < 2) {
+      gestureRef.current.lastPinchDist = null;
+    }
+    if (pointersRef.current.size === 0) {
+      setIsDragging(false);
+      if (!gestureRef.current.moved && !gestureRef.current.wasPinch) {
+        // Single tap/click on the photo toggles 1x <-> 2.25x zoom
+        if (scale > 1.05) {
+          applyScale(1);
+        } else {
+          applyScale(2.25);
+        }
+      }
+    }
+  };
+
+  const cyclePresetZoom = () => {
+    if (scale < 1.9) applyScale(2);
+    else if (scale < 2.9) applyScale(3);
+    else applyScale(1);
+  };
+
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
+    <div
+      className="photo-lightbox-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title ? `Enlarged photo: ${title}` : 'Enlarged photo'}
+      onClick={(event) => {
+        event.stopPropagation();
+        onClose();
+      }}
+    >
+      <header className="photo-lightbox-top" onClick={(event) => event.stopPropagation()}>
+        <div className="photo-lightbox-meta">
+          {title && <strong>{title}</strong>}
+          {subtitle && <span>{subtitle}</span>}
+        </div>
+        <button
+          type="button"
+          className="photo-lightbox-close"
+          onClick={onClose}
+          aria-label="Close enlarged photo"
+        >
+          <X size={20} />
+        </button>
+      </header>
+
+      <div
+        className={`photo-lightbox-stage ${scale > 1.01 ? 'is-zoomed' : ''} ${isDragging ? 'is-dragging' : ''}`}
+        onClick={(event) => event.stopPropagation()}
+        onWheel={handleWheel}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+      >
+        <img
+          src={src}
+          alt={alt}
+          className="photo-lightbox-img"
+          draggable={false}
+          style={{
+            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${scale})`,
+          }}
+        />
+      </div>
+
+      <footer className="photo-lightbox-bottom" onClick={(event) => event.stopPropagation()}>
+        {credit && <p className="photo-lightbox-credit">{credit}</p>}
+        <div className="photo-lightbox-controls">
+          <button
+            type="button"
+            className="photo-lightbox-btn"
+            onClick={() => applyScale(scale - 0.5)}
+            disabled={scale <= MIN_ZOOM + 0.01}
+            aria-label="Zoom out"
+          >
+            <ZoomOut size={16} />
+          </button>
+          <button
+            type="button"
+            className="photo-lightbox-btn photo-lightbox-readout"
+            onClick={cyclePresetZoom}
+            title="Tap to cycle zoom (1x / 2x / 3x)"
+          >
+            {Math.round(scale * 100)}%
+          </button>
+          <button
+            type="button"
+            className="photo-lightbox-btn"
+            onClick={() => applyScale(scale + 0.5)}
+            disabled={scale >= MAX_ZOOM - 0.01}
+            aria-label="Zoom in"
+          >
+            <ZoomIn size={16} />
+          </button>
+          {scale > 1.02 && (
+            <button
+              type="button"
+              className="photo-lightbox-btn"
+              onClick={() => applyScale(1)}
+              aria-label="Reset zoom"
+            >
+              <RotateCcw size={15} />
+            </button>
+          )}
+        </div>
+        <span className="photo-lightbox-hint">
+          {scale > 1.02 ? 'Drag to pan · Tap photo to reset' : 'Tap photo or + to zoom in'}
+        </span>
+      </footer>
+    </div>,
+    document.body,
+  );
+}
 
 export const photoUrl = (level: Level) => {
   if (!level.photo) return null;
@@ -37,22 +297,59 @@ export function PixelPostcard({ level }: { level: Level }) {
   );
 }
 
-export function PostcardPhoto({ level }: { level: Level }) {
+export function PostcardPhoto({ level, zoomable = true }: { level: Level; zoomable?: boolean }) {
   const [failed, setFailed] = useState(false);
+  const [enlarged, setEnlarged] = useState(false);
   const src = photoUrl(level);
   // Credits for Wikimedia photos are recorded automatically by scripts/commons.mjs.
   const slug = level.photo?.replace(/^postcards\//, '').replace(/\.[a-z]+$/i, '') ?? '';
   const credit = level.photoCredit ?? CREDITS[slug]?.credit;
   if (!src || failed) return level.landmark ? <PostcardArt level={level} /> : <PixelPostcard level={level} />;
+  if (!zoomable) {
+    return (
+      <>
+        <img
+          className="postcard-img"
+          src={src}
+          alt={`Photo of ${level.name}, ${level.location}, Iowa`}
+          onError={() => setFailed(true)}
+        />
+        {credit && <span className="postcard-credit">{credit}</span>}
+      </>
+    );
+  }
   return (
     <>
-      <img
-        className="postcard-img"
-        src={src}
-        alt={`Photo of ${level.name}, ${level.location}, Iowa`}
-        onError={() => setFailed(true)}
-      />
+      <button
+        type="button"
+        className="photo-zoom-trigger photo-zoom-trigger-fill"
+        onClick={(event) => {
+          event.stopPropagation();
+          setEnlarged(true);
+        }}
+        aria-label={`Enlarge photo of ${level.name}`}
+      >
+        <img
+          className="postcard-img"
+          src={src}
+          alt={`Photo of ${level.name}, ${level.location}, Iowa`}
+          onError={() => setFailed(true)}
+        />
+        <span className="photo-zoom-pill is-compact" aria-hidden="true">
+          <ZoomIn size={12} />
+        </span>
+      </button>
       {credit && <span className="postcard-credit">{credit}</span>}
+      {enlarged && (
+        <PhotoLightbox
+          src={src}
+          alt={`Photo of ${level.name}, ${level.location}, Iowa`}
+          title={level.name}
+          subtitle={`${level.location} · ${level.county}`}
+          credit={credit ? `Photo: ${credit}` : undefined}
+          onClose={() => setEnlarged(false)}
+        />
+      )}
     </>
   );
 }
@@ -163,6 +460,7 @@ export function NeighborPostcardCard({
   onClose?: () => void;
   children?: ReactNode;
 }) {
+  const [enlarged, setEnlarged] = useState(false);
   const placeLabel = photo.town ? `${photo.town} · ${photo.county}` : photo.county;
   const stampTown = photo.town || photo.county.replace(/ County$/i, '') || 'IOWA';
   const startsWithGreetings = /^greetings\s+from\b/i.test(photo.title.trim());
@@ -185,13 +483,34 @@ export function NeighborPostcardCard({
         )}
       </div>
 
-      <div className="neighbor-postcard-photo-mat">
+      <button
+        type="button"
+        className="neighbor-postcard-photo-mat photo-zoom-trigger"
+        onClick={(event) => {
+          event.stopPropagation();
+          setEnlarged(true);
+        }}
+        aria-label={`Tap to enlarge ${photo.title}`}
+      >
         <img
           className="neighbor-postcard-img"
           src={photo.photo}
           alt={`${photo.title} in ${placeLabel}`}
         />
-      </div>
+        <span className="photo-zoom-pill" aria-hidden="true">
+          <ZoomIn size={12} /> Tap to enlarge
+        </span>
+      </button>
+      {enlarged && (
+        <PhotoLightbox
+          src={photo.photo}
+          alt={`${photo.title} in ${placeLabel}`}
+          title={photo.title}
+          subtitle={placeLabel}
+          credit={photo.credit ? `Sent by ${photo.credit}` : undefined}
+          onClose={() => setEnlarged(false)}
+        />
+      )}
 
       <div className="neighbor-postcard-back">
         <div className="neighbor-postcard-rule" aria-hidden="true">

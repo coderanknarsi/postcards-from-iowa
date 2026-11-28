@@ -30,18 +30,37 @@ const progBundle = buildSync({
   loader: { '.json': 'json' },
 });
 const prog = await import(`data:text/javascript;base64,${Buffer.from(progBundle.outputFiles[0].text).toString('base64')}`);
+const envDefines = {
+  'import.meta.env.DEV': 'false',
+  'import.meta.env.VITE_POSTHOG_KEY': '""',
+  'import.meta.env.VITE_POSTHOG_HOST': '"https://us.i.posthog.com"',
+  'import.meta.env.VITE_REVENUECAT_ANDROID_KEY': '""',
+  'import.meta.env.VITE_ADMOB_BANNER_ID': '""',
+  'import.meta.env.VITE_ADMOB_INTERSTITIAL_ID': '""',
+  'import.meta.env.VITE_ADMOB_REWARDED_ID': '""',
+};
 const adsBundle = buildSync({
   entryPoints: ['src/ads.ts'],
   bundle: true,
   format: 'esm',
   write: false,
+  define: envDefines,
 });
 const ads = await import(`data:text/javascript;base64,${Buffer.from(adsBundle.outputFiles[0].text).toString('base64')}`);
+const brandBundle = buildSync({
+  entryPoints: ['src/brand.ts'],
+  bundle: true,
+  format: 'esm',
+  write: false,
+  define: envDefines,
+});
+const brand = await import(`data:text/javascript;base64,${Buffer.from(brandBundle.outputFiles[0].text).toString('base64')}`);
 const shareBundle = buildSync({
   entryPoints: ['src/share.ts'],
   bundle: true,
   format: 'esm',
   write: false,
+  define: envDefines,
 });
 const sh = await import(`data:text/javascript;base64,${Buffer.from(shareBundle.outputFiles[0].text).toString('base64')}`);
 
@@ -379,4 +398,185 @@ assert.equal(xp.rankForPopCans(75_000).nextTitle, null);
   assert.ok(landmarkShare.includes('Can you beat my county?'), 'Landmark share includes neighbor challenge hook');
 }
 
-console.log('xp:verify passed — earning rules, daily cap, Chicago periods, tie-breakers, handles, replay proofs, referrals, share builders, and progress verified.');
+// 12. Clean Daily Puzzle Speed Tiebreaker, 0-Pop-Can Replays, Central Time Daily Key & Supporter Pass Fairness
+{
+  // Central Time Daily Puzzle key matches Pop Can reset boundary (Sunday 22:30 CST = Monday 04:30 UTC)
+  const lateSundayCst = new Date(Date.UTC(2026, 10, 16, 4, 30, 0));
+  assert.equal(prog.todayDateKey(lateSundayCst), '2026-11-15');
+
+  // Strict monetization & Clean Water Pass fairness flags
+  assert.equal(brand.ENABLE_REAL_MONEY_PURCHASES, false, 'Real-money coins/boosters must remain strictly disabled');
+  assert.equal(brand.ENABLE_SUPPORTER_PASS, true, 'Iowa Clean Water Pass supporter subscription enabled');
+  assert.equal(ads.shouldSuppressForcedAds(true), true, 'Supporter Pass suppresses forced banner & interstitial ads');
+  assert.equal(ads.shouldSuppressForcedAds(false), false, 'Free tier shows normal ad cadence');
+
+  // Minimum physical clear-time floor (based on board tile count at 2x speed)
+  const floor120 = xp.minPhysicalDailyClearMs(120);
+  assert.ok(floor120 >= 3000 && floor120 < 15_000, `Expected reasonable 2x floor for 120 tiles, got ${floor120}ms`);
+
+  // 4-step tiebreaker order:
+  // 1) Counted Pop Cans -> 2) Clean 3★ Clears -> 3) Clean Daily Puzzle Speed -> 4) Earliest timestamp
+  const speedRows = [
+    {
+      id: 'slower_earlier',
+      countedXp: 2000,
+      threeStarClears: 10,
+      cleanDailyCount: 2,
+      cleanDailyTotalMs: 92_000,
+      reachedAt: '2026-11-16T12:00:00Z',
+    },
+    {
+      id: 'faster_later',
+      countedXp: 2000,
+      threeStarClears: 10,
+      cleanDailyCount: 2,
+      cleanDailyTotalMs: 74_500,
+      reachedAt: '2026-11-16T18:00:00Z',
+    },
+    {
+      id: 'no_clean_daily',
+      countedXp: 2000,
+      threeStarClears: 10,
+      cleanDailyCount: 0,
+      cleanDailyTotalMs: 0,
+      reachedAt: '2026-11-16T09:00:00Z',
+    },
+  ];
+  speedRows.sort(xp.compareLeaderboardStanding);
+  assert.deepEqual(
+    speedRows.map((r) => r.id),
+    ['faster_later', 'slower_earlier', 'no_clean_daily'],
+    'Faster cumulative clean 3★ Daily Puzzle clear time wins tiebreaker before timestamp',
+  );
+
+  // Daily Puzzle play & replay rules:
+  // - Boosted/rescued Daily clear awards normal first-play Pop Cans but records NO clean speed time
+  // - Clean 3★ replay awards 0 extra Pop Cans and records clean speed time
+  // - Faster clean 3★ replay awards 0 extra Pop Cans and updates bestCleanDailyMs + queues daily_speed (0 Pop Cans)
+  // - Slower replay keeps faster bestCleanDailyMs
+  // - Spoofed sub-floor time is rejected
+  const now = Date.UTC(2026, 10, 16, 18, 0, 0);
+  const today = xp.chicagoDateKey(now);
+  let p = prog.defaultProgress(now);
+
+  // First clear of today's Daily WITH a booster (2★): earns 160 Pop Cans, NO clean Daily time
+  p = prog.recordDailyWin(p, today, prog.DAILY_BONUS_COINS, 55, 800, false, {
+    stars: 2,
+    usedBooster: true,
+    usedRescue: false,
+    clearMs: 55_000,
+    tileCount: 100,
+    now,
+  });
+  const popAfterFirstDaily = p.popCans;
+  assert.equal(popAfterFirstDaily, 160);
+  assert.equal(p.bestCleanDailyMs[today], undefined, 'Boosted Daily clear must not record clean speed time');
+  assert.equal(p.xpWeek.cleanDailyCount ?? 0, 0);
+
+  // Replay #1: Clean 3★ clear in 48.2s -> 0 extra Pop Cans, records 48,200ms clean time & queues daily_speed (0 Pop Cans)
+  p = prog.recordDailyWin(p, today, 0, 48.2, 950, false, {
+    stars: 3,
+    usedBooster: false,
+    usedRescue: false,
+    clearMs: 48_200,
+    tileCount: 100,
+    now: now + 60_000,
+  });
+  assert.equal(p.popCans, popAfterFirstDaily, 'Daily replay must award 0 extra Pop Cans');
+  assert.equal(p.xpWeek.countedXp, popAfterFirstDaily, 'Daily replay must add 0 counted Pop Cans');
+  assert.equal(p.bestCleanDailyMs[today], 48_200);
+  assert.equal(p.xpWeek.cleanDailyCount, 1);
+  assert.equal(p.xpWeek.cleanDailyTotalMs, 48_200);
+  const speedEvt1 = p.pendingXpQueue[p.pendingXpQueue.length - 1];
+  assert.equal(speedEvt1.kind, 'daily_speed');
+  assert.equal(speedEvt1.rawXp, 0);
+  assert.equal(speedEvt1.countedXp, 0);
+  assert.equal(speedEvt1.clearMs, 48_200);
+
+  // Replay #2: Clean 3★ faster clear in 39.4s -> 0 extra Pop Cans, lowers bestCleanDailyMs & period total to 39,400ms
+  p = prog.recordDailyWin(p, today, 0, 39.4, 990, false, {
+    stars: 3,
+    usedBooster: false,
+    usedRescue: false,
+    clearMs: 39_400,
+    tileCount: 100,
+    now: now + 120_000,
+  });
+  assert.equal(p.popCans, popAfterFirstDaily, 'Faster Daily replay still awards 0 extra Pop Cans');
+  assert.equal(p.bestCleanDailyMs[today], 39_400);
+  assert.equal(p.xpWeek.cleanDailyCount, 1);
+  assert.equal(p.xpWeek.cleanDailyTotalMs, 39_400);
+
+  // Replay #3: Slower clean clear (51.0s) -> keeps 39,400ms
+  const queueLenBeforeSlow = p.pendingXpQueue.length;
+  p = prog.recordDailyWin(p, today, 0, 51.0, 910, false, {
+    stars: 3,
+    usedBooster: false,
+    usedRescue: false,
+    clearMs: 51_000,
+    tileCount: 100,
+    now: now + 180_000,
+  });
+  assert.equal(p.bestCleanDailyMs[today], 39_400);
+  assert.equal(p.pendingXpQueue.length, queueLenBeforeSlow, 'Slower replay should not enqueue a speed update');
+
+  // Replay #4: Impossibly fast spoofed time (500ms for 100 tiles) -> rejected by physical floor
+  p = prog.recordDailyWin(p, today, 0, 0.5, 999, false, {
+    stars: 3,
+    usedBooster: false,
+    usedRescue: false,
+    clearMs: 500,
+    tileCount: 100,
+    now: now + 240_000,
+  });
+  assert.equal(p.bestCleanDailyMs[today], 39_400, 'Impossibly fast spoofed time must be ignored');
+}
+
+// Daily Rewards ladder: 1 free Unlimited Diesel gift + 4 sequential ad steps, strictly 0 Pop Cans, resets next CT day
+{
+  const day1 = Date.parse('2026-07-21T16:00:00Z'); // Tuesday CT
+  let p = prog.defaultProgress(day1);
+  const startCoins = p.coins;
+  assert.equal(prog.hasFreeDailyReward(p, day1), true);
+  assert.equal(prog.hasUnclaimedDailyReward(p, day1), true);
+
+  // Step 0: Free 15m Unlimited Diesel
+  let res = prog.claimNextDailyReward(p, { now: day1, random: () => 0 });
+  assert.equal(res.claimed?.step, 0);
+  assert.equal(res.claimed?.requiresAd, false);
+  assert.equal(res.claimed?.kind, 'unlimited_diesel');
+  p = res.progress;
+  assert.equal(prog.hasUnlimitedDiesel(p, day1 + 60_000), true);
+  assert.equal(prog.hasFreeDailyReward(p, day1), false);
+
+  // Steps 1..4: +50 Coins, +75 Coins, 1 Booster, +125 Coins
+  for (let expectedStep = 1; expectedStep <= 4; expectedStep += 1) {
+    res = prog.claimNextDailyReward(p, { now: day1 + expectedStep * 1000, random: () => 0 });
+    assert.equal(res.claimed?.step, expectedStep);
+    assert.equal(res.claimed?.requiresAd, true);
+    p = res.progress;
+  }
+
+  assert.equal(p.coins - startCoins, 250, 'Full daily ladder grants +250 Coins (enough for a 120-coin Continue + boosters)');
+  assert.equal(p.boosters.extraSlot, 1, 'Step 3 grants 1 unlocked/starter booster');
+  assert.equal(prog.hasUnclaimedDailyReward(p, day1), false);
+
+  // Step 5 same day: no-op
+  const extra = prog.claimNextDailyReward(p, { now: day1 + 10_000 });
+  assert.equal(extra.claimed, null);
+
+  // Fair-play check: 0 Pop Cans across the entire ladder
+  assert.equal(p.popCans, 0, 'Daily Rewards must never award Pop Cans');
+  assert.equal(p.xpCountedToday, 0, 'Daily Rewards must never count toward daily Pop Can cap');
+  assert.equal(p.xpWeek.countedXp, 0);
+  assert.equal(p.xpMonth.countedXp, 0);
+  assert.equal(p.xpYear.countedXp, 0);
+  assert.equal(p.pendingXpQueue.length, 0, 'Daily Rewards must never enqueue server XP events');
+
+  // Next Central Time day resets ladder back to Step 0
+  const day2 = day1 + 24 * 60 * 60 * 1000;
+  assert.equal(prog.currentDailyRewardStep(p, day2), 0);
+  assert.equal(prog.hasFreeDailyReward(p, day2), true);
+}
+
+console.log('xp:verify passed — earning rules, daily cap, Chicago periods, clean Daily speed tie-breakers, 0-Pop-Can replays, daily rewards, handles, replay proofs, referrals, share builders, and progress verified.');

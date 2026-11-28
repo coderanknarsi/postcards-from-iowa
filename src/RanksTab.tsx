@@ -51,13 +51,47 @@ import { IOWA_COUNTIES } from './SubmitPhotoModal';
 import {
   DAILY_COUNTED_CAP,
   formatPeriodCountdown,
+  MONTHLY_WINNER_COOLDOWN_DAYS,
   RANK_TIERS,
   rankForPopCans,
   suggestIowaHandle,
   validateHandle,
+  WEEKLY_WINNER_COOLDOWN_DAYS,
   type LeaderboardPeriod,
   type LeaderboardScope,
 } from './xp';
+
+export function SupporterWaterDropBadge({ size = 13 }: { size?: number }) {
+  return (
+    <span
+      className="supporter-drop-badge"
+      title="Iowa Clean Water Pass Supporter"
+      aria-label="Iowa Clean Water Pass Supporter"
+    >
+      <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
+        <defs>
+          <linearGradient id="cleanWaterDrop" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#5cc8ff" />
+            <stop offset="100%" stopColor="#1b77d0" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M8 1.2C8 1.2 3 6.7 3 10.2C3 13 5.24 15 8 15C10.76 15 13 13 13 10.2C13 6.7 8 1.2 8 1.2Z"
+          fill="url(#cleanWaterDrop)"
+          stroke="#0f4e8c"
+          strokeWidth="1.1"
+        />
+        <path
+          d="M6.1 8.4C5.4 9.5 5.4 11 6.3 12"
+          fill="none"
+          stroke="rgba(255,255,255,0.75)"
+          strokeWidth="1.2"
+          strokeLinecap="round"
+        />
+      </svg>
+    </span>
+  );
+}
 
 export const LEADERBOARD_UNLOCK = 10;
 
@@ -158,21 +192,22 @@ export function OfficialRulesModal({
             <div className="guide-callout">
               <b>Why is there a {DAILY_COUNTED_CAP.toLocaleString()}/day Prize Board cap?</b>
               <p>
-                Up to <b>{DAILY_COUNTED_CAP.toLocaleString()} gameplay Pop Cans a day</b> count toward Monthly and
-                End-of-Year Prize Boards (one-time county milestones always count on top). Sharing, Neighbor Invites,
-                and approved Neighbor Postcard photos reward bonus <b>Coins</b>—never Pop Cans—so steady daily puzzle
-                skill wins every board!
+                Up to <b>{DAILY_COUNTED_CAP.toLocaleString()} gameplay Pop Cans a day</b> count toward Weekly, Monthly,
+                and Yearly Prize Boards (one-time county milestones always count on top). Daily Rewards, Sharing,
+                Neighbor Invites, and approved Neighbor Postcard photos reward bonus <b>Coins, Boosters, or Diesel</b>
+                —never Pop Cans—so steady daily puzzle skill wins every board!
               </p>
             </div>
 
             <div className="guide-callout guide-callout-gold">
-              <b>Monthly &amp; End-of-Year Prizes (Level {LEADERBOARD_UNLOCK}+)</b>
+              <b>Weekly, Monthly &amp; Yearly Prizes (Level {LEADERBOARD_UNLOCK}+)</b>
               <p>
                 {ENABLE_SPONSORS
-                  ? 'Local sponsors present Monthly and End-of-Year prizes on the '
-                  : `${APP_NAME} funds Monthly and End-of-Year Grand Prizes on the `}
-                <b>Prize Board (Iowa 18+)</b>. Verified #1 finishers get 14 days in-app to enter an Iowa shipping
-                address. Players anywhere (13+) can climb the <b>Everyone</b> board and unlock all 8 Iowa Rank titles!
+                  ? 'Local sponsors present Weekly, Monthly, and End-of-Year prizes on the '
+                  : `${APP_NAME} self-funds cash prizes—${SELF_FUNDED_PRIZES.week.amountLabel} Weekly, ${SELF_FUNDED_PRIZES.month.amountLabel} Monthly, and a ${SELF_FUNDED_PRIZES.year.amountLabel} Yearly Grand Prize—until local sponsors join on the `}
+                <b>Prize Board (Iowa 18+)</b>. Weekly winners have a 4-week prize cooldown and Monthly winners have a
+                60-day prize cooldown so more neighbors win (they keep their leaderboard rank and Yearly standing while
+                the prize rolls down). Players anywhere (13+) can climb <b>Everyone</b>!
               </p>
             </div>
 
@@ -205,8 +240,10 @@ export function OfficialRulesModal({
             <p className="rules-highlight">
               <b>No Purchase Necessary.</b> No purchase or payment of any kind is necessary to enter or win, and making
               a purchase will not increase your chances of winning. {APP_NAME} is free to play. Coins, boosters,
-              diesel, and speed boosts are earned through play and cannot be bought with real money. They never award
-              Pop Cans or raise the daily cap. Watching ads is always optional and never awards Pop Cans.{' '}
+              diesel, and speed boosts are earned through play and cannot be bought with real money. The optional Iowa
+              Clean Water Pass removes forced banner/interstitial ads and adds a cosmetic supporter badge only—it grants
+              zero Pop Cans, coins, boosters, diesel, or speed advantages. Watching ads is always optional and never
+              awards Pop Cans.{' '}
               <i>
                 (Placeholder Official Rules for launch — update final prize ARVs, contest dates, and organizer mailing
                 address prior to public prize periods.)
@@ -219,37 +256,49 @@ export function OfficialRulesModal({
               </p>
             ) : (
               <p>
-                <b>Active Self-Funded Prizes:</b>
-                <br />• <b>Monthly Prize:</b> {SELF_FUNDED_PRIZES.month.title} ({SELF_FUNDED_PRIZES.month.resetDate}).
-                <br />• <b>End-of-Year Grand Prize:</b> {SELF_FUNDED_PRIZES.year.title} (
-                {SELF_FUNDED_PRIZES.year.resetDate}).
+                <b>Active Self-Funded Cash Prizes (Until Local Sponsors Join):</b>
+                <br />• <b>Weekly Prize:</b> {SELF_FUNDED_PRIZES.week.title} (ARV: ${SELF_FUNDED_PRIZES.week.arvUsd} USD
+                · {SELF_FUNDED_PRIZES.week.resetDate}).
+                <br />• <b>Monthly Prize:</b> {SELF_FUNDED_PRIZES.month.title} (ARV: ${SELF_FUNDED_PRIZES.month.arvUsd}{' '}
+                USD · {SELF_FUNDED_PRIZES.month.resetDate}).
+                <br />• <b>End-of-Year Grand Prize:</b> {SELF_FUNDED_PRIZES.year.title} (ARV: $
+                {SELF_FUNDED_PRIZES.year.arvUsd.toLocaleString()} USD · {SELF_FUNDED_PRIZES.year.resetDate}).
               </p>
             )}
             <p>
-              <b>Eligibility:</b> Anyone age 13 or older may create a handle and appear on the Everyone board. Physical
-              &amp; giveaway prizes on the <b>Prize Board (Iowa 18+)</b> are open exclusively to legal residents of the
-              State of Iowa who are 18 years of age or older at the close of the applicable period. Officers,
-              employees, and immediate household members of the {APP_NAME} team
+              <b>Eligibility &amp; Winner Cooldowns:</b> Anyone age 13 or older may create a handle and appear on the
+              Everyone board. Physical &amp; giveaway prizes on the <b>Prize Board (Iowa 18+)</b> are open exclusively
+              to legal residents of the State of Iowa who are 18 years of age or older at the close of the applicable
+              period. To keep prizes circulating fairly across Iowa, <b>Weekly prize winners have a 4-week ({WEEKLY_WINNER_COOLDOWN_DAYS}-day) Weekly prize cooldown</b>{' '}
+              and <b>Monthly prize winners have a {MONTHLY_WINNER_COOLDOWN_DAYS}-day Monthly prize cooldown</b>: during a
+              cooldown, the player remains ranked on the leaderboard for bragging rights and remains fully eligible for
+              the End-of-Year Grand Prize, while the Weekly or Monthly prize rolls down to the next highest-ranked
+              eligible Iowa 18+ player. Officers, employees, and immediate household members of the {APP_NAME} team
               {ENABLE_SPONSORS ? " or of any participating sponsor funding that period's prize" : ''} are not eligible
-              to win. Prizes are awarded to the highest-ranked eligible verified player. Void where prohibited.
+              to win. Void where prohibited.
             </p>
             <p>
               <b>Leaderboard Periods (Central Time — America/Chicago):</b>
-              <br />• <b>Monthly Prize:</b> 1st day of the month 12:00 AM CT through last day 11:59:59 PM CT.
-              <br />• <b>End-of-Year Grand Prize:</b> January 1 12:00 AM CT through December 31 11:59:59 PM CT.
+              <br />• <b>Weekly:</b> Monday 12:00 AM CT through Sunday 11:59:59 PM CT.
+              <br />• <b>Monthly:</b> 1st day of the month 12:00 AM CT through last day 11:59:59 PM CT.
+              <br />• <b>Yearly (End-of-Year Grand Prize):</b> January 1 12:00 AM CT through December 31 11:59:59 PM CT.
             </p>
             <p>
               <b>How Pop Cans Count:</b> First-time level clears (100), 3★ Clean Harvest bonus (+50), replays (10–40 by
-              difficulty, halved if a booster is used and halved on same-day repeats), Daily Puzzle (150 + streak
-              bonus), and Neighbors&apos; Postcards (100) count up to{' '}
-              <b>{DAILY_COUNTED_CAP.toLocaleString()} Pop Cans per day</b> toward Prize Boards. One-time County
-              Complete (+300) milestones count in full above the daily cap. Sharing, Neighbor Invites (+75 Coins after
-              Level 3), and approved Neighbor Postcards (+50–150 Coins) award in-game Coins only and never grant Pop
-              Cans. Pop Cans have no cash or redemption value and cannot be transferred.
+              difficulty, halved if a booster is used and halved on same-day repeats), Daily Puzzle first clear each
+              Central Time day (150 + streak bonus; same-day Daily Puzzle replays award 0 Pop Cans), and Neighbors&apos;
+              Postcards (100) count up to <b>{DAILY_COUNTED_CAP.toLocaleString()} Pop Cans per day</b> toward Prize
+              Boards. One-time County Complete (+300) milestones count in full above the daily cap. Daily Rewards,
+              Sharing, Neighbor Invites (+75 Coins after Level 3), and approved Neighbor Postcards (+50–150 Coins) award
+              in-game Coins, Boosters, or Diesel only and never grant Pop Cans. Pop Cans have no cash or redemption
+              value and cannot be transferred.
             </p>
             <p>
-              <b>Tie-Breakers:</b> Ties break in order by (1) most 3★ clears during the period, (2) most distinct
-              Central Time play days during the period, and (3) earliest server timestamp reaching the tied score.
+              <b>Tie-Breakers:</b> Ties break strictly in order by (1) most counted Pop Cans in the period (capped at{' '}
+              {DAILY_COUNTED_CAP.toLocaleString()}/day CT), (2) most clean 3★ clears in the period, (3) fastest
+              cumulative clean 3★ Daily Puzzle active clear time for that period (0 boosters, 0 rescues; exact
+              cumulative time among players who cleared the same number of Daily Puzzles, or lowest average clean Daily
+              clear time otherwise), and (4) earliest server timestamp reaching the tied score.
             </p>
             <p>
               <b>Verification &amp; 14-Day Claim Window:</b> Within 48–72 hours after each period closes, top
@@ -607,7 +656,7 @@ export function RanksTab({
   const settled = settleXpPeriods(progress, now);
   const unlocked = settled.unlockedLevel >= LEADERBOARD_UNLOCK;
   const sponsorBundle = useLiveSponsors();
-  const [period, setPeriod] = useState<LeaderboardPeriod>('month');
+  const [period, setPeriod] = useState<LeaderboardPeriod>('week');
   const [scope, setScope] = useState<LeaderboardScope>('prize');
   const [snapshot, setSnapshot] = useState<LeaderboardSnapshot | null>(null);
   const [awards, setAwards] = useState<PrizeAward[]>([]);
@@ -649,7 +698,15 @@ export function RanksTab({
     return () => {
       cancelled = true;
     };
-  }, [unlocked, period, scope, settled.popCans, settled.leaderboardProfile]);
+  }, [
+    unlocked,
+    period,
+    scope,
+    settled.popCans,
+    settled.hasSupporterPass,
+    settled.xpWeek.cleanDailyTotalMs,
+    settled.leaderboardProfile,
+  ]);
 
   useEffect(() => {
     if (!unlocked || !settled.leaderboardProfile) return undefined;
@@ -673,7 +730,7 @@ export function RanksTab({
   );
   const visibleWinners = ENABLE_SPONSORS
     ? winnersWall
-    : winnersWall.filter((w) => !w.id.startsWith('wall-demo-') && w.periodKind !== 'week');
+    : winnersWall.filter((w) => !w.id.startsWith('wall-demo-'));
 
   const openGuide = (tab: 'guide' | 'rules' = 'guide') => {
     onTap();
@@ -740,9 +797,26 @@ export function RanksTab({
             <Lock size={52} strokeWidth={2.4} />
           </span>
           <p>Reach Level {LEADERBOARD_UNLOCK} to unlock the Prize Board</p>
+          {!ENABLE_SPONSORS && (
+            <div className="ranks-prize-strip" aria-label="Self-funded cash prizes">
+              <div className="ranks-prize-pill">
+                <b>{SELF_FUNDED_PRIZES.week.amountLabel}</b>
+                <span>Weekly</span>
+              </div>
+              <div className="ranks-prize-pill">
+                <b>{SELF_FUNDED_PRIZES.month.amountLabel}</b>
+                <span>Monthly</span>
+              </div>
+              <div className="ranks-prize-pill is-grand">
+                <b>{SELF_FUNDED_PRIZES.year.amountLabel}</b>
+                <span>Yearly Grand</span>
+              </div>
+            </div>
+          )}
           <span className="ranks-locked-sub">
-            Collect Pop Cans from puzzles to climb the Monthly Prize &amp; End-of-Year Grand Prize boards — no purchase
-            necessary!
+            {ENABLE_SPONSORS
+              ? 'Collect Pop Cans from puzzles to climb the Weekly, Monthly & End-of-Year Grand Prize boards — no purchase necessary!'
+              : 'Self-funded cash prizes while we welcome local sponsors! Collect Pop Cans from puzzles to climb the Iowa 18+ Prize Board — no purchase necessary.'}
           </span>
           <div className="ranks-locked-actions">
             <button type="button" className="ranks-rules-pill" onClick={() => openGuide('guide')}>
@@ -787,9 +861,9 @@ export function RanksTab({
   }
 
   const remainingMs = snapshot ? Math.max(0, snapshot.resetsAtMs - now) : 0;
-  const activeSelfPeriod: 'month' | 'year' = period === 'year' ? 'year' : 'month';
-  const selfPrize = SELF_FUNDED_PRIZES[activeSelfPeriod];
-  const periodLabel = period === 'year' ? 'End-of-Year Grand Prize' : 'Monthly Prize';
+  const selfPrize = SELF_FUNDED_PRIZES[period];
+  const periodLabel =
+    period === 'week' ? 'Weekly Prize' : period === 'year' ? 'End-of-Year Grand Prize' : 'Monthly Prize';
   const liveFlight = ENABLE_SPONSORS ? resolvePrizePresenter(sponsorBundle, period, now) : null;
   const bannerFlight: SponsorshipFlight | null = ENABLE_SPONSORS
     ? (liveFlight ??
@@ -846,19 +920,22 @@ export function RanksTab({
         </div>
       </div>
 
-      <div className="seg-row seg-two">
-        {(['month', 'year'] as const).map((item) => (
-          <button
-            key={item}
-            className={period === item ? 'on' : ''}
-            onClick={() => {
-              onTap();
-              setPeriod(item);
-            }}
-          >
-            {item === 'month' ? 'Monthly Prize' : 'End-of-Year'}
-          </button>
-        ))}
+      <div className="seg-row seg-three">
+        {(['week', 'month', 'year'] as const).map((item) => {
+          const label = item === 'week' ? 'Weekly' : item === 'month' ? 'Monthly' : 'Yearly';
+          return (
+            <button
+              key={item}
+              className={period === item ? 'on' : ''}
+              onClick={() => {
+                onTap();
+                setPeriod(item);
+              }}
+            >
+              {ENABLE_SPONSORS ? label : `${label} · ${SELF_FUNDED_PRIZES[item].amountLabel}`}
+            </button>
+          );
+        })}
       </div>
 
       <div className="seg-row seg-small">
@@ -950,7 +1027,7 @@ export function RanksTab({
           onOpenRules={() => openGuide('rules')}
         />
       ) : (
-        <div className="sponsor-banner self-prize-banner" data-period={activeSelfPeriod}>
+        <div className="sponsor-banner self-prize-banner" data-period={period}>
           <div className="sponsor-banner-top">
             <span className="sponsor-eyebrow">
               <Gift size={13} /> <b>{periodLabel}</b> · No purchase necessary
@@ -1047,11 +1124,20 @@ export function RanksTab({
             <div className="board-who">
               <b>
                 {entry.handle}
+                {(entry.hasSupporterPass || (entry.isMe && settled.hasSupporterPass)) && <SupporterWaterDropBadge />}
                 {entry.isMe && <em className="you-pill">You</em>}
+                {scope === 'prize' && entry.prizeCooldownUntil && (
+                  <em className="cooldown-pill" title={`Prize cooldown active until ${entry.prizeCooldownUntil}`}>
+                    Cooldown
+                  </em>
+                )}
               </b>
               <span>
                 <MapPin size={11} /> {shortCounty(entry.homeCounty)}
                 {entry.threeStarClears > 0 ? ` · ${entry.threeStarClears}× 3★` : ''}
+                {entry.cleanDailyCount > 0 && entry.cleanDailyTotalMs > 0
+                  ? ` · ${(entry.cleanDailyTotalMs / entry.cleanDailyCount / 1000).toFixed(1)}s daily`
+                  : ''}
               </span>
             </div>
             <span className="board-xp">
@@ -1070,7 +1156,10 @@ export function RanksTab({
           <MiniTractorAvatar />
         </span>
         <span className="me-name">
-          {settled.leaderboardProfile ? settled.leaderboardProfile.handle : 'You'}
+          <span className="me-handle-line">
+            {settled.leaderboardProfile ? settled.leaderboardProfile.handle : 'You'}
+            {settled.hasSupporterPass && <SupporterWaterDropBadge />}
+          </span>
           <small className="me-points">
             {standing.title} · {settled.leaderboardProfile ? shortCounty(settled.leaderboardProfile.homeCounty) : `Lv.${currentLevelId(settled)}`}
           </small>

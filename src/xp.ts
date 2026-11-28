@@ -14,6 +14,8 @@ export type XpEventKind =
   | 'three_star_bonus'
   | 'replay_clear'
   | 'daily_clear'
+  /** 0-Pop-Can replay event that updates only the player's clean 3★ Daily Puzzle best time for tiebreakers. */
+  | 'daily_speed'
   | 'neighbor_clear'
   /** Legacy kind from older builds. Rewarded ads never award Pop Cans; the server ignores these events. */
   | 'ad_reward'
@@ -322,6 +324,24 @@ export function chicagoPeriodKey(period: LeaderboardPeriod, now: number | Date =
   return chicagoYearKey(now);
 }
 
+/** Computes the Central Time week/month/year period keys for an existing Central Time `YYYY-MM-DD` date string. */
+export function periodKeysForDateKey(dateKey: string): { weekKey: string; monthKey: string; yearKey: string } {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const utcDate = new Date(Date.UTC(y, m - 1, d));
+  const dowSunday0 = utcDate.getUTCDay();
+  const mondayOffset = dowSunday0 === 0 ? 6 : dowSunday0 - 1;
+  const mondayUtc = new Date(Date.UTC(y, m - 1, d - mondayOffset));
+  return {
+    weekKey: mondayUtc.toISOString().slice(0, 10),
+    monthKey: `${y}-${pad2(m)}`,
+    yearKey: String(y),
+  };
+}
+
+/** Prize winner cooldown windows (days) — winners remain ranked for bragging rights & Yearly standings. */
+export const WEEKLY_WINNER_COOLDOWN_DAYS = 28;
+export const MONTHLY_WINNER_COOLDOWN_DAYS = 60;
+
 /** Converts a local midnight (00:00:00) in America/Chicago on (year, month 1..12, day) to exact UTC epoch ms. */
 export function chicagoMidnightUtcMs(year: number, month: number, day: number): number {
   // Guess 06:00 UTC (CST midnight), then refine twice using the actual Chicago offset at that date (handles CDT/CST transitions).
@@ -363,6 +383,18 @@ export function periodResetInfo(period: LeaderboardPeriod, now: number | Date = 
   };
 }
 
+export function dailyResetRemainingMs(now: number | Date = Date.now()): number {
+  const nowMs = typeof now === 'number' ? now : now.getTime();
+  const p = chicagoParts(nowMs);
+  const tomorrow = new Date(Date.UTC(p.year, p.month - 1, p.day + 1));
+  const resetsAtMs = chicagoMidnightUtcMs(
+    tomorrow.getUTCFullYear(),
+    tomorrow.getUTCMonth() + 1,
+    tomorrow.getUTCDate(),
+  );
+  return Math.max(0, resetsAtMs - nowMs);
+}
+
 /** Human-friendly countdown such as "3d 14h" or "5h 22m" or "18m 09s". */
 export function formatPeriodCountdown(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
@@ -380,22 +412,54 @@ export function formatPeriodCountdown(ms: number): string {
 export interface TieBreakCandidate {
   countedXp: number;
   threeStarClears: number;
-  playDays: number;
+  /** Number of clean 3★ Daily Puzzles recorded in the period. */
+  cleanDailyCount?: number;
+  /** Cumulative best active wall-clock milliseconds across clean 3★ Daily Puzzles in the period. */
+  cleanDailyTotalMs?: number;
+  /** Optional activity days count (retained for display; not used in tiebreaker order). */
+  playDays?: number;
   /** ISO timestamp when the player reached their current countedXp. */
   reachedAt: string;
 }
 
-/** Negative when `a` ranks ahead of `b`: higher countedXp -> more 3★ clears -> more play days -> reached score earlier. */
+/**
+ * Negative when `a` ranks ahead of `b`:
+ * 1. Most Counted Pop Cans (capped at 1,000/day CT)
+ * 2. Most Clean 3★ Clears
+ * 3. Fastest Cumulative Clean Daily Puzzle Time for the period
+ *    (exact cumulative ms when Daily counts match; lowest average clean Daily clear time otherwise)
+ * 4. Earliest timestamp reaching the score
+ */
 export function compareLeaderboardStanding(a: TieBreakCandidate, b: TieBreakCandidate): number {
   if (b.countedXp !== a.countedXp) return b.countedXp - a.countedXp;
   if (b.threeStarClears !== a.threeStarClears) return b.threeStarClears - a.threeStarClears;
-  if (b.playDays !== a.playDays) return b.playDays - a.playDays;
+  const aCount = Math.max(0, Math.floor(a.cleanDailyCount ?? 0));
+  const bCount = Math.max(0, Math.floor(b.cleanDailyCount ?? 0));
+  const aTotal = Math.max(0, Math.floor(a.cleanDailyTotalMs ?? 0));
+  const bTotal = Math.max(0, Math.floor(b.cleanDailyTotalMs ?? 0));
+  const aHasSpeed = aCount > 0 && aTotal > 0;
+  const bHasSpeed = bCount > 0 && bTotal > 0;
+  if (aHasSpeed !== bHasSpeed) return aHasSpeed ? -1 : 1;
+  if (aHasSpeed && bHasSpeed) {
+    const avgCross = aTotal * bCount - bTotal * aCount;
+    if (avgCross !== 0) return avgCross < 0 ? -1 : 1;
+    if (bCount !== aCount) return bCount - aCount;
+  }
   return a.reachedAt.localeCompare(b.reachedAt);
 }
 
 /** Minimum physically plausible simulation clear time (in game seconds) for anti-cheat screening. */
 export function minPlausibleClearSeconds(tiles: number, blocks: number): number {
   return Math.max(3, Math.floor(tiles * 0.04 + blocks * 0.16));
+}
+
+/**
+ * Minimum physically possible active wall-clock clear time (ms) for a Daily Puzzle of `tileCount`
+ * tiles at maximum 2x simulation speed. Rejects spoofed sub-floor clear times on client and server.
+ */
+export function minPhysicalDailyClearMs(tileCount: number): number {
+  const safeTiles = Math.max(16, Math.floor(Number.isFinite(tileCount) ? tileCount : 16));
+  return Math.max(2500, 1500 + safeTiles * 28);
 }
 
 /* ---------- Iowa Player Handles ---------- */

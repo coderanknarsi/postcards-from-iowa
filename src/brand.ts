@@ -71,10 +71,10 @@ export const ENABLE_FORCED_ADS: boolean = true;
 export const ENABLE_GAMEPLAY_BANNER: boolean = true;
 
 /**
- * Feature flag reserved for the gameplay-neutral "Iowa Clean Water Pass" subscription (RevenueCat).
- * Keep `false` for Closed Test Build 1 until Google Play Console subscription base plans are active.
+ * Feature flag for the gameplay-neutral "Iowa Clean Water Pass" subscription (RevenueCat / Play Billing).
+ * Strictly zero competitive advantage (no diesel, speed, coins, boosters, or Pop Cans).
  */
-export const ENABLE_SUPPORTER_PASS: boolean = false;
+export const ENABLE_SUPPORTER_PASS: boolean = true;
 
 /** First campaign level eligible for an automatic post-level interstitial (Level 1 stays ad-free for onboarding). */
 export const INTERSTITIAL_MIN_LEVEL: number = 2;

@@ -227,9 +227,15 @@
 }
 
 .speed-up-btn-ad {
+  min-height: 58px;
+  height: auto;
+  padding: 6px 10px 8px;
+  font-size: 13.5px;
+  line-height: 1.18;
+  text-align: left;
   background: linear-gradient(180deg, #ffda4b 0%, #f5ab1d 100%);
-  -webkit-text-stroke: 3.6px #783f06;
-  text-shadow: 0 2px 0 #783f06;
+  -webkit-text-stroke: 2.2px #783f06;
+  text-shadow: 0 1.5px 0 #783f06;
   box-shadow:
     inset 0 -5px 0 #c97f0c,
     0 5px 10px rgba(96, 48, 6, 0.3);

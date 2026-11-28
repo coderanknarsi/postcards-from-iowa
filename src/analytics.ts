@@ -1,12 +1,13 @@
 /*
- * Lightweight, privacy-safe PostHog telemetry client for the 100-Iowan pilot.
+ * Privacy-safe PostHog product analytics (`posthog-js`) for closed testing & launch.
  *
- * Uses PostHog's stateless `/capture/` HTTP endpoint instead of the full browser SDK:
- * - Zero bundle bloat, zero DOM autocapture, zero session recording, zero third-party script injection.
- * - Silent no-op when `VITE_POSTHOG_KEY` is unset (dev/offline builds stay 100% quiet).
- * - Never transmits PII (handles, emails, addresses, captions) and sets `$ip: null` so raw IPs aren't stored.
- * - Rotates the local anonymous `distinct_id` whenever the player uses Settings -> Reset Progress.
+ * - Safely initializes `posthog-js` ONLY when `VITE_POSTHOG_KEY` is present in a browser/WebView runtime.
+ * - Silently no-ops in local dev, CI verifiers, or offline builds when `VITE_POSTHOG_KEY` is unset.
+ * - Configured with `capture_pageview: false`, `persistence: 'localStorage'`, no DOM autocapture,
+ *   no session recording, and `$ip` denylisted so no PII or raw IP addresses are collected.
+ * - Resets the anonymous local PostHog identity whenever the player triggers Settings -> Reset Progress.
  */
+import posthog from 'posthog-js';
 import { Capacitor } from '@capacitor/core';
 import { APP_VERSION, DEFAULT_STATE_CODE, LEGACY_STORAGE_PREFIX, STORAGE_PREFIX } from './brand';
 
@@ -23,80 +24,148 @@ export const analyticsConfigured = POSTHOG_KEY.length > 0;
 export type AnalyticsValue = string | number | boolean | null | undefined;
 export type AnalyticsProps = Record<string, AnalyticsValue>;
 
-function randomUuid(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
+export type TrackedLevelMode = 'campaign' | 'daily' | 'neighbor' | 'album' | 'custom';
+export type TrackedAdPlacement =
+  | 'rescue'
+  | 'diesel'
+  | 'speed'
+  | 'double_coins'
+  | 'interstitial'
+  | 'booster'
+  | 'daily_reward';
+export type TrackedPassPlan = 'monthly' | 'yearly';
+
+let initialized = false;
+
+/**
+ * Safely initializes PostHog once on app startup when `VITE_POSTHOG_KEY` is present.
+ * Silently no-ops when unset in local dev or non-browser test runners.
+ */
+export function initAnalytics(): void {
+  if (initialized || !analyticsConfigured || typeof window === 'undefined') return;
+  try {
+    posthog.init(POSTHOG_KEY, {
+      api_host: POSTHOG_HOST,
+      capture_pageview: false,
+      capture_pageleave: false,
+      autocapture: false,
+      disable_session_recording: true,
+      persistence: 'localStorage',
+      ip: false,
+      property_denylist: ['$ip'],
+    });
+    posthog.register({
+      app_version: APP_VERSION,
+      edition: DEFAULT_STATE_CODE,
+      platform: Capacitor.getPlatform(),
+      native: Capacitor.isNativePlatform(),
+    });
+    initialized = true;
+  } catch {
+    // Telemetry initialization must never block gameplay.
   }
-  return `anon-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-let sessionId = randomUuid();
-let cachedDistinctId: string | null = null;
-
-function getDistinctId(): string {
-  if (cachedDistinctId) return cachedDistinctId;
-  try {
-    const existing = localStorage.getItem(DISTINCT_ID_KEY);
-    if (existing) {
-      cachedDistinctId = existing;
-      return existing;
-    }
-  } catch {
-    // Fall through to ephemeral ID when storage is unavailable.
-  }
-  const fresh = randomUuid();
-  cachedDistinctId = fresh;
-  try {
-    localStorage.setItem(DISTINCT_ID_KEY, fresh);
-  } catch {
-    // Ignore quota/storage failures.
-  }
-  return fresh;
-}
-
-/** Clears the stored anonymous analytics identifier and rotates the session ID on Reset Progress. */
+/** Clears the stored anonymous PostHog identity on Settings -> Reset Progress. */
 export function resetAnalyticsIdentity(): void {
-  cachedDistinctId = null;
-  sessionId = randomUuid();
   try {
-    localStorage.removeItem(DISTINCT_ID_KEY);
-    localStorage.removeItem(LEGACY_DISTINCT_ID_KEY);
-  } catch {
-    // Ignore storage errors.
-  }
-}
-
-/** Fires a single anonymous product-analytics event when `VITE_POSTHOG_KEY` is configured. */
-export function trackEvent(event: string, props: AnalyticsProps = {}): void {
-  if (!analyticsConfigured || typeof fetch !== 'function') return;
-  try {
-    const cleaned: Record<string, string | number | boolean | null> = {};
-    for (const [key, value] of Object.entries(props)) {
-      if (value !== undefined) cleaned[key] = value;
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(DISTINCT_ID_KEY);
+      localStorage.removeItem(LEGACY_STORAGE_PREFIX && LEGACY_DISTINCT_ID_KEY);
     }
-    const payload = {
-      api_key: POSTHOG_KEY,
-      event,
-      distinct_id: getDistinctId(),
-      timestamp: new Date().toISOString(),
-      properties: {
-        ...cleaned,
-        $lib: 'midwest-lite',
-        $session_id: sessionId,
-        $ip: null,
+    if (initialized) {
+      posthog.reset(true);
+      posthog.register({
         app_version: APP_VERSION,
         edition: DEFAULT_STATE_CODE,
         platform: Capacitor.getPlatform(),
         native: Capacitor.isNativePlatform(),
-      },
-    };
-    void fetch(`${POSTHOG_HOST}/capture/`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      keepalive: true,
-    }).catch(() => undefined);
+      });
+    }
+  } catch {
+    // Ignore storage/telemetry errors.
+  }
+}
+
+/** Fires an anonymous PostHog event when `VITE_POSTHOG_KEY` is configured (no-ops otherwise). */
+export function trackEvent(event: string, props: AnalyticsProps = {}): void {
+  if (!analyticsConfigured || typeof window === 'undefined') return;
+  try {
+    if (!initialized) initAnalytics();
+    if (!initialized) return;
+    const cleaned: Record<string, string | number | boolean | null> = {};
+    for (const [key, value] of Object.entries(props)) {
+      if (value !== undefined) cleaned[key] = value;
+    }
+    posthog.capture(event, cleaned);
   } catch {
     // Telemetry must never interrupt gameplay.
   }
+}
+
+/* ---------- Required Product Analytics Event Helpers ---------- */
+
+export function trackAppOpened(props: AnalyticsProps = {}): void {
+  trackEvent('app_opened', props);
+}
+
+export function trackLevelStarted(params: {
+  level_key: string;
+  mode: TrackedLevelMode;
+  difficulty: string;
+}): void {
+  trackEvent('level_started', params);
+}
+
+export function trackLevelCompleted(params: {
+  level_key: string;
+  mode: TrackedLevelMode;
+  stars: 2 | 3;
+  used_booster: boolean;
+  elapsed_ms: number;
+}): void {
+  trackEvent('level_completed', params);
+}
+
+export function trackLevelFailed(params: {
+  level_key: string;
+  mode: TrackedLevelMode;
+  tiles_remaining: number;
+}): void {
+  trackEvent('level_failed', params);
+}
+
+export function trackAdCompleted(placement: TrackedAdPlacement): void {
+  trackEvent('ad_completed', { placement });
+}
+
+export function trackDailyRewardClaimed(params: {
+  step: number;
+  kind: string;
+  amount: number;
+  via_ad: boolean;
+}): void {
+  trackEvent('daily_reward_claimed', params);
+}
+
+export function trackDailyPuzzleCompleted(params: {
+  date_ct: string;
+  stars: 2 | 3;
+  streak: number;
+  elapsed_ms: number;
+  is_replay: boolean;
+}): void {
+  trackEvent('daily_puzzle_completed', params);
+}
+
+export function trackPhotoSubmitted(params: { state: string; county: string }): void {
+  trackEvent('photo_submitted', params);
+}
+
+export function trackSupporterPassViewed(surface: 'shop' | 'post_interstitial' | 'settings' = 'shop'): void {
+  trackEvent('supporter_pass_viewed', { surface });
+}
+
+export function trackSupporterPassPurchased(plan: TrackedPassPlan): void {
+  trackEvent('supporter_pass_purchased', { plan });
 }

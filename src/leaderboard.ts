@@ -30,21 +30,37 @@ import {
 } from './xp';
 
 export interface SelfFundedPrize {
+  amountLabel: string;
+  arvUsd: number;
   title: string;
   prizeDescription: string;
   resetDate: string;
 }
 
 /** Edit this to change the prize text shown on the Ranks tab and in the Official Rules while sponsors are off. */
-export const SELF_FUNDED_PRIZES: Record<'month' | 'year', SelfFundedPrize> = {
+export const SELF_FUNDED_PRIZES: Record<LeaderboardPeriod, SelfFundedPrize> = {
+  week: {
+    amountLabel: '$50',
+    arvUsd: 50,
+    title: '$50 Weekly Cash Prize',
+    prizeDescription:
+      'Self-funded while we welcome local sponsors: the #1 eligible player of the week on the Iowa 18+ Prize Board wins $50 cash (4-week winner cooldown applies).',
+    resetDate: 'Resets Monday 12:00 AM (CT)',
+  },
   month: {
-    title: 'Iowa Gift Box',
-    prizeDescription: 'The #1 eligible player on the Iowa 18+ Prize Board wins a box of Iowa-made treats and goodies.',
+    amountLabel: '$100',
+    arvUsd: 100,
+    title: '$100 Monthly Cash Prize',
+    prizeDescription:
+      'Self-funded while we welcome local sponsors: the #1 eligible player of the month on the Iowa 18+ Prize Board wins $100 cash (60-day winner cooldown applies).',
     resetDate: 'Resets the 1st of every month (CT)',
   },
   year: {
-    title: 'Grand Prize Iowa Getaway Package',
-    prizeDescription: 'The #1 eligible player of the year wins our End-of-Year Grand Prize Iowa getaway package.',
+    amountLabel: '$1,000',
+    arvUsd: 1000,
+    title: '$1,000 Yearly Grand Prize',
+    prizeDescription:
+      'Self-funded while we welcome local sponsors: the #1 eligible player of the year on the Iowa 18+ Prize Board wins our $1,000 End-of-Year Cash Grand Prize.',
     resetDate: 'Resets January 1 (CT)',
   },
 };
@@ -75,8 +91,12 @@ export interface LeaderboardEntry {
   prizeEligible: boolean;
   countedXp: number;
   threeStarClears: number;
+  cleanDailyCount: number;
+  cleanDailyTotalMs: number;
   playDays: number;
   reachedAt: string;
+  hasSupporterPass?: boolean;
+  prizeCooldownUntil?: string | null;
   isMe?: boolean;
 }
 
@@ -177,6 +197,7 @@ export interface LeaderboardService {
     progress: Progress,
   ): Promise<LeaderboardProfile>;
   syncPendingXp(progress: Progress): Promise<Progress>;
+  syncSupporterPass?(active: boolean, progress: Progress): Promise<void>;
   recordBannerMetric(sponsorshipId: string, kind: 'impression' | 'tap'): Promise<void>;
   listMyAwards(progress: Progress): Promise<PrizeAward[]>;
   submitPrizeClaim(input: PrizeClaimInput): Promise<PrizeAward>;
@@ -304,16 +325,24 @@ export class LocalMockLeaderboardAdapter implements LeaderboardService {
 
     const rawEntries: Omit<LeaderboardEntry, 'rank'>[] = MOCK_NEIGHBORS.filter(
       (n) => scope !== 'prize' || n.eligible,
-    ).map((n, index) => ({
-      playerId: n.id,
-      handle: n.handle,
-      homeCounty: n.county,
-      prizeEligible: n.eligible,
-      countedXp: period === 'week' ? n.weekBase : period === 'month' ? n.monthBase : n.yearBase,
-      threeStarClears: period === 'week' ? n.stars : period === 'month' ? n.stars * 3 : n.stars * 10,
-      playDays: period === 'week' ? n.days : period === 'month' ? n.days * 4 : n.days * 16,
-      reachedAt: new Date(Date.now() - (index + 2) * 3_600_000).toISOString(),
-    }));
+    ).map((n, index) => {
+      const cleanDailyCount = period === 'week' ? Math.min(7, n.days) : period === 'month' ? n.days * 3 : n.days * 12;
+      const avgMs = 24_500 + index * 1_650;
+      return {
+        playerId: n.id,
+        handle: n.handle,
+        homeCounty: n.county,
+        prizeEligible: n.eligible,
+        countedXp: period === 'week' ? n.weekBase : period === 'month' ? n.monthBase : n.yearBase,
+        threeStarClears: period === 'week' ? n.stars : period === 'month' ? n.stars * 3 : n.stars * 10,
+        cleanDailyCount,
+        cleanDailyTotalMs: cleanDailyCount * avgMs,
+        playDays: period === 'week' ? n.days : period === 'month' ? n.days * 4 : n.days * 16,
+        reachedAt: new Date(Date.now() - (index + 2) * 3_600_000).toISOString(),
+        hasSupporterPass: index === 0 || index === 3,
+        prizeCooldownUntil: null,
+      };
+    });
 
     if (profile && (scope !== 'prize' || profile.prizeEligibleIowa18)) {
       rawEntries.push({
@@ -323,8 +352,12 @@ export class LocalMockLeaderboardAdapter implements LeaderboardService {
         prizeEligible: profile.prizeEligibleIowa18,
         countedXp: tally.countedXp,
         threeStarClears: tally.threeStarClears,
+        cleanDailyCount: tally.cleanDailyCount,
+        cleanDailyTotalMs: tally.cleanDailyTotalMs,
         playDays: tally.playDays.length,
         reachedAt: tally.reachedAt,
+        hasSupporterPass: settled.hasSupporterPass,
+        prizeCooldownUntil: null,
         isMe: true,
       });
     }
@@ -379,6 +412,10 @@ export class LocalMockLeaderboardAdapter implements LeaderboardService {
   async syncPendingXp(progress: Progress): Promise<Progress> {
     // Offline mode keeps pending events ready for Supabase if connected later.
     return settleXpPeriods(progress);
+  }
+
+  async syncSupporterPass(): Promise<void> {
+    boardCache.clear();
   }
 
   async recordBannerMetric(prizeId: string, kind: 'impression' | 'tap'): Promise<void> {
@@ -483,6 +520,7 @@ class EmptyLeaderboardAdapter implements LeaderboardService {
   async syncPendingXp(progress: Progress): Promise<Progress> {
     return settleXpPeriods(progress);
   }
+  async syncSupporterPass(): Promise<void> {}
   async recordBannerMetric(): Promise<void> {}
   async listMyAwards(): Promise<PrizeAward[]> {
     return [];
@@ -534,6 +572,7 @@ export class SupabaseLeaderboardAdapter implements LeaderboardService {
         p_home_county: input.homeCounty || 'Outside Iowa',
         p_age_13: input.age13Confirmed,
         p_prize_eligible: input.prizeEligibleIowa18,
+        p_has_supporter_pass: progress.hasSupporterPass,
       }),
     );
     if (error) throw new Error(error.message);
@@ -580,8 +619,20 @@ export class SupabaseLeaderboardAdapter implements LeaderboardService {
     }
   }
 
+  async syncSupporterPass(active: boolean, progress: Progress): Promise<void> {
+    if (!progress.leaderboardProfile) return;
+    try {
+      await this.ensureAnonymousSession();
+      const supabase = await getSupabase();
+      await withTimeout(supabase.rpc('set_my_supporter_pass', { p_active: Boolean(active) }), 8_000);
+      boardCache.clear();
+    } catch {
+      // Non-fatal offline/network error.
+    }
+  }
+
   async fetchBoard(period: LeaderboardPeriod, scope: LeaderboardScope, progress: Progress): Promise<LeaderboardSnapshot> {
-    const cacheKey = `${period}:${scope}:${progress.leaderboardProfile?.handle ?? 'anon'}`;
+    const cacheKey = `${period}:${scope}:${progress.leaderboardProfile?.handle ?? 'anon'}:${progress.hasSupporterPass ? '1' : '0'}`;
     const cached = boardCache.get(cacheKey);
     if (cached && Date.now() - cached.at < BOARD_CACHE_TTL_MS) return cached.data;
 
@@ -607,8 +658,14 @@ export class SupabaseLeaderboardAdapter implements LeaderboardService {
         prizeEligible: Boolean(r.prize_eligible),
         countedXp: Number(r.counted_xp),
         threeStarClears: Number(r.three_star_clears ?? 0),
+        cleanDailyCount: Number(r.clean_daily_count ?? 0),
+        cleanDailyTotalMs: Number(r.clean_daily_total_ms ?? 0),
         playDays: Number(r.play_days ?? 1),
         reachedAt: String(r.reached_at ?? ''),
+        hasSupporterPass: isMe
+          ? Boolean(r.has_supporter_pass ?? progress.hasSupporterPass)
+          : Boolean(r.has_supporter_pass),
+        prizeCooldownUntil: typeof r.prize_cooldown_until === 'string' ? r.prize_cooldown_until : null,
         isMe,
       });
       const meId = raw.me ? String(raw.me.player_id) : progress.leaderboardProfile?.playerId;

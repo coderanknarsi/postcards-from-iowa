@@ -128,6 +128,13 @@
   max-height: 100dvh;
 }
 
+@media (min-width: 480px) {
+  .phone-home:has(.tab-ranks) {
+    height: calc(100dvh - 36px);
+    max-height: calc(100dvh - 36px);
+  }
+}
+
 .home-screen.tab-ranks {
   height: 100%;
   min-height: 0;
@@ -135,14 +142,24 @@
 }
 
 .home-screen.tab-ranks .tab-body {
+  flex: 1;
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+}
+
+.home-screen.tab-ranks .tab-body::-webkit-scrollbar {
+  display: none;
 }
 
 .ranks-tab {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
+  flex: 1 0 auto;
+  min-height: auto;
+  overflow: visible;
+  padding-bottom: 16px;
 }
 
 .ranks-tab .seg-row {
@@ -150,12 +167,15 @@
 }
 
 .ranks-tab .seg-row.seg-three {
+  margin: 0 12px 6px;
   grid-template-columns: repeat(3, 1fr);
 }
 
 .ranks-tab .seg-row.seg-three button {
-  height: 38px;
-  font-size: 16px;
+  height: 40px;
+  padding: 2px 4px;
+  font-size: 13px;
+  line-height: 1.15;
 }
 
 .ranks-tab .seg-row.seg-two {
@@ -262,12 +282,50 @@
   background: linear-gradient(90deg, #3cb4f2, #7ce65c);
 }
 
+.ranks-prize-strip {
+  width: 100%;
+  max-width: 340px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.ranks-prize-pill {
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  padding: 8px 6px;
+  border-radius: 14px;
+  color: #24346b;
+  background: linear-gradient(180deg, #fffaf0, #f9e4b7);
+  box-shadow: 0 0 0 2px #f2b84b, 0 3px 0 #b87c14;
+}
+
+.ranks-prize-pill.is-grand {
+  color: #4a2600;
+  background: linear-gradient(180deg, #fff6bd, #ffd24c);
+  box-shadow: 0 0 0 2px #ffdf73, 0 3px 0 #b8700c;
+}
+
+.ranks-prize-pill b {
+  font-size: 18px;
+  line-height: 1.1;
+}
+
+.ranks-prize-pill span {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  opacity: 0.88;
+}
+
 .ranks-locked-sub {
-  max-width: 290px;
+  max-width: 310px;
   font-size: 13.5px;
   font-weight: 600;
   line-height: 1.35;
-  color: rgba(255, 255, 255, 0.88);
+  color: rgba(255, 255, 255, 0.9);
 }
 
 .ranks-rules-pill {
@@ -492,13 +550,13 @@
 
 /* Standings Rows */
 .board-list {
-  flex: 1;
-  min-height: 150px;
+  flex: none;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 0 12px 10px;
-  overflow-y: auto;
+  overflow: visible;
 }
 
 .board-empty {
@@ -605,8 +663,11 @@
 }
 
 .me-row-live {
+  position: sticky;
+  bottom: 8px;
+  z-index: 4;
   grid-template-columns: 44px 44px 1fr auto;
-  margin-bottom: 18px;
+  margin-bottom: 8px;
   padding: 6px 12px 6px 8px;
 }
 
@@ -1077,6 +1138,38 @@
   display: grid;
   gap: 2px;
   font-size: 12.5px;
+}
+
+.supporter-drop-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 5px;
+  vertical-align: -2px;
+  filter: drop-shadow(0 1px 1px rgba(15, 78, 140, 0.35));
+}
+
+.me-handle-line {
+  display: inline-flex;
+  align-items: center;
+}
+
+.cooldown-pill {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  color: #6b4e1e;
+  background: #f8e5bd;
+  vertical-align: 1px;
+}
+
+.self-prize-banner[data-period='week'] {
+  background: linear-gradient(180deg, #eef8ff 0%, #dceeff 100%);
+  border-color: #9dc8ee;
 }
 
 .paa-actions {

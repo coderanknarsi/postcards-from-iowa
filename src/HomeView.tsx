@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type MutableRefObject, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -38,18 +38,31 @@ import {
   EDITION_NAME,
   ENABLE_REAL_MONEY_PURCHASES,
   ENABLE_SPONSORS,
+  ENABLE_SUPPORTER_PASS,
   MIDWEST_STATES,
   PRIVACY_POLICY_URL,
   TERMS_URL,
 } from './brand';
+import { trackSupporterPassViewed } from './analytics';
+import {
+  getPassOfferings,
+  manageSubscriptionsHint,
+  purchasePass,
+  restorePurchases,
+  setDevMockSupporterPass,
+  storeLabel,
+  type PassOfferings,
+  type SupporterPassPlan,
+} from './billing';
 import { Logo } from './Logo';
 import { formatDay, type FeaturedPuzzle } from './featured';
 import { DieselPill, useNow } from './diesel';
 import { BOOSTER_ICONS, BOOSTERS, type BoosterId } from './boosters';
+import { DailyRewardsButton, DailyRewardsModal } from './DailyRewardsModal';
 import { OffersModal, OurIowaSponsorsPanel } from './OffersModal';
 import { PopCan } from './PopCan';
 import { NeighborInviteCard } from './NeighborInviteCard';
-import { LEADERBOARD_UNLOCK, OfficialRulesModal, RanksTab } from './RanksTab';
+import { LEADERBOARD_UNLOCK, OfficialRulesModal, RanksTab, SupporterWaterDropBadge } from './RanksTab';
 import {
   buildLandmarkShareText,
   buildNeighborSnapshotShareText,
@@ -71,6 +84,8 @@ import {
   chapterStars,
   currentLevelId,
   DAILY_BONUS_COINS,
+  hasFreeDailyReward,
+  hasUnclaimedDailyReward,
   levelById,
   levelStars,
   POSTCARD_LEVELS,
@@ -83,6 +98,8 @@ import {
 } from './progress';
 
 export type Tab = 'shop' | 'ranks' | 'home' | 'postcards';
+
+export const WELCOME_INTRO_FEATURE = 'welcome-intro';
 
 /* ---------- shared bits ---------- */
 
@@ -310,6 +327,7 @@ function HomeTab({
   progress,
   onPlay,
   onPlayDaily,
+  onOpenDailyRewards,
   onOpenPostcards,
   onOpenRanks,
   onTap,
@@ -320,6 +338,7 @@ function HomeTab({
   progress: Progress;
   onPlay: () => void;
   onPlayDaily: () => void;
+  onOpenDailyRewards: () => void;
   onOpenPostcards: () => void;
   onOpenRanks: () => void;
   onTap: () => void;
@@ -348,6 +367,13 @@ function HomeTab({
 
   const today = todayDateKey();
   const dailyDone = progress.lastDailyDate === today;
+  const todayBestCleanMs = progress.bestCleanDailyMs[today];
+  const todayBestLabel =
+    todayBestCleanMs !== undefined
+      ? todayBestCleanMs < 60_000
+        ? `${Math.max(0.1, todayBestCleanMs / 1000).toFixed(1)}s`
+        : `${Math.floor(todayBestCleanMs / 60_000)}:${((todayBestCleanMs % 60_000) / 1000).toFixed(1).padStart(4, '0')}`
+      : null;
   const now = useNow(15_000);
   const sponsorBundle = useLiveSponsors();
   const weeklyPresenter = ENABLE_SPONSORS ? resolvePrizePresenter(sponsorBundle, 'week', now) : null;
@@ -410,7 +436,7 @@ function HomeTab({
       <button
         className={`daily-stop ${dailyDone ? 'is-done' : ''} ${featuredToday ? 'is-featured' : ''}`}
         onClick={onPlayDaily}
-        aria-label={`Daily Puzzle${sponsoredDaily ? ` (Sponsored by ${sponsoredDaily})` : featuredToday ? `: a neighbor's photo, ${featuredToday.title}` : ''}${dailyDone ? ', completed today' : `, earn +${DAILY_BONUS_COINS} bonus coins`}. Streak: ${progress.dailyStreak} days.`}
+        aria-label={`Daily Puzzle${sponsoredDaily ? ` (Sponsored by ${sponsoredDaily})` : featuredToday ? `: a neighbor's photo, ${featuredToday.title}` : ''}${dailyDone ? ', completed today — tap to replay for a faster clean 3-star time (0 Pop Cans)' : `, earn +${DAILY_BONUS_COINS} bonus coins`}. Streak: ${progress.dailyStreak} days.`}
       >
         <span className="daily-stop-emblem">
           <DailyRibbonBadge done={dailyDone} featured={Boolean(featuredToday)} />
@@ -425,8 +451,26 @@ function HomeTab({
             <Star size={10} fill="currentColor" />
           </span>
         )}
-        <span className="daily-stop-label">{sponsoredDaily ? 'Sponsored Daily' : 'Daily Puzzle'}</span>
+        <span className="daily-stop-label">
+          {sponsoredDaily
+            ? 'Sponsored Daily'
+            : dailyDone
+              ? todayBestLabel
+                ? `Daily · ⏱ ${todayBestLabel}`
+                : 'Daily · Replay Time'
+              : 'Daily Puzzle'}
+        </span>
       </button>
+
+      <DailyRewardsButton
+        hasUnclaimed={hasUnclaimedDailyReward(progress, now)}
+        hasFree={hasFreeDailyReward(progress, now)}
+        hasSponsorAbove={Boolean(weeklyPresenter)}
+        onClick={() => {
+          onTap();
+          onOpenDailyRewards();
+        }}
+      />
 
       {ENABLE_SPONSORS && (
         <SponsorLockup
@@ -509,12 +553,193 @@ const SHOP_ITEMS = [
   { id: 'wagon', name: 'Wagon of Coins', detail: '5,000 coins', price: '$4.99', badge: 'Best value' },
 ];
 
+export function CleanWaterPassCard({
+  hasSupporterPass,
+  surface,
+  onActivated,
+}: {
+  hasSupporterPass: boolean;
+  surface: 'shop' | 'post_interstitial';
+  onActivated?: () => void;
+}) {
+  const [offerings, setOfferings] = useState<PassOfferings>({
+    monthly: {
+      plan: 'monthly',
+      productId: 'clean_water_pass_monthly',
+      title: 'Monthly Supporter',
+      priceString: '$3.99',
+      periodLabel: '/ month',
+      available: true,
+    },
+    yearly: {
+      plan: 'yearly',
+      productId: 'clean_water_pass_yearly',
+      title: 'Annual Supporter',
+      priceString: '$29.99',
+      periodLabel: '/ year',
+      savingsBadge: 'Save 37%',
+      available: true,
+    },
+    isLiveStore: false,
+    isDevMock: false,
+  });
+  const [busyPlan, setBusyPlan] = useState<SupporterPassPlan | 'restore' | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    trackSupporterPassViewed(surface);
+    let cancelled = false;
+    void getPassOfferings().then((next) => {
+      if (!cancelled) setOfferings(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [surface]);
+
+  const { monthly, yearly } = offerings;
+
+  const handlePurchase = async (plan: SupporterPassPlan) => {
+    setBusyPlan(plan);
+    setStatusMsg(null);
+    try {
+      const res = await purchasePass(plan);
+      if (res.status === 'purchased' && res.active) {
+        setStatusMsg('Thank you for supporting Iowa clean water! Forced ads are now off.');
+        onActivated?.();
+      } else if (res.status !== 'cancelled' && res.message) {
+        setStatusMsg(res.message);
+      }
+    } finally {
+      setBusyPlan(null);
+    }
+  };
+
+  const handleRestore = async () => {
+    setBusyPlan('restore');
+    setStatusMsg(null);
+    try {
+      const res = await restorePurchases();
+      if (res.status === 'restored' && res.active) {
+        setStatusMsg('Iowa Clean Water Pass restored! Forced ads are off.');
+        onActivated?.();
+      } else if (res.status === 'none_found') {
+        setStatusMsg(`No active Iowa Clean Water Pass found on this ${storeLabel()} account.`);
+      } else if (res.message) {
+        setStatusMsg(res.message);
+      }
+    } finally {
+      setBusyPlan(null);
+    }
+  };
+
+  return (
+    <section className="clean-water-card" aria-label="Iowa Clean Water Pass">
+      <div className="clean-water-head">
+        <span className="clean-water-eyebrow">
+          <SupporterWaterDropBadge size={14} /> Supporter Pass
+        </span>
+        {hasSupporterPass && <span className="clean-water-active-pill">Active ✓</span>}
+      </div>
+      <h3 className="clean-water-title">Iowa Clean Water Pass</h3>
+      <p className="clean-water-pledge">
+        Skip forced ads while giving back: <b>15% of net supporter proceeds go toward Iowa clean water initiatives.</b>
+      </p>
+
+      <ul className="clean-water-perks">
+        <li>
+          <Check size={14} strokeWidth={3} />
+          <span>
+            <b>No Banner or Interstitial Ads</b> — smooth uninterrupted road trip (optional reward ads stay available)
+          </span>
+        </li>
+        <li>
+          <Check size={14} strokeWidth={3} />
+          <span>
+            <b>Clean Water Supporter Badge</b> <SupporterWaterDropBadge size={12} /> next to your handle on the Ranks
+            board
+          </span>
+        </li>
+        <li>
+          <Check size={14} strokeWidth={3} />
+          <span>
+            <b>100% Fair Play</b> — zero Pop Cans, coins, boosters, diesel, or speed advantages
+          </span>
+        </li>
+      </ul>
+
+      {hasSupporterPass ? (
+        <div className="clean-water-owned">
+          <SupporterWaterDropBadge size={16} />
+          <span>Your Clean Water Pass is active — bottom banner &amp; between-level ads are permanently off while subscribed.</span>
+        </div>
+      ) : (
+        <div className="clean-water-plans">
+          <button
+            type="button"
+            className="clean-water-plan-btn"
+            disabled={busyPlan !== null}
+            onClick={() => void handlePurchase('monthly')}
+          >
+            <span className="cw-plan-name">Monthly</span>
+            <b className="cw-plan-price">
+              {busyPlan === 'monthly' ? 'Opening…' : `${monthly.priceString}/mo`}
+            </b>
+          </button>
+          <button
+            type="button"
+            className="clean-water-plan-btn is-yearly"
+            disabled={busyPlan !== null}
+            onClick={() => void handlePurchase('yearly')}
+          >
+            <span className="cw-save-pill">{yearly.savingsBadge ?? 'Save 37%'}</span>
+            <span className="cw-plan-name">Yearly</span>
+            <b className="cw-plan-price">
+              {busyPlan === 'yearly' ? 'Opening…' : `${yearly.priceString}/yr`}
+            </b>
+          </button>
+        </div>
+      )}
+
+      {statusMsg && (
+        <p className="clean-water-status" role="status">
+          {statusMsg}
+        </p>
+      )}
+
+      <div className="clean-water-foot">
+        <p className="clean-water-legal">
+          Auto-renews via {storeLabel()} until canceled anytime in {manageSubscriptionsHint()}. Making a purchase never
+          grants leaderboard Pop Cans or increases your chances of winning any prize.{' '}
+          <a href={TERMS_URL} target="_blank" rel="noopener noreferrer">
+            Terms
+          </a>{' '}
+          ·{' '}
+          <a href={PRIVACY_POLICY_URL} target="_blank" rel="noopener noreferrer">
+            Privacy
+          </a>
+        </p>
+        <button
+          type="button"
+          className="clean-water-restore-btn"
+          disabled={busyPlan !== null}
+          onClick={() => void handleRestore()}
+        >
+          {busyPlan === 'restore' ? 'Checking…' : 'Restore Purchases'}
+        </button>
+      </div>
+    </section>
+  );
+}
+
 function ShopTab({
   progress,
   onBuyBooster,
+  onSupporterPassChange,
 }: {
   progress: Progress;
   onBuyBooster: (id: BoosterId) => void;
+  onSupporterPassChange?: (active: boolean) => void;
 }) {
   const coins = progress.coins;
   const [notice, setNotice] = useState(false);
@@ -526,6 +751,13 @@ function ShopTab({
         <CoinPill coins={coins} />
       </div>
       <div className="shop-list">
+        {ENABLE_SUPPORTER_PASS && (
+          <CleanWaterPassCard
+            hasSupporterPass={progress.hasSupporterPass}
+            surface="shop"
+            onActivated={() => onSupporterPassChange?.(true)}
+          />
+        )}
         <h3 className="shop-section">Boosters</h3>
         {BOOSTERS.map((booster) => {
           const Icon = BOOSTER_ICONS[booster.id];
@@ -610,7 +842,7 @@ function ShopTab({
       </div>
       {notice && (
         <div className="toast" role="status" onClick={() => setNotice(false)}>
-          In-app purchases open when Google Play Billing is active after launch.
+          In-app purchases open when {storeLabel()} billing is active after launch.
         </div>
       )}
     </div>
@@ -1147,33 +1379,107 @@ function MidwestRackModal({
   );
 }
 
+function WelcomeIntro({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+      <div className="settings-sheet welcome-sheet">
+        <div className="settings-head">
+          <h2 id="welcome-title">Welcome, neighbor!</h2>
+          <button type="button" className="sheet-close" onClick={onClose} aria-label="Skip introduction">
+            <X size={18} />
+          </button>
+        </div>
+        <p className="welcome-lead">A little road trip with a bigger purpose.</p>
+        <div className="welcome-stories">
+          <section>
+            <span className="welcome-icon water"><SupporterWaterDropBadge size={24} /></span>
+            <div>
+              <h3>Play for clean water</h3>
+              <p>Our optional Iowa Clean Water Pass supports the mission: 15% of net supporter proceeds go toward Iowa clean water initiatives. It is not required to play.</p>
+            </div>
+          </section>
+          <section>
+            <span className="welcome-icon ranks"><Trophy size={23} /></span>
+            <div>
+              <h3>Climb the leaderboard</h3>
+              <p>Earn Pop Cans by playing puzzles. Reach Level {LEADERBOARD_UNLOCK} to unlock the Prize Board and choose whether to join.</p>
+            </div>
+          </section>
+          <section>
+            <span className="welcome-icon prizes"><Sparkles size={23} /></span>
+            <div>
+              <h3>Contests &amp; cash prizes</h3>
+              <p>
+                Compete for self-funded cash prizes—<b>$50 Weekly</b>, <b>$100 Monthly</b>, and a{' '}
+                <b>$1,000 Yearly Grand Prize</b>—until local sponsors join! Subject to Iowa 18+ eligibility &amp;
+                official rules. No purchase necessary, and purchases never improve your rank.
+              </p>
+            </div>
+          </section>
+        </div>
+        <button type="button" className="chunky chunky-green welcome-start" onClick={onClose} autoFocus>
+          Let&apos;s play!
+        </button>
+        <p className="welcome-revisit">Find this introduction again in Settings.</p>
+      </div>
+    </div>
+  );
+}
+
 export type SettingsSubpanel = 'main' | 'privacy' | 'credits' | 'sponsors' | 'reset';
 
 function SettingsModal({
   settings,
+  hasSupporterPass,
   sponsorBundle,
   panel,
   onPanelChange,
   onChange,
+  onSupporterPassChange,
   onReset,
   onClose,
   onOpenRules,
   onOpenEditions,
   onOpenOffers,
+  onOpenWelcome,
 }: {
   settings: Settings;
+  hasSupporterPass: boolean;
   sponsorBundle: LiveSponsorBundle;
   panel: SettingsSubpanel;
   onPanelChange: (panel: SettingsSubpanel) => void;
   onChange: (settings: Settings) => void;
+  onSupporterPassChange?: (active: boolean) => void;
   onReset: () => void;
   onClose: () => void;
   onOpenRules: () => void;
   onOpenEditions: () => void;
   onOpenOffers: () => void;
+  onOpenWelcome: () => void;
 }) {
   const inquiryHref = sponsorInquiryHref();
   const isExternalInquiry = /^https:\/\//i.test(inquiryHref);
+  const [restoring, setRestoring] = useState(false);
+  const [restoreNote, setRestoreNote] = useState<string | null>(null);
+
+  const handleRestore = async () => {
+    setRestoring(true);
+    setRestoreNote(null);
+    try {
+      const res = await restorePurchases();
+      if (res.status === 'restored' && res.active) {
+        onSupporterPassChange?.(true);
+        setRestoreNote('Iowa Clean Water Pass restored — forced ads are off.');
+      } else if (res.status === 'none_found') {
+        onSupporterPassChange?.(false);
+        setRestoreNote('No active Iowa Clean Water Pass found on this account.');
+      } else {
+        setRestoreNote(res.message ?? 'Could not restore purchases right now.');
+      }
+    } finally {
+      setRestoring(false);
+    }
+  };
 
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="settings-title">
@@ -1217,6 +1523,15 @@ function SettingsModal({
             </div>
             <div className="sheet-actions">
               <button
+                className="chunky chunky-blue"
+                onClick={() => {
+                  onClose();
+                  onOpenWelcome();
+                }}
+              >
+                <Sparkles size={18} /> Welcome &amp; Our Mission
+              </button>
+              <button
                 className="chunky chunky-green"
                 onClick={() => {
                   onClose();
@@ -1256,10 +1571,37 @@ function SettingsModal({
               <button className="chunky chunky-green" onClick={() => onPanelChange('privacy')}>
                 <ShieldCheck size={18} /> Privacy Policy
               </button>
+              {ENABLE_SUPPORTER_PASS && (
+                <button
+                  className="chunky chunky-blue"
+                  disabled={restoring}
+                  onClick={() => void handleRestore()}
+                >
+                  <SupporterWaterDropBadge size={15} /> {restoring ? 'Restoring…' : 'Restore Purchases'}
+                </button>
+              )}
+              {import.meta.env.DEV && (
+                <button
+                  className="chunky chunky-blue"
+                  onClick={() => {
+                    const next = !hasSupporterPass;
+                    setDevMockSupporterPass(next);
+                    onSupporterPassChange?.(next);
+                    setRestoreNote(`Dev Mock: Clean Water Pass ${next ? 'ACTIVE' : 'OFF'}`);
+                  }}
+                >
+                  <SupporterWaterDropBadge size={15} /> Dev: Clean Water Pass ({hasSupporterPass ? 'ON' : 'OFF'})
+                </button>
+              )}
               <button className="chunky chunky-orange" onClick={() => onPanelChange('reset')}>
                 <RotateCcw size={18} /> Reset Progress
               </button>
             </div>
+            {restoreNote && (
+              <p className="settings-restore-note" role="status">
+                {restoreNote}
+              </p>
+            )}
             <Logo className="settings-logo" />
             <p className="settings-version">
               {APP_NAME} · {EDITION_NAME} · v{APP_VERSION}
@@ -1300,11 +1642,10 @@ function SettingsModal({
               the game with your credit. Ask us anytime to remove a photo or leaderboard profile.
             </p>
             <p>
-              The Google Play version shows ads through Google AdMob and asks for your consent where required. Direct
-              Iowa sponsor signs (Home prize card, Prize Board, Victory footer, Fuel Stop, and County Postcard stamps)
-              record aggregate view, tap, and salted daily unique-reach counts only, without personal tracking or
-              cross-app profiling. If you claim an optional in-store Neighbor Perk, your anonymous player ID and
-              assigned single-use coupon code are stored to prevent duplicate claims.
+              The {storeLabel()} version shows ads through Google AdMob (asking consent where required), processes
+              optional Iowa Clean Water Pass subscriptions through {storeLabel()} billing and RevenueCat, and collects
+              anonymous gameplay diagnostics (level clears, ad completions, and app opens) via PostHog without selling
+              personal data.
             </p>
             <p>
               <b>Full Legal Documents:</b>{' '}
@@ -1409,6 +1750,12 @@ export function HomeScreen({
   onProfileSaved,
   onVoteNextState,
   onRedeemInviteCode,
+  onSupporterPassChange,
+  onWelcomeDismiss,
+  dailyClaiming,
+  lastDailyBooster,
+  onClaimDailyReward,
+  onDailyRewardsShown,
   backActionRef,
 }: {
   progress: Progress;
@@ -1439,10 +1786,21 @@ export function HomeScreen({
   onVoteNextState?: (stateCode: string | null) => void;
   /** Links a neighbor's invite code (+75 Coins unlocked once Level 3 is cleared). */
   onRedeemInviteCode?: (rawCode: string) => { ok: boolean; error?: string; unlockedCoins: number };
+  /** Updates local & synced Clean Water Pass supporter entitlement state. */
+  onSupporterPassChange?: (active: boolean) => void;
+  onWelcomeDismiss: () => void;
+  /** Daily Rewards ladder claim state & callbacks. */
+  dailyClaiming?: boolean;
+  lastDailyBooster?: BoosterId | null;
+  onClaimDailyReward?: () => void;
+  onDailyRewardsShown?: () => void;
   /** Optional ref allowing Android hardware back button to dismiss open Home modals/tabs cleanly. */
   backActionRef?: MutableRefObject<(() => boolean) | null>;
 }) {
   const [tab, setTab] = useState<Tab>('home');
+  const hadSeenWelcomeOnMount = useRef(progress.seenFeatures.includes(WELCOME_INTRO_FEATURE));
+  const [welcomeOpen, setWelcomeOpen] = useState(() => !progress.seenFeatures.includes(WELCOME_INTRO_FEATURE));
+  const [dailyRewardsOpen, setDailyRewardsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsPanel, setSettingsPanel] = useState<SettingsSubpanel>('main');
   const [editionsOpen, setEditionsOpen] = useState(false);
@@ -1462,9 +1820,28 @@ export function HomeScreen({
     setTab(next);
   };
 
+  // Auto-open Daily Rewards once per Central Time day for returning players who already saw the Welcome Intro.
+  useEffect(() => {
+    if (tab !== 'home' || welcomeOpen || !hadSeenWelcomeOnMount.current) return;
+    const today = todayDateKey();
+    if (progress.dailyRewardsAutoShownDay === today) return;
+    if (!hasUnclaimedDailyReward(progress)) return;
+    setDailyRewardsOpen(true);
+    onDailyRewardsShown?.();
+  }, [tab, welcomeOpen, progress, onDailyRewardsShown]);
+
   useEffect(() => {
     if (!backActionRef) return undefined;
     backActionRef.current = () => {
+      if (welcomeOpen) {
+        setWelcomeOpen(false);
+        onWelcomeDismiss();
+        return true;
+      }
+      if (dailyRewardsOpen) {
+        setDailyRewardsOpen(false);
+        return true;
+      }
       if (sendCounty !== undefined) {
         setSendCounty(undefined);
         return true;
@@ -1506,7 +1883,7 @@ export function HomeScreen({
     return () => {
       backActionRef.current = null;
     };
-  }, [backActionRef, sendCounty, neighborModal, viewing, editionsOpen, rulesOpen, offersOpen, settingsOpen, settingsPanel, tab]);
+  }, [backActionRef, welcomeOpen, onWelcomeDismiss, dailyRewardsOpen, sendCounty, neighborModal, viewing, editionsOpen, rulesOpen, offersOpen, settingsOpen, settingsPanel, tab]);
 
   const openNeighborModal = () => {
     if (homePhotos.length === 0) return;
@@ -1548,6 +1925,10 @@ export function HomeScreen({
             progress={progress}
             onPlay={onPlay}
             onPlayDaily={onPlayDaily}
+            onOpenDailyRewards={() => {
+              setDailyRewardsOpen(true);
+              onDailyRewardsShown?.();
+            }}
             onOpenPostcards={() => go('postcards')}
             onOpenRanks={() => go('ranks')}
             onTap={onTap}
@@ -1556,7 +1937,13 @@ export function HomeScreen({
             onOpenNeighborPhoto={openNeighborModal}
           />
         )}
-        {tab === 'shop' && <ShopTab progress={progress} onBuyBooster={onBuyBooster} />}
+        {tab === 'shop' && (
+          <ShopTab
+            progress={progress}
+            onBuyBooster={onBuyBooster}
+            onSupporterPassChange={onSupporterPassChange}
+          />
+        )}
         {tab === 'ranks' && (
           <RanksTab
             progress={progress}
@@ -1604,10 +1991,12 @@ export function HomeScreen({
       {settingsOpen && (
         <SettingsModal
           settings={progress.settings}
+          hasSupporterPass={progress.hasSupporterPass}
           sponsorBundle={sponsorBundle}
           panel={settingsPanel}
           onPanelChange={setSettingsPanel}
           onChange={onSettingsChange}
+          onSupporterPassChange={onSupporterPassChange}
           onReset={onReset}
           onClose={() => {
             setSettingsPanel('main');
@@ -1616,6 +2005,24 @@ export function HomeScreen({
           onOpenRules={() => setRulesOpen(true)}
           onOpenEditions={() => setEditionsOpen(true)}
           onOpenOffers={() => setOffersOpen(true)}
+          onOpenWelcome={() => setWelcomeOpen(true)}
+        />
+      )}
+      {welcomeOpen && (
+        <WelcomeIntro
+          onClose={() => {
+            setWelcomeOpen(false);
+            onWelcomeDismiss();
+          }}
+        />
+      )}
+      {dailyRewardsOpen && (
+        <DailyRewardsModal
+          progress={progress}
+          claiming={Boolean(dailyClaiming)}
+          lastGrantedBooster={lastDailyBooster ?? null}
+          onClaim={() => onClaimDailyReward?.()}
+          onClose={() => setDailyRewardsOpen(false)}
         />
       )}
       {editionsOpen && (

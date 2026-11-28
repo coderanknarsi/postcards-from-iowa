@@ -20,6 +20,7 @@ import {
   Share2,
   Sparkles,
   Star,
+  Timer,
   Tractor,
   Tv,
   Wrench,
@@ -45,7 +46,7 @@ import {
 } from './game';
 import { Cube, cubeVars, GameBoard, HitchLinks, type Sprite } from './BoardRenderer';
 import { NeighborPostcardCard, PixelPostcard, PostcardPhoto, PostmarkStamp, photoUrl } from './Postcard';
-import { HomeScreen } from './HomeView';
+import { CleanWaterPassCard, HomeScreen, WELCOME_INTRO_FEATURE } from './HomeView';
 import { DieselCan, DieselSheet, dieselStatus } from './diesel';
 import { cachedFeatured, featuredKey, featuredLevel, loadFeatured, type FeaturedPuzzle } from './featured';
 import {
@@ -57,7 +58,18 @@ import {
   type RoadsideSnapshotMatch,
 } from './communityPhotos';
 import { deleteRemotePlayerData, leaderboardService } from './leaderboard';
-import { resetAnalyticsIdentity, trackEvent } from './analytics';
+import {
+  initAnalytics,
+  resetAnalyticsIdentity,
+  trackAppOpened,
+  trackDailyPuzzleCompleted,
+  trackDailyRewardClaimed,
+  trackEvent,
+  trackLevelCompleted,
+  trackLevelFailed,
+  trackLevelStarted,
+} from './analytics';
+import { checkSupporterPass, initBilling, onSupporterPassChange } from './billing';
 import { PopCan, PopCanRewardPill } from './PopCan';
 import { OfficialRulesModal } from './RanksTab';
 import { buildReplayProof } from './replayProof';
@@ -66,7 +78,11 @@ import {
   activeInviteCode,
   applyNeighborInviteCode,
   chapterOf,
+  claimNextDailyReward,
   clearProgress,
+  currentDailyRewardStep,
+  DAILY_REWARD_TIERS,
+  markDailyRewardsAutoShown,
   reconcileInviterReferrals,
   recordNextStateVote,
   countiesCompleted,
@@ -117,7 +133,7 @@ import {
 } from './progress';
 import { sfx } from './sfx';
 import {
-  isNativeAndroid,
+  isNativeMobile,
   preloadInterstitial,
   registerAdPresenter,
   registerInterstitialPresenter,
@@ -136,8 +152,10 @@ import {
   APP_NAME,
   ENABLE_GAMEPLAY_BANNER,
   ENABLE_SPONSORS,
+  ENABLE_SUPPORTER_PASS,
   INTERSTITIAL_EVERY_N_LEVELS,
   INTERSTITIAL_PREP_DELAY_MS,
+  STORAGE_PREFIX,
 } from './brand';
 import { consumeUrlInviteCode, syncNeighborReferrals } from './referrals';
 import {
@@ -207,7 +225,7 @@ function TestRewardedAd({ onDone }: { onDone: (result: RewardedResult) => void }
       <div className="test-ad-card">
         <span className="test-ad-tag">TEST AD</span>
         <Tv size={46} />
-        <p>A real video ad from Google AdMob will play here in the Android app.</p>
+        <p>A real video ad from Google AdMob will play here in the mobile app.</p>
         {left > 0 ? (
           <span className="test-ad-count">Reward in {left}s</span>
         ) : (
@@ -245,7 +263,7 @@ function TestInterstitialAd({
       <div className="test-ad-card">
         <span className="test-ad-tag">TEST INTERSTITIAL AD</span>
         <Tv size={46} />
-        <p>Automatic between-level Google AdMob interstitial plays here in the Android app.</p>
+        <p>Automatic between-level Google AdMob interstitial plays here in the mobile app.</p>
         {left > 0 ? (
           <span className="test-ad-count">Close available in {left}s…</span>
         ) : (
@@ -260,12 +278,131 @@ function TestInterstitialAd({
 
 interface WinSummary {
   breakdown: ScoreBreakdown;
+  /** Active foreground wall-clock clear time (ms) for this run. */
+  elapsedMs?: number;
+  /** Previous best clear time (seconds) for this level before this clear, if any. */
+  prevBestSeconds?: number;
+  /** Updated best clear time (seconds) for this level after this clear. */
+  bestTimeSeconds?: number;
+  /** True when this clear established or beat the player's personal best on this level. */
+  isNewBestTime?: boolean;
   /** True on the first clear that finishes every level in a county chapter. */
   countyJustCompleted?: boolean;
   /** Free booster found on a clean 3-star first-time clear. */
   bonusBooster?: BoosterId | null;
   /** Pop Cans (XP) earned on this clear (itemized lines + Prize Board daily cap state). */
   xpSummary?: XpGrantSummary;
+  /** Active foreground clear time (ms) when Daily Puzzle was beaten 3★ clean (0 boosters, 0 rescues). */
+  dailyCleanMs?: number;
+  /** Best clean 3★ Daily Puzzle clear time (ms) recorded for today in Central Time. */
+  dailyBestCleanMs?: number;
+  /** True when this clear set a new personal best clean Daily time for today. */
+  dailyImprovedBest?: boolean;
+  /** True when today's Daily Puzzle had already been completed earlier today (0 extra Pop Cans). */
+  dailyWasReplay?: boolean;
+}
+
+const SUPPORTER_PROMPT_KEY = `${STORAGE_PREFIX}:supporter_prompt_at`;
+const SUPPORTER_PROMPT_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
+function formatDailyClearMs(ms: number): string {
+  const totalSec = Math.max(0.1, ms / 1000);
+  if (totalSec < 60) return `${totalSec.toFixed(1)}s`;
+  const mins = Math.floor(totalSec / 60);
+  const secs = (totalSec - mins * 60).toFixed(1).padStart(4, '0');
+  return `${mins}:${secs}`;
+}
+
+function formatStopwatchMs(ms: number, tenths: boolean): string {
+  const safeMs = Math.max(0, ms);
+  if (tenths) {
+    const totalTenths = Math.floor(safeMs / 100);
+    const tenth = totalTenths % 10;
+    const totalSec = Math.floor(totalTenths / 10);
+    const mins = Math.floor(totalSec / 60);
+    const secs = String(totalSec % 60).padStart(2, '0');
+    return `${mins}:${secs}.${tenth}`;
+  }
+  const totalSec = Math.floor(safeMs / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = String(totalSec % 60).padStart(2, '0');
+  return `${mins}:${secs}`;
+}
+
+function HudStopwatch({
+  attempt,
+  clockStarted,
+  running,
+  pausedByOverlay,
+  elapsedMsRef,
+  tickStartRef,
+  isDaily,
+  isCleanRun,
+  bestCleanMs,
+}: {
+  attempt: number;
+  clockStarted: boolean;
+  running: boolean;
+  pausedByOverlay: boolean;
+  elapsedMsRef: { current: number };
+  tickStartRef: { current: number | null };
+  isDaily: boolean;
+  isCleanRun: boolean;
+  bestCleanMs?: number;
+}) {
+  const [displayMs, setDisplayMs] = useState(0);
+
+  useEffect(() => {
+    setDisplayMs(0);
+  }, [attempt]);
+
+  useEffect(() => {
+    if (!clockStarted) {
+      setDisplayMs(0);
+      return undefined;
+    }
+    const readCurrentMs = () => {
+      const liveDelta =
+        running && !document.hidden && tickStartRef.current !== null
+          ? Math.min(2000, Math.max(0, performance.now() - tickStartRef.current))
+          : 0;
+      return elapsedMsRef.current + liveDelta;
+    };
+    setDisplayMs(readCurrentMs());
+    if (!running) return undefined;
+    const timer = window.setInterval(() => {
+      setDisplayMs(readCurrentMs());
+    }, isDaily ? 100 : 250);
+    return () => window.clearInterval(timer);
+  }, [clockStarted, running, isDaily, attempt, elapsedMsRef, tickStartRef]);
+
+  const formatted = formatStopwatchMs(clockStarted ? displayMs : 0, isDaily);
+
+  return (
+    <>
+      <span
+        className={`hud-timer ${isDaily ? 'is-daily' : ''} ${clockStarted && running ? 'is-running' : ''} ${pausedByOverlay ? 'is-paused' : ''} ${isDaily && !isCleanRun ? 'is-boosted' : ''}`}
+        aria-label={
+          isDaily
+            ? `Daily Puzzle timer ${formatted}, ${isCleanRun ? '3-star clean tiebreaker active' : '2-star run, not timed for tiebreaker'}`
+            : `Elapsed time ${formatted}`
+        }
+      >
+        <Timer size={11} />
+        <span>{formatted}</span>
+        {isDaily && (
+          <span className={`hud-timer-clean-tag ${isCleanRun ? 'is-clean' : 'is-unclean'}`}>
+            {isCleanRun ? '3★' : '2★'}
+          </span>
+        )}
+      </span>
+      {isDaily && bestCleanMs !== undefined && (
+        <span className="hud-daily-best" title="Your fastest clean 3-star Daily Puzzle clear today">
+          Best {formatDailyClearMs(bestCleanMs)}
+        </span>
+      )}
+    </>
+  );
 }
 
 function SpeedCoinIcon({ size = 26 }: { size?: number }) {
@@ -399,10 +536,10 @@ function SpeedUpModal({
             <button
               className="speed-up-btn speed-up-btn-ad"
               onClick={onWatchAd}
-              aria-label={`Watch an ad to get ${adMinutes} minutes of 2x Speed`}
+              aria-label={`Watch an ad for ${adMinutes} min of 2× speed`}
             >
               <ClapperAdIcon />
-              <span>Watch ad</span>
+              <span>Watch an ad for {adMinutes} min of 2× speed</span>
             </button>
           </div>
 
@@ -412,7 +549,7 @@ function SpeedUpModal({
               className="speed-up-btn speed-up-btn-coins"
               onClick={onBuyWithCoins}
               disabled={!canAfford}
-              aria-label={`Buy ${coinMinutes} minutes of 2x Speed for ${SPEED_COIN_COST} coins`}
+              aria-label={`Buy ${coinMinutes} minutes of 2× speed for ${SPEED_COIN_COST} coins`}
             >
               <SpeedCoinIcon size={26} />
               <span>{SPEED_COIN_COST}</span>
@@ -425,9 +562,32 @@ function SpeedUpModal({
 }
 
 // `paid` is false for free replays: stars show cleanly without implying extra coins.
-function ClearStars({ summary, light = false, paid = true }: { summary: WinSummary; light?: boolean; paid?: boolean }) {
+function ClearStars({
+  summary,
+  light = false,
+  paid = true,
+  hideTimePill = false,
+  fallbackBestSec,
+}: {
+  summary: WinSummary;
+  light?: boolean;
+  paid?: boolean;
+  hideTimePill?: boolean;
+  fallbackBestSec?: number;
+}) {
   const { breakdown, bonusBooster } = summary;
   const clean = breakdown.stars === 3;
+  const clearSec =
+    summary.elapsedMs !== undefined
+      ? Math.max(1, Math.round(summary.elapsedMs / 1000))
+      : breakdown.clearSeconds;
+  const bestSec = summary.bestTimeSeconds ?? fallbackBestSec;
+  const isNewBest = summary.isNewBestTime ?? (bestSec !== undefined ? clearSec <= bestSec : true);
+  const shavedSec =
+    summary.prevBestSeconds !== undefined && summary.prevBestSeconds > clearSec
+      ? summary.prevBestSeconds - clearSec
+      : 0;
+
   return (
     <div className={`clear-stats ${light ? 'clear-stats-light' : ''}`} aria-label={`${breakdown.stars} of 3 stars`}>
       <span className="star-row" role="img" aria-label={`${breakdown.stars} stars`}>
@@ -445,6 +605,17 @@ function ClearStars({ summary, light = false, paid = true }: { summary: WinSumma
         <Sparkles size={13} />
         {clean ? <b>Clean Harvest{paid ? ' · +8 bonus' : ''}</b> : <span>Booster used · 2★</span>}
       </span>
+      {!hideTimePill && (
+        <span className="stat-pill stat-time-pill">
+          <Timer size={13} />
+          <b>Time {formatStopwatchMs(clearSec * 1000, false)}</b>
+          {isNewBest ? (
+            <em className="best-tag">{shavedSec > 0 ? `New Best! −${shavedSec}s` : 'New Best!'}</em>
+          ) : bestSec !== undefined ? (
+            <small>· Best {formatStopwatchMs(bestSec * 1000, false)}</small>
+          ) : null}
+        </span>
+      )}
       {bonusBooster && (
         <span className="stat-pill stat-booster-drop">
           <Gift size={13} />
@@ -504,10 +675,17 @@ function App() {
   const [armed, setArmed] = useState<BoosterId | null>(null);
   const [boosterOffer, setBoosterOffer] = useState<BoosterId | null>(null);
   const [usedBooster, setUsedBooster] = useState(false);
+  const [usedRescue, setUsedRescue] = useState(false);
   const [failStep, setFailStep] = useState<'rescue' | 'failed'>('rescue');
   const [peekingBoard, setPeekingBoard] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [popCanHelpOpen, setPopCanHelpOpen] = useState(false);
+  const [supporterPromptOpen, setSupporterPromptOpen] = useState(false);
+  const [dailyClaiming, setDailyClaiming] = useState(false);
+  const [lastDailyBooster, setLastDailyBooster] = useState<BoosterId | null>(null);
+  const activeElapsedMsRef = useRef(0);
+  const activeClockTickRef = useRef<number | null>(null);
+  const failedTrackedAttemptRef = useRef(-1);
   const sessionWinsRef = useRef(0);
   const [victoryWinCount, setVictoryWinCount] = useState(0);
   const sponsorBundle = useLiveSponsors();
@@ -598,7 +776,43 @@ function App() {
     boosterOffer !== null ||
     armed !== null ||
     dieselSheet !== null ||
-    leaveIntent !== null;
+    leaveIntent !== null ||
+    popCanHelpOpen ||
+    supporterPromptOpen;
+
+  // Active foreground wall-clock timer (ms): starts on first player move and pauses whenever backgrounded or any modal/sheet is open.
+  useEffect(() => {
+    const running =
+      screen === 'game' &&
+      game.clockStarted &&
+      !frozen &&
+      !complete &&
+      !gameOver;
+    if (!running) {
+      activeClockTickRef.current = null;
+      return undefined;
+    }
+    let last = performance.now();
+    activeClockTickRef.current = last;
+    const flushDelta = () => {
+      const now = performance.now();
+      if (!document.hidden && activeClockTickRef.current !== null) {
+        const delta = Math.min(2000, Math.max(0, now - last));
+        activeElapsedMsRef.current += delta;
+      }
+      last = now;
+      activeClockTickRef.current = document.hidden ? null : now;
+    };
+    const timer = window.setInterval(flushDelta, 100);
+    const onVis = () => flushDelta();
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      flushDelta();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
+      activeClockTickRef.current = null;
+    };
+  }, [screen, game.clockStarted, frozen, complete, gameOver]);
 
   useEffect(() => {
     if (frozen || gameOver || screen !== 'game') return undefined;
@@ -655,13 +869,42 @@ function App() {
     }
   }, [speed, progress.speedBoostMs]);
 
+  const applySupporterPassStatus = (active: boolean) => {
+    let changed = false;
+    let latest: Progress | null = null;
+    setProgress((current) => {
+      if (current.hasSupporterPass === active) return current;
+      changed = true;
+      const next = { ...current, hasSupporterPass: active };
+      latest = next;
+      saveProgress(next);
+      return next;
+    });
+    if (active) {
+      setSupporterPromptOpen(false);
+    }
+    if (changed && latest) {
+      void leaderboardService().syncSupporterPass?.(active, latest);
+    }
+  };
+
   useEffect(() => {
-    trackEvent('app_opened', {
+    initAnalytics();
+    trackAppOpened({
       unlocked_level: progressRef.current.unlockedLevel,
       cleared_count: progressRef.current.cleared.length,
       daily_streak: progressRef.current.dailyStreak,
       joined_leaderboard: Boolean(progressRef.current.leaderboardProfile),
+      has_supporter_pass: progressRef.current.hasSupporterPass,
     });
+    const unsubscribeBilling = onSupporterPassChange((active) => {
+      applySupporterPassStatus(active);
+    });
+    void (async () => {
+      await initBilling(progressRef.current.leaderboardProfile?.playerId);
+      const active = await checkSupporterPass();
+      applySupporterPassStatus(active);
+    })();
     registerAdPresenter((placement) => new Promise((resolve) => setAdRequest({ placement, resolve })));
     registerInterstitialPresenter(
       (placement) =>
@@ -671,6 +914,7 @@ function App() {
         }),
     );
     return () => {
+      unsubscribeBilling();
       registerAdPresenter(null);
       registerInterstitialPresenter(null);
     };
@@ -679,17 +923,23 @@ function App() {
   activeAttemptRef.current = screen === 'game' ? attempt : -1;
   const victoryReady = complete && clearedAdHandledAttempt === attempt;
   const startedAttemptRef = useRef(-1);
+  const currentMode: 'campaign' | 'daily' | 'album' | 'custom' = isAlbum
+    ? 'album'
+    : isDaily
+      ? 'daily'
+      : isCustom
+        ? 'custom'
+        : 'campaign';
 
   useEffect(() => {
     if (screen !== 'game' || startedAttemptRef.current === attempt) return;
     startedAttemptRef.current = attempt;
-    trackEvent('level_started', {
-      level_id: level.id,
+    trackLevelStarted({
       level_key: level.key,
-      mode: isAlbum ? 'album' : isDaily ? 'daily' : isCustom ? 'custom' : 'campaign',
-      attempt,
+      mode: currentMode,
+      difficulty: level.difficulty.tier,
     });
-  }, [screen, attempt, level.id, level.key, isAlbum, isDaily, isCustom]);
+  }, [screen, attempt, level.key, level.difficulty.tier, currentMode]);
 
   // Pre-load the next native Android interstitial while solving the puzzle so there is zero latency at level end.
   useEffect(() => {
@@ -736,7 +986,11 @@ function App() {
     setSpeedOfferOpen(false);
     setRoadsideSnapshot(null);
     setPostLevelAdPrep(false);
+    setSupporterPromptOpen(false);
     setUsedBooster(false);
+    setUsedRescue(false);
+    activeElapsedMsRef.current = 0;
+    activeClockTickRef.current = null;
     setFailStep('rescue');
     setPeekingBoard(false);
     setToastMsg(null);
@@ -779,18 +1033,21 @@ function App() {
   useEffect(() => {
     if (!complete || screen !== 'game' || rewardedAttempt.current === attempt) return;
     rewardedAttempt.current = attempt;
-    const breakdown = scoreLevelClear(level, game.elapsedSeconds, usedBooster);
+    if (activeClockTickRef.current !== null && !document.hidden) {
+      activeElapsedMsRef.current += Math.min(2000, Math.max(0, performance.now() - activeClockTickRef.current));
+      activeClockTickRef.current = null;
+    }
+    const activeWallMs = Math.max(100, Math.round(activeElapsedMsRef.current || game.elapsedSeconds * 1000));
+    const breakdown = scoreLevelClear(level, activeWallMs / 1000, usedBooster || usedRescue);
     const proof = buildReplayProof(game);
     const devFinished = Boolean(game.devFinished);
     if (!devFinished) {
-      trackEvent('level_completed', {
-        level_id: level.id,
+      trackLevelCompleted({
         level_key: level.key,
-        mode: isAlbum ? 'album' : isDaily ? 'daily' : isCustom ? 'custom' : 'campaign',
+        mode: currentMode,
         stars: breakdown.stars,
-        clear_seconds: Math.round(breakdown.clearSeconds),
-        used_booster: usedBooster,
-        first_clear: !isCustom && !progress.cleared.includes(game.levelId),
+        used_booster: usedBooster || usedRescue,
+        elapsed_ms: activeWallMs,
       });
     }
     sessionWinsRef.current += 1;
@@ -804,12 +1061,26 @@ function App() {
     if (isAlbum) {
       const day = level.key.replace(/^featured-/, '');
       const xpSummary = devFinished ? undefined : previewNeighborWinXp(progress, day);
+      const prevBestSeconds = progress.bestTimes[level.key];
+      const isNewBestTime = !devFinished && (prevBestSeconds === undefined || breakdown.clearSeconds < prevBestSeconds);
+      const bestTimeSeconds = devFinished
+        ? prevBestSeconds
+        : prevBestSeconds === undefined
+          ? breakdown.clearSeconds
+          : Math.min(prevBestSeconds, breakdown.clearSeconds);
       setReward(0);
-      setWinSummary({ breakdown, xpSummary });
+      setWinSummary({
+        breakdown,
+        elapsedMs: activeWallMs,
+        prevBestSeconds,
+        bestTimeSeconds,
+        isNewBestTime,
+        xpSummary,
+      });
       updateProgress((current) => {
         const next = recordNeighborPostcard(current, day, breakdown.clearSeconds, breakdown.totalPoints, {
           stars: breakdown.stars,
-          usedBooster,
+          usedBooster: usedBooster || usedRescue,
           proof,
           devFinished,
         });
@@ -820,27 +1091,80 @@ function App() {
       const alreadyDoneToday = progress.lastDailyDate === today;
       const dailyCoins = alreadyDoneToday ? 0 : DAILY_BONUS_COINS;
       const xpSummary = devFinished ? undefined : previewDailyWinXp(progress, today);
+      const boardTileCount = level.board.reduce(
+        (sum, row) => sum + row.filter((colorId) => colorId !== 0).length,
+        0,
+      );
+      const cleanDailyRun = breakdown.stars === 3 && !usedBooster && !usedRescue && !devFinished;
+      const prevBestCleanMs = progress.bestCleanDailyMs[today];
+      const nextBestCleanMs = cleanDailyRun
+        ? prevBestCleanMs === undefined
+          ? activeWallMs
+          : Math.min(prevBestCleanMs, activeWallMs)
+        : prevBestCleanMs;
+      const improvedBest =
+        cleanDailyRun && (prevBestCleanMs === undefined || activeWallMs < prevBestCleanMs);
       setReward(dailyCoins);
-      setWinSummary({ breakdown, xpSummary });
+      setWinSummary({
+        breakdown,
+        elapsedMs: activeWallMs,
+        xpSummary,
+        dailyCleanMs: cleanDailyRun ? activeWallMs : undefined,
+        dailyBestCleanMs: nextBestCleanMs,
+        dailyImprovedBest: improvedBest,
+        dailyWasReplay: alreadyDoneToday,
+      });
+      let resultingStreak = progress.dailyStreak;
       updateProgress((current) => {
         const next = recordDailyWin(current, today, dailyCoins, breakdown.clearSeconds, breakdown.totalPoints, isFeatured, {
           stars: breakdown.stars,
           usedBooster,
+          usedRescue,
+          elapsedMs: activeWallMs,
+          tileCount: boardTileCount,
           proof,
           devFinished,
         });
+        resultingStreak = next.dailyStreak;
         return dueForInterstitial ? next : advanceInterstitialCadence(next, false);
       });
+      if (!devFinished) {
+        trackDailyPuzzleCompleted({
+          date_ct: today,
+          stars: breakdown.stars,
+          streak: alreadyDoneToday ? progress.dailyStreak : Math.max(1, resultingStreak),
+          elapsed_ms: activeWallMs,
+          is_replay: alreadyDoneToday,
+        });
+      }
     } else {
       const alreadyCleared = progress.cleared.includes(game.levelId);
       const prevStars = levelStars(progress, level);
       // First clear pays full formula; replaying a 2★ clear cleanly pays the +8 clean-harvest bonus.
       const earnedCoins = !alreadyCleared ? breakdown.totalCoins : prevStars === 2 && breakdown.stars === 3 ? 8 : 0;
       const countyJustCompleted = willCompleteChapter(progress, game.levelId);
-      const bonusBooster = rollCleanBoosterDrop(progress, game.levelId, usedBooster);
-      const xpSummary = devFinished ? undefined : previewCampaignWinXp(progress, level, breakdown.stars, usedBooster);
+      const bonusBooster = rollCleanBoosterDrop(progress, game.levelId, usedBooster || usedRescue);
+      const xpSummary = devFinished
+        ? undefined
+        : previewCampaignWinXp(progress, level, breakdown.stars, usedBooster || usedRescue);
+      const prevBestSeconds = progress.bestTimes[level.key];
+      const isNewBestTime = !devFinished && (prevBestSeconds === undefined || breakdown.clearSeconds < prevBestSeconds);
+      const bestTimeSeconds = devFinished
+        ? prevBestSeconds
+        : prevBestSeconds === undefined
+          ? breakdown.clearSeconds
+          : Math.min(prevBestSeconds, breakdown.clearSeconds);
       setReward(earnedCoins);
-      setWinSummary({ breakdown, countyJustCompleted, bonusBooster, xpSummary });
+      setWinSummary({
+        breakdown,
+        elapsedMs: activeWallMs,
+        prevBestSeconds,
+        bestTimeSeconds,
+        isNewBestTime,
+        countyJustCompleted,
+        bonusBooster,
+        xpSummary,
+      });
       let unlockedReferralNow = false;
       let latestAfterWin: Progress | null = null;
       updateProgress((current) => {
@@ -852,7 +1176,7 @@ function App() {
           breakdown.totalPoints,
           breakdown.stars,
           bonusBooster,
-          { usedBooster, proof, devFinished },
+          { usedBooster: usedBooster || usedRescue, proof, devFinished },
         );
         if (!current.referredRewardClaimed && next.referredRewardClaimed) {
           unlockedReferralNow = true;
@@ -896,6 +1220,23 @@ function App() {
       const adOutcome = await showInterstitial('post-level', { hasSupporterPass: supporterPass });
       if (adOutcome === 'shown') {
         updateProgress((current) => advanceInterstitialCadence(current, true));
+        if (
+          ENABLE_SUPPORTER_PASS &&
+          !progressRef.current.hasSupporterPass &&
+          !isCustom &&
+          level.id >= 7
+        ) {
+          try {
+            const lastPromptRaw = localStorage.getItem(SUPPORTER_PROMPT_KEY);
+            const lastPromptAt = lastPromptRaw ? Number(lastPromptRaw) : 0;
+            if (!Number.isFinite(lastPromptAt) || Date.now() - lastPromptAt >= SUPPORTER_PROMPT_COOLDOWN_MS) {
+              localStorage.setItem(SUPPORTER_PROMPT_KEY, String(Date.now()));
+              setSupporterPromptOpen(true);
+            }
+          } catch {
+            setSupporterPromptOpen(true);
+          }
+        }
       }
       if (activeAttemptRef.current !== currentAttempt) return;
       setClearedAdHandledAttempt(currentAttempt);
@@ -903,22 +1244,23 @@ function App() {
         sfx.celebrate(progress.settings);
       }
     })();
-  }, [complete, attempt, screen, isCustom, isDaily, isAlbum, isFeatured, level, game.levelId, game.elapsedSeconds, progress, usedBooster]);
+  }, [complete, attempt, screen, isCustom, isDaily, isAlbum, isFeatured, currentMode, level, game.levelId, game.elapsedSeconds, progress, usedBooster, usedRescue]);
 
   useEffect(() => {
     if (gameOver && screen === 'game') {
       setFailStep('rescue');
       setPeekingBoard(false);
       sfx.fail(progress.settings);
-      trackEvent('level_failed', {
-        level_id: level.id,
-        level_key: level.key,
-        mode: isAlbum ? 'album' : isDaily ? 'daily' : isCustom ? 'custom' : 'campaign',
-        remaining_tiles: remaining,
-        elapsed_seconds: Math.round(game.elapsedSeconds),
-      });
+      if (failedTrackedAttemptRef.current !== attempt) {
+        failedTrackedAttemptRef.current = attempt;
+        trackLevelFailed({
+          level_key: level.key,
+          mode: currentMode,
+          tiles_remaining: remaining,
+        });
+      }
     }
-  }, [gameOver, screen, progress.settings, level.id, level.key, isAlbum, isDaily, isCustom, remaining, game.elapsedSeconds]);
+  }, [gameOver, screen, attempt, progress.settings, level.key, currentMode, remaining]);
 
   const boosterUnlocked = (booster: BoosterDef) => isCustom || level.id >= booster.unlockLevel;
   const visibleRows = 3;
@@ -1018,6 +1360,7 @@ function App() {
     if ((await showRewarded('continue')) === 'rewarded') {
       dispatch({ type: 'REVIVE_CLEAR_SLOTS', count: 2 });
       setUsedBooster(true);
+      setUsedRescue(true);
       sfx.win(progress.settings);
       trackEvent('rescue_used', { level_id: level.id, method: 'ad' });
     }
@@ -1028,6 +1371,7 @@ function App() {
     updateProgress((current) => ({ ...current, coins: current.coins - REVIVE_COIN_COST }));
     dispatch({ type: 'REVIVE_CLEAR_SLOTS', count: 2 });
     setUsedBooster(true);
+    setUsedRescue(true);
     sfx.win(progress.settings);
     trackEvent('rescue_used', { level_id: level.id, method: 'coins' });
   };
@@ -1035,6 +1379,7 @@ function App() {
   const rescueWithExtraSlot = () => {
     if (!canExtraSlotRescue) return;
     dispatch({ type: 'ADD_SLOT' });
+    setUsedRescue(true);
     spendBooster('extraSlot');
     trackEvent('rescue_used', { level_id: level.id, method: 'extra_slot_booster' });
   };
@@ -1044,6 +1389,7 @@ function App() {
     const last = [...game.slots].reverse().find((slot) => canPickUpSlot(game, slot.boxIndex));
     if (!last) return;
     dispatch({ type: 'PICK_UP_SLOT', slotIndex: last.boxIndex });
+    setUsedRescue(true);
     spendBooster('pickUp');
     trackEvent('rescue_used', { level_id: level.id, method: 'pickup_booster' });
   };
@@ -1127,6 +1473,10 @@ function App() {
     }
     if (popCanHelpOpen) {
       setPopCanHelpOpen(false);
+      return;
+    }
+    if (supporterPromptOpen) {
+      setSupporterPromptOpen(false);
       return;
     }
     if (dieselSheet) {
@@ -1296,7 +1646,11 @@ function App() {
     });
     if (nextSnap) {
       void syncNeighborReferrals(nextSnap).catch(() => undefined);
+      if (progressRef.current.hasSupporterPass) {
+        void leaderboardService().syncSupporterPass?.(true, nextSnap);
+      }
     }
+    void initBilling(profile.playerId);
     sfx.win(progress.settings);
   };
 
@@ -1483,6 +1837,60 @@ function App() {
     return { ok: true, unlockedCoins: res.unlockedCoins };
   };
 
+  const handleDailyRewardsShown = () => {
+    const today = todayDateKey();
+    if (progressRef.current.dailyRewardsAutoShownDay === today) return;
+    updateProgress((current) => markDailyRewardsAutoShown(current));
+  };
+
+  const claimDailyReward = async () => {
+    if (dailyClaiming) return;
+    const step = currentDailyRewardStep(progressRef.current);
+    if (step >= DAILY_REWARD_TIERS.length) return;
+    const tier = DAILY_REWARD_TIERS[step];
+    setDailyClaiming(true);
+    try {
+      if (tier.requiresAd) {
+        const adOutcome = await showRewarded('daily-reward');
+        if (adOutcome !== 'rewarded') {
+          if (adOutcome === 'unavailable') {
+            flashToast('Video ad unavailable right now — try again in a moment.');
+          }
+          return;
+        }
+      } else {
+        sfx.tap(progressRef.current.settings);
+      }
+      let claimedTier = null as typeof tier | null;
+      let wonBooster: BoosterId | null = null;
+      updateProgress((current) => {
+        const res = claimNextDailyReward(current);
+        claimedTier = res.claimed;
+        wonBooster = res.grantedBooster;
+        return res.progress;
+      });
+      if (claimedTier) {
+        if (wonBooster) setLastDailyBooster(wonBooster);
+        sfx.win(progressRef.current.settings);
+        trackDailyRewardClaimed({
+          step: claimedTier.step,
+          kind: claimedTier.kind,
+          amount: claimedTier.amount,
+          via_ad: claimedTier.requiresAd,
+        });
+        if (claimedTier.kind === 'unlimited_diesel') {
+          flashToast(`Daily Free Gift: ${claimedTier.amount}m Unlimited Diesel!`);
+        } else if (claimedTier.kind === 'booster' && wonBooster) {
+          flashToast(`Daily Reward: +1 ${boosterById(wonBooster).name}!`);
+        } else {
+          flashToast(`Daily Reward: +${claimedTier.amount} Coins!`);
+        }
+      }
+    } finally {
+      setDailyClaiming(false);
+    }
+  };
+
   const shareDailyResult = async () => {
     sfx.tap(progress.settings);
     const invite = activeInviteCode(progress);
@@ -1612,6 +2020,18 @@ function App() {
               updateProgress((current) => recordNextStateVote(current, stateCode));
             }}
             onRedeemInviteCode={redeemNeighborInviteCode}
+            onSupporterPassChange={applySupporterPassStatus}
+            onWelcomeDismiss={() =>
+              updateProgress((current) =>
+                current.seenFeatures.includes(WELCOME_INTRO_FEATURE)
+                  ? current
+                  : { ...current, seenFeatures: [...current.seenFeatures, WELCOME_INTRO_FEATURE] },
+              )
+            }
+            dailyClaiming={dailyClaiming}
+            lastDailyBooster={lastDailyBooster}
+            onClaimDailyReward={() => void claimDailyReward()}
+            onDailyRewardsShown={handleDailyRewardsShown}
             backActionRef={homeBackRef}
           />
           {toastMsg && (
@@ -1649,8 +2069,21 @@ function App() {
                 <MapPin size={11} />{' '}
                 {isFeatured ? level.county : isDaily ? todayKey : `${chapter.county} · ${chapterStep}/${chapter.levelIds.length}`}
               </span>
-              <span className="hud-tiles" aria-label={`${remaining} tiles remaining`}>
-                {remaining} left
+              <span className="hud-stats-pair">
+                <span className="hud-tiles" aria-label={`${remaining} tiles remaining`}>
+                  {remaining} left
+                </span>
+                <HudStopwatch
+                  attempt={attempt}
+                  clockStarted={game.clockStarted}
+                  running={screen === 'game' && game.clockStarted && !frozen && !complete && !gameOver}
+                  pausedByOverlay={game.clockStarted && frozen && !complete && !gameOver}
+                  elapsedMsRef={activeElapsedMsRef}
+                  tickStartRef={activeClockTickRef}
+                  isDaily={isDaily}
+                  isCleanRun={!usedBooster && !usedRescue}
+                  bestCleanMs={isDaily ? progress.bestCleanDailyMs[todayKey] : undefined}
+                />
               </span>
             </div>
           </div>
@@ -2008,14 +2441,14 @@ function App() {
 
         {ENABLE_GAMEPLAY_BANNER && !shouldSuppressForcedAds(progress.hasSupporterPass) && (
           <aside
-            className={`gameplay-banner-slot ${isNativeAndroid() ? 'is-native' : 'is-web-preview'}`}
+            className={`gameplay-banner-slot ${isNativeMobile() ? 'is-native' : 'is-web-preview'}`}
             style={{ '--banner-slot-h': `${Math.max(bannerHeightPx, 52)}px` } as CSSProperties}
             aria-label="Advertisement"
           >
-            {!isNativeAndroid() && (
+            {!isNativeMobile() && (
               <div className="gameplay-banner-mock">
                 <span className="gameplay-banner-tag">AD</span>
-                <span className="gameplay-banner-copy">Google AdMob Adaptive Banner (Android)</span>
+                <span className="gameplay-banner-copy">Google AdMob Adaptive Banner</span>
               </div>
             )}
           </aside>
@@ -2414,7 +2847,41 @@ function App() {
                   </>
                 )}
               </p>
-              {winSummary && <ClearStars summary={winSummary} light paid={reward > 0} />}
+              {winSummary && (
+                <ClearStars
+                  summary={winSummary}
+                  light
+                  paid={reward > 0}
+                  hideTimePill={isDaily}
+                  fallbackBestSec={progress.bestTimes[level.key]}
+                />
+              )}
+              {isDaily && winSummary && (
+                <div className="daily-speed-badge" role="status">
+                  {winSummary.dailyCleanMs !== undefined ? (
+                    <>
+                      <span>
+                        ⏱ Clean 3★ Time: <b>{formatDailyClearMs(winSummary.dailyCleanMs)}</b>
+                      </span>
+                      {winSummary.dailyImprovedBest ? (
+                        <span className="daily-speed-pb">New Best!</span>
+                      ) : (
+                        winSummary.dailyBestCleanMs !== undefined && (
+                          <span className="daily-speed-best">
+                            Best today: {formatDailyClearMs(winSummary.dailyBestCleanMs)}
+                          </span>
+                        )
+                      )}
+                    </>
+                  ) : (
+                    <span>
+                      ⏱ Clear Time:{' '}
+                      <b>{formatDailyClearMs(winSummary.elapsedMs ?? winSummary.breakdown.clearSeconds * 1000)}</b> (2★) ·
+                      Replay clean (3★, 0 boosters/rescues) to post a tiebreaker time!
+                    </span>
+                  )}
+                </div>
+              )}
               {winSummary?.xpSummary && (
                 <PopCanRewardPill summary={winSummary.xpSummary} light onHelp={() => setPopCanHelpOpen(true)} />
               )}
@@ -2425,6 +2892,15 @@ function App() {
                   onClick={() => void shareDailyResult()}
                 >
                   <Share2 size={17} /> Share Result
+                </button>
+              )}
+              {isDaily && (
+                <button
+                  type="button"
+                  className="chunky chunky-orange victory-replay-daily-btn"
+                  onClick={playDaily}
+                >
+                  <RotateCcw size={16} /> Replay for Faster Time (0 Pop Cans)
                 </button>
               )}
               <button className="victory-coins chunky chunky-green" onClick={startNext}>
@@ -2504,7 +2980,14 @@ function App() {
                     <MapPin size={14} /> {level.location} · {level.county}
                   </p>
                   <p className="postcard-history">{level.history}</p>
-                  {winSummary && <ClearStars summary={winSummary} paid={reward > 0} />}
+                  {winSummary && (
+                    <ClearStars
+                      summary={winSummary}
+                      paid={reward > 0}
+                      hideTimePill={isDaily}
+                      fallbackBestSec={progress.bestTimes[level.key]}
+                    />
+                  )}
                   {winSummary?.xpSummary && (
                     <PopCanRewardPill summary={winSummary.xpSummary} onHelp={() => setPopCanHelpOpen(true)} />
                   )}
@@ -2555,6 +3038,32 @@ function App() {
                       Neighbors&apos; Postcards
                     </p>
                   )}
+                  {isDaily && winSummary && (
+                    <div className="daily-speed-badge daily-speed-badge-card" role="status">
+                      {winSummary.dailyCleanMs !== undefined ? (
+                        <>
+                          <span>
+                            ⏱ Clean 3★ Time: <b>{formatDailyClearMs(winSummary.dailyCleanMs)}</b>
+                          </span>
+                          {winSummary.dailyImprovedBest ? (
+                            <span className="daily-speed-pb">New Best!</span>
+                          ) : (
+                            winSummary.dailyBestCleanMs !== undefined && (
+                              <span className="daily-speed-best">
+                                Best today: {formatDailyClearMs(winSummary.dailyBestCleanMs)}
+                              </span>
+                            )
+                          )}
+                        </>
+                      ) : (
+                        <span>
+                          ⏱ Clear Time:{' '}
+                          <b>{formatDailyClearMs(winSummary.elapsedMs ?? winSummary.breakdown.clearSeconds * 1000)}</b> (2★) ·
+                          Replay clean (3★) to record a tiebreaker time!
+                        </span>
+                      )}
+                    </div>
+                  )}
                   <button
                     type="button"
                     className="chunky chunky-blue celebrate-share-btn"
@@ -2569,6 +3078,15 @@ function App() {
                       onClick={() => void shareDailyResult()}
                     >
                       <Share2 size={14} /> Share Wordle-style Daily Result
+                    </button>
+                  )}
+                  {isDaily && (
+                    <button
+                      type="button"
+                      className="chunky chunky-orange celebrate-replay-daily-btn"
+                      onClick={playDaily}
+                    >
+                      <RotateCcw size={16} /> Replay for Faster Time (0 Pop Cans)
                     </button>
                   )}
                   {ENABLE_SPONSORS && !isCustom && chapterDone && (
@@ -2683,6 +3201,41 @@ function App() {
                 </button>
               </div>
             </NeighborPostcardCard>
+          </div>
+        )}
+        {supporterPromptOpen && !progress.hasSupporterPass && (
+          <div
+            className="overlay overlay-supporter-prompt"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Skip ads and support Iowa clean water"
+          >
+            <div className="supporter-prompt-sheet">
+              <button
+                type="button"
+                className="sheet-close"
+                onClick={() => setSupporterPromptOpen(false)}
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+              <p className="supporter-prompt-kicker">Skip the ads &amp; support Iowa clean water</p>
+              <CleanWaterPassCard
+                hasSupporterPass={progress.hasSupporterPass}
+                surface="post_interstitial"
+                onActivated={() => {
+                  applySupporterPassStatus(true);
+                  setSupporterPromptOpen(false);
+                }}
+              />
+              <button
+                type="button"
+                className="link-button supporter-prompt-dismiss"
+                onClick={() => setSupporterPromptOpen(false)}
+              >
+                Keep playing with free ads
+              </button>
+            </div>
           </div>
         )}
         {popCanHelpOpen && (

@@ -17,6 +17,7 @@ import {
   dailyPuzzlePopCans,
   DEFAULT_XP_CONFIG,
   isMilestoneExempt,
+  minPhysicalDailyClearMs,
   replayPopCans,
   type PuzzleTier,
   type XpConfig,
@@ -33,6 +34,8 @@ interface IncomingEvent {
   stars?: 2 | 3;
   usedBooster?: boolean;
   clearSeconds?: number;
+  clearMs?: number;
+  tileCount?: number;
   streak?: number;
   proof?: Record<string, unknown> | null;
 }
@@ -140,6 +143,60 @@ Deno.serve(async (req: Request) => {
     if (ev.kind === 'ad_reward') {
       acceptedIds.push(ev.id);
       continue;
+    }
+
+    // Enforce physical clear-time floor & record clean 3-star Daily Puzzle speed tiebreaker.
+    if (ev.kind === 'daily_clear' || ev.kind === 'daily_speed') {
+      const isCleanThreeStar = ev.stars === 3 && !ev.usedBooster;
+      if (isCleanThreeStar && typeof ev.clearMs === 'number' && ev.clearMs > 0) {
+        const refDate = ev.ref.slice(0, 10);
+        const safeTileCount = Math.max(16, Math.min(2500, Math.round(ev.tileCount ?? 144)));
+        const proofSteps =
+          ev.proof && typeof (ev.proof as { totalSteps?: unknown }).totalSteps === 'number'
+            ? Number((ev.proof as { totalSteps: number }).totalSteps)
+            : 0;
+        const minFloorMs = Math.max(
+          minPhysicalDailyClearMs(safeTileCount),
+          proofSteps > 0 ? Math.floor(proofSteps * 9) : 0,
+        );
+        const roundedMs = Math.round(ev.clearMs);
+
+        if (roundedMs < minFloorMs) {
+          await admin.from('anomaly_flags').insert({
+            player_id: playerId,
+            severity: 'high',
+            kind: 'daily_speed_below_physical_floor',
+            detail: `Daily ${refDate} reported ${roundedMs}ms < physical floor ${minFloorMs}ms (${safeTileCount} tiles)`,
+          });
+          acceptedIds.push(ev.id);
+          continue;
+        }
+
+        if (refDate === chicagoDay) {
+          const { data: prevClean } = await admin
+            .from('daily_clean_times')
+            .select('clear_ms')
+            .eq('player_id', playerId)
+            .eq('chicago_day', chicagoDay)
+            .maybeSingle();
+
+          if (!prevClean || roundedMs < prevClean.clear_ms) {
+            await admin.from('daily_clean_times').upsert({
+              player_id: playerId,
+              chicago_day: chicagoDay,
+              clear_ms: roundedMs,
+              tile_count: safeTileCount,
+              updated_at: new Date().toISOString(),
+            });
+          }
+        }
+      }
+
+      // Daily Puzzle speed-only replays award 0 Pop Cans.
+      if (ev.kind === 'daily_speed') {
+        acceptedIds.push(ev.id);
+        continue;
+      }
     }
 
     // Duplicate check (already recorded -> acknowledge so client removes from pending queue).

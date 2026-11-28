@@ -11,4 +11,6 @@ supabase/.branches/
 .vscode/
 *.jks
 *.keystore
+android/keystore.properties
+
 

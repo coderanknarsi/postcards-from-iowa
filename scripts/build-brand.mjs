@@ -346,4 +346,20 @@ for (const { dir, w, h } of SPLASH_TARGETS) {
   await sharp(Buffer.from(splashSvg(w, h))).resize(w, h).flatten({ background: '#f79a55' }).png().toFile(`${target}/splash.png`);
 }
 
-console.log('Brand art written to public/, branding/, and android/app/src/main/res/.');
+// Populate Capacitor iOS AppIcon (1024x1024 opaque RGB — Apple rejects alpha channels) and Splash imageset.
+await sharp(Buffer.from(iconFull)).resize(1024, 1024).flatten({ background: '#f79a55' }).png().toFile('branding/ios-icon-1024.png');
+const IOS_APPICON = 'ios/App/App/Assets.xcassets/AppIcon.appiconset';
+const IOS_SPLASH = 'ios/App/App/Assets.xcassets/Splash.imageset';
+await mkdir(IOS_APPICON, { recursive: true });
+await mkdir(IOS_SPLASH, { recursive: true });
+await sharp(Buffer.from(iconFull)).resize(1024, 1024).flatten({ background: '#f79a55' }).png().toFile(`${IOS_APPICON}/AppIcon-512@2x.png`);
+const iosSplashBuf = await sharp(Buffer.from(splashSvg(2732, 2732)))
+  .resize(2732, 2732)
+  .flatten({ background: '#f79a55' })
+  .png()
+  .toBuffer();
+await writeFile(`${IOS_SPLASH}/splash-2732x2732.png`, iosSplashBuf);
+await writeFile(`${IOS_SPLASH}/splash-2732x2732-1.png`, iosSplashBuf);
+await writeFile(`${IOS_SPLASH}/splash-2732x2732-2.png`, iosSplashBuf);
+
+console.log('Brand art written to public/, branding/, android/app/src/main/res/, and ios/App/App/Assets.xcassets/.');

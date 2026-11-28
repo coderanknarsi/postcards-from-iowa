@@ -320,6 +320,7 @@ create table if not exists public.players (
   home_county text not null default 'Outside Iowa' check (char_length(home_county) between 3 and 40),
   age_13_confirmed boolean not null default true check (age_13_confirmed),
   prize_eligible boolean not null default false,
+  has_supporter_pass boolean not null default false,
   integrity_verified boolean not null default false,
   device_hash text,
   banned boolean not null default false,
@@ -334,11 +335,13 @@ create policy "admins update players" on public.players for update to authentica
   using (public.is_admin()) with check (public.is_admin());
 
 -- Controlled profile create/update so players can never edit banned or integrity_verified directly.
+drop function if exists public.upsert_player_profile(text, text, boolean, boolean);
 create or replace function public.upsert_player_profile(
   p_handle text,
   p_home_county text,
   p_age_13 boolean,
-  p_prize_eligible boolean
+  p_prize_eligible boolean,
+  p_has_supporter_pass boolean default null
 ) returns public.players
 language plpgsql security definer set search_path = public as $$
 declare
@@ -368,19 +371,42 @@ begin
     raise exception 'That handle is already taken by another neighbor.';
   end if;
 
-  insert into public.players (id, handle, home_county, age_13_confirmed, prize_eligible, updated_at)
-  values (v_uid, v_clean, v_county, true, v_eligible, now())
+  insert into public.players (
+    id, handle, home_county, age_13_confirmed, prize_eligible, has_supporter_pass, updated_at
+  )
+  values (
+    v_uid, v_clean, v_county, true, v_eligible, coalesce(p_has_supporter_pass, false), now()
+  )
   on conflict (id) do update
     set handle = excluded.handle,
         home_county = excluded.home_county,
         prize_eligible = excluded.prize_eligible,
+        has_supporter_pass = coalesce(p_has_supporter_pass, public.players.has_supporter_pass),
         updated_at = now()
   returning * into v_row;
 
   return v_row;
 end;
 $$;
-grant execute on function public.upsert_player_profile(text, text, boolean, boolean) to authenticated;
+grant execute on function public.upsert_player_profile(text, text, boolean, boolean, boolean) to authenticated;
+
+create or replace function public.set_my_supporter_pass(p_active boolean)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_uid uuid := auth.uid();
+begin
+  if v_uid is null then
+    raise exception 'Authentication required.';
+  end if;
+  update public.players
+  set has_supporter_pass = coalesce(p_active, false),
+      updated_at = now()
+  where id = v_uid;
+end;
+$$;
+revoke all on function public.set_my_supporter_pass(boolean) from public, anon;
+grant execute on function public.set_my_supporter_pass(boolean) to authenticated;
 
 -- ---------- Append-only XP ledger (written ONLY by server Edge Function / service_role) ----------
 create table if not exists public.xp_events (
@@ -425,6 +451,20 @@ create table if not exists public.xp_daily (
 alter table public.xp_daily enable row level security;
 drop policy if exists "players read own xp_daily" on public.xp_daily;
 create policy "players read own xp_daily" on public.xp_daily for select to authenticated
+  using (player_id = auth.uid() or public.is_admin());
+
+create table if not exists public.daily_clean_times (
+  player_id uuid not null references public.players (id) on delete cascade,
+  chicago_day date not null,
+  clear_ms int not null check (clear_ms >= 2500),
+  tile_count int not null default 144 check (tile_count >= 16),
+  updated_at timestamptz not null default now(),
+  primary key (player_id, chicago_day)
+);
+create index if not exists daily_clean_times_day_idx on public.daily_clean_times (chicago_day, player_id);
+alter table public.daily_clean_times enable row level security;
+drop policy if exists "players read own daily_clean_times" on public.daily_clean_times;
+create policy "players read own daily_clean_times" on public.daily_clean_times for select to authenticated
   using (player_id = auth.uid() or public.is_admin());
 
 -- ---------- AdMob Server-Side Verification nonces & anti-cheat anomaly flags ----------
@@ -1164,6 +1204,8 @@ create table if not exists public.period_results (
   counted_xp int not null,
   three_star_clears int not null,
   play_days int not null,
+  clean_daily_count int not null default 0,
+  clean_daily_total_ms bigint not null default 0,
   reached_at timestamptz not null,
   verified boolean not null default false,
   disqualified boolean not null default false,
@@ -1214,6 +1256,34 @@ create policy "admins manage prize_awards" on public.prize_awards for all to aut
   using (public.is_admin()) with check (public.is_admin());
 
 -- ---------- Live Leaderboard RPC (Week / Month / Year, Prize Board vs Everyone) ----------
+create or replace function public.player_prize_cooldown_until(
+  p_player_id uuid,
+  p_period_kind text,
+  p_as_of timestamptz default now()
+) returns timestamptz
+language sql stable security definer set search_path = public as $$
+  select case
+    when p_period_kind = 'week' then (
+      select max(pa.created_at + interval '28 days')
+      from public.prize_awards pa
+      where pa.player_id = p_player_id
+        and pa.period_kind = 'week'
+        and pa.status not in ('forfeited', 'disqualified')
+        and pa.created_at + interval '28 days' > p_as_of
+    )
+    when p_period_kind = 'month' then (
+      select max(pa.created_at + interval '60 days')
+      from public.prize_awards pa
+      where pa.player_id = p_player_id
+        and pa.period_kind = 'month'
+        and pa.status not in ('forfeited', 'disqualified')
+        and pa.created_at + interval '60 days' > p_as_of
+    )
+    else null::timestamptz
+  end;
+$$;
+grant execute on function public.player_prize_cooldown_until(uuid, text, timestamptz) to anon, authenticated, service_role;
+
 create or replace function public.leaderboard(
   p_period text,
   p_scope text default 'prize',
@@ -1251,18 +1321,35 @@ begin
     where d.player_id = v_uid and d.chicago_day = v_today;
   end if;
 
-  with agg as (
+  with daily_agg as (
+    select
+      dct.player_id,
+      count(*)::int as clean_daily_count,
+      coalesce(sum(dct.clear_ms), 0)::bigint as clean_daily_total_ms
+    from public.daily_clean_times dct
+    where (
+      (p_period = 'week' and dct.chicago_day >= v_period_key::date and dct.chicago_day < v_period_key::date + 7) or
+      (p_period = 'month' and to_char(dct.chicago_day, 'YYYY-MM') = v_period_key) or
+      (p_period = 'year' and extract(year from dct.chicago_day)::int::text = v_period_key)
+    )
+    group by dct.player_id
+  ),
+  agg as (
     select
       e.player_id,
       p.handle,
       p.home_county,
       p.prize_eligible,
+      p.has_supporter_pass,
       sum(e.counted_xp)::int as counted_xp,
       count(*) filter (where e.three_star)::int as three_star_clears,
       count(distinct e.chicago_day)::int as play_days,
+      coalesce(da.clean_daily_count, 0)::int as clean_daily_count,
+      coalesce(da.clean_daily_total_ms, 0)::bigint as clean_daily_total_ms,
       max(e.created_at) filter (where e.counted_xp > 0) as reached_at
     from public.xp_events e
     join public.players p on p.id = e.player_id
+    left join daily_agg da on da.player_id = e.player_id
     where not p.banned
       and (p_scope <> 'prize' or p.prize_eligible)
       and (
@@ -1270,21 +1357,39 @@ begin
         (p_period = 'month' and e.month_key = v_period_key) or
         (p_period = 'year' and e.year_key = v_period_key)
       )
-    group by e.player_id, p.handle, p.home_county, p.prize_eligible
+    group by
+      e.player_id, p.handle, p.home_county, p.prize_eligible, p.has_supporter_pass,
+      da.clean_daily_count, da.clean_daily_total_ms
     having sum(e.counted_xp) > 0
   ),
   ranked as (
     select
       row_number() over (
-        order by counted_xp desc, three_star_clears desc, play_days desc, reached_at asc
+        order by
+          counted_xp desc,
+          three_star_clears desc,
+          (clean_daily_count > 0) desc,
+          case
+            when clean_daily_count > 0 then (clean_daily_total_ms::numeric / clean_daily_count::numeric)
+            else null
+          end asc nulls last,
+          clean_daily_count desc,
+          reached_at asc
       )::int as rank,
       player_id,
       handle,
       home_county,
       prize_eligible,
+      has_supporter_pass,
       counted_xp,
       three_star_clears,
       play_days,
+      clean_daily_count,
+      clean_daily_total_ms,
+      case
+        when p_scope = 'prize' then public.player_prize_cooldown_until(player_id, p_period, now())
+        else null
+      end as prize_cooldown_until,
       reached_at
     from agg
   )
@@ -1325,9 +1430,22 @@ begin
 
   insert into public.period_results (
     period_kind, period_key, rank, player_id, handle, home_county, prize_eligible,
-    counted_xp, three_star_clears, play_days, reached_at
+    counted_xp, three_star_clears, play_days, clean_daily_count, clean_daily_total_ms, reached_at
   )
-  with agg as (
+  with daily_agg as (
+    select
+      dct.player_id,
+      count(*)::int as clean_daily_count,
+      coalesce(sum(dct.clear_ms), 0)::bigint as clean_daily_total_ms
+    from public.daily_clean_times dct
+    where (
+      (p_period_kind = 'week' and dct.chicago_day >= p_period_key::date and dct.chicago_day < p_period_key::date + 7) or
+      (p_period_kind = 'month' and to_char(dct.chicago_day, 'YYYY-MM') = p_period_key) or
+      (p_period_kind = 'year' and extract(year from dct.chicago_day)::int::text = p_period_key)
+    )
+    group by dct.player_id
+  ),
+  agg as (
     select
       e.player_id,
       p.handle,
@@ -1336,23 +1454,38 @@ begin
       sum(e.counted_xp)::int as counted_xp,
       count(*) filter (where e.three_star)::int as three_star_clears,
       count(distinct e.chicago_day)::int as play_days,
+      coalesce(da.clean_daily_count, 0)::int as clean_daily_count,
+      coalesce(da.clean_daily_total_ms, 0)::bigint as clean_daily_total_ms,
       max(e.created_at) filter (where e.counted_xp > 0) as reached_at
     from public.xp_events e
     join public.players p on p.id = e.player_id
+    left join daily_agg da on da.player_id = e.player_id
     where not p.banned
       and (
         (p_period_kind = 'week' and e.week_start = p_period_key::date) or
         (p_period_kind = 'month' and e.month_key = p_period_key) or
         (p_period_kind = 'year' and e.year_key = p_period_key)
       )
-    group by e.player_id, p.handle, p.home_county, p.prize_eligible
+    group by e.player_id, p.handle, p.home_county, p.prize_eligible, da.clean_daily_count, da.clean_daily_total_ms
     having sum(e.counted_xp) > 0
   )
   select
     p_period_kind,
     p_period_key,
-    row_number() over (order by counted_xp desc, three_star_clears desc, play_days desc, reached_at asc)::int,
-    player_id, handle, home_county, prize_eligible, counted_xp, three_star_clears, play_days, reached_at
+    row_number() over (
+      order by
+        counted_xp desc,
+        three_star_clears desc,
+        (clean_daily_count > 0) desc,
+        case
+          when clean_daily_count > 0 then (clean_daily_total_ms::numeric / clean_daily_count::numeric)
+          else null
+        end asc nulls last,
+        clean_daily_count desc,
+        reached_at asc
+    )::int,
+    player_id, handle, home_county, prize_eligible,
+    counted_xp, three_star_clears, play_days, clean_daily_count, clean_daily_total_ms, reached_at
   from agg
   limit 100;
 
@@ -1361,9 +1494,13 @@ begin
   select id into v_prize_id from public.prizes where period_kind = p_period_kind and period_key = p_period_key;
 
   select * into v_winner
-  from public.period_results
-  where period_kind = p_period_kind and period_key = p_period_key and prize_eligible and not disqualified
-  order by rank asc
+  from public.period_results pr
+  where pr.period_kind = p_period_kind
+    and pr.period_key = p_period_key
+    and pr.prize_eligible
+    and not pr.disqualified
+    and public.player_prize_cooldown_until(pr.player_id, p_period_kind, now()) is null
+  order by pr.rank asc
   limit 1;
 
   if v_winner.player_id is not null then
@@ -1449,6 +1586,7 @@ begin
     and pr.period_key = v_old.period_key
     and pr.prize_eligible
     and not pr.disqualified
+    and public.player_prize_cooldown_until(pr.player_id, v_old.period_kind, now()) is null
     and not exists (
       select 1 from public.prize_awards pa
       where pa.period_kind = pr.period_kind and pa.period_key = pr.period_key and pa.player_id = pr.player_id

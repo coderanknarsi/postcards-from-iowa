@@ -12,7 +12,7 @@ import {
 import { submissionService, type PhotoSubmission } from './submissions';
 import type { ArtFile } from './levels';
 import { APP_NAME, DEFAULT_STATE_CODE, MIDWEST_STATES } from './brand';
-import { trackEvent } from './analytics';
+import { trackPhotoSubmitted } from './analytics';
 import { formatDay } from './featured';
 import { PHOTO_APPROVED_COINS, PHOTO_FEATURED_BONUS_COINS, todayDateKey } from './progress';
 
@@ -188,7 +188,7 @@ export function SubmitPhotoModal({
         credit: credit.trim(),
         rightsConfirmed: true,
       });
-      trackEvent('photo_submitted', { state_code: stateCode });
+      trackPhotoSubmitted({ state: stateCode, county: formattedCounty });
       setPaid(onSubmitted());
       setStep('done');
       void refreshSent();

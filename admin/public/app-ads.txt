@@ -1,4 +1,4 @@
 # IAB Tech Lab app-ads.txt for Postcards from the Midwest (com.postcardsfromthemidwest.game)
-# Before switching from AdMob test ads to live production ads, replace pub-0000000000000000
-# below with your live Google AdMob Publisher ID (found in AdMob -> Account Settings).
+# Paste your live Google AdMob publisher line below before switching from test ads to production:
+# google.com, pub-XXXXXXXXXXXXXXXX, DIRECT, f08c47fec0942fa0
 google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0
