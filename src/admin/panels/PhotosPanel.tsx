@@ -77,7 +77,7 @@ interface Tuned {
 }
 
 const TIERS: Tier[] = ['Easy', 'Normal', 'Hard'];
-const SIZES: StudioSettings['size'][] = [16, 20, 24];
+const SIZES: StudioSettings['size'][] = [16, 20, 24, 28, 32];
 
 const quote = (text: string) => `'${text.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 const camel = (slug: string) =>

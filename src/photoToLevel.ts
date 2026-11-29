@@ -19,7 +19,7 @@ export interface CropSettings {
 }
 
 export interface QuantizeSettings extends CropSettings {
-  size: 16 | 20 | 24;
+  size: 16 | 20 | 24 | 28 | 32;
   colors: number;
   saturation: number;
   /** CIELAB distance under which two colors are merged. Lower keeps more detail. */

@@ -1,8 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type Dispatch, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type Dispatch, type RefObject } from 'react';
 import {
   activeLevel,
-  COLLECTOR_SPEED,
-  collectorPosition,
+  collectorSpeedForSize,
   isComplete,
   levelHomePoints,
   SIM_STEP_SECONDS,
@@ -12,10 +11,21 @@ import {
   type SlotStatus,
   type Tile,
 } from './game';
+import { sfx } from './sfx';
 
-export type Sprite = 'goldfinch' | 'tractor';
+export type Sprite = 'bee' | 'goldfinch' | 'tractor';
 
 /* ---------- color helpers ---------- */
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.startsWith('#') ? hex.slice(1) : hex;
+  const value = parseInt(clean, 16);
+  if (!Number.isFinite(value)) return `rgba(255, 212, 59, ${alpha})`;
+  const r = (value >> 16) & 255;
+  const g = (value >> 8) & 255;
+  const b = value & 255;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
 
 function mixHex(hex: string, target: number, amount: number): string {
   const value = parseInt(hex.slice(1), 16);
@@ -29,6 +39,8 @@ function mixHex(hex: string, target: number, amount: number): string {
 export interface Shades {
   base: string;
   light: string;
+  rimLight: string;
+  midDark: string;
   dark: string;
   ink: string;
 }
@@ -39,9 +51,11 @@ export function shades(hex: string): Shades {
   if (!entry) {
     entry = {
       base: hex,
-      light: mixHex(hex, 255, 0.36),
-      dark: mixHex(hex, 0, 0.34),
-      ink: mixHex(hex, 0, 0.58),
+      light: mixHex(hex, 255, 0.46),
+      rimLight: mixHex(hex, 255, 0.24),
+      midDark: mixHex(hex, 0, 0.24),
+      dark: mixHex(hex, 0, 0.42),
+      ink: mixHex(hex, 0, 0.64),
     };
     shadeCache.set(hex, entry);
   }
@@ -50,7 +64,13 @@ export function shades(hex: string): Shades {
 
 export function cubeVars(hex: string): CSSProperties {
   const s = shades(hex);
-  return { '--c': s.base, '--c-light': s.light, '--c-dark': s.dark, '--c-ink': s.ink } as CSSProperties;
+  return {
+    '--c': s.base,
+    '--c-light': s.light,
+    '--c-mid-dark': s.midDark,
+    '--c-dark': s.dark,
+    '--c-ink': s.ink,
+  } as CSSProperties;
 }
 
 /* ---------- canvas board ---------- */
@@ -90,11 +110,20 @@ function rr(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: n
   ctx.roundRect(x, y, w, h, r);
 }
 
-function makeLayer(): HTMLCanvasElement {
+function makeLayer(dpr = SCALE): HTMLCanvasElement {
   const layer = document.createElement('canvas');
-  layer.width = CANVAS_W * SCALE;
-  layer.height = CANVAS_H * SCALE;
+  layer.width = Math.round(CANVAS_W * dpr);
+  layer.height = Math.round(CANVAS_H * dpr);
   return layer;
+}
+
+function syncCanvasDpr(canvas: HTMLCanvasElement, dpr: number): boolean {
+  const targetW = Math.round(CANVAS_W * dpr);
+  const targetH = Math.round(CANVAS_H * dpr);
+  if (canvas.width === targetW && canvas.height === targetH) return false;
+  canvas.width = targetW;
+  canvas.height = targetH;
+  return true;
 }
 
 function seeded(seed: number): () => number {
@@ -107,10 +136,11 @@ function seeded(seed: number): () => number {
   };
 }
 
-function drawBackdrop(layer: HTMLCanvasElement, size: number) {
+function drawBackdrop(layer: HTMLCanvasElement, size: number, dpr = SCALE) {
   const ctx = layer.getContext('2d')!;
   const cell = GRID_PX / size;
-  ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+  syncCanvasDpr(layer, dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
 
   // Warm country wood-and-cream postcard frame holding the gravel tractor loop + crisp mosaic board.
@@ -246,8 +276,8 @@ function drawBackdrop(layer: HTMLCanvasElement, size: number) {
 }
 
 /**
- * Draws a crisp, untextured 3D glossy/matte puzzle block in `color`:
- * smooth saturated top face, subtle upper bevel highlight, and distinct darker extruded 3D lip.
+ * Draws a tactile, chiseled 3D toy cube in `color`:
+ * deep extruded vertical front wall, 4-sided beveled top face, inner cushion sheen, and crisp front ridge highlight.
  */
 function drawBlockTileAt(
   ctx: CanvasRenderingContext2D,
@@ -258,37 +288,81 @@ function drawBlockTileAt(
   color: Shades,
 ) {
   const minDim = Math.min(w, h);
-  const radius = Math.max(1.5, minDim * 0.2);
-  const depth = Math.max(1.25, h * 0.17);
-  const topH = Math.max(1.5, h - depth);
+  const radius = Math.max(1.5, minDim * 0.21);
+  const depth = Math.max(1.9, h * 0.265);
+  const topH = Math.max(2.1, h - depth);
+  const bevel = Math.max(0.68, minDim * 0.102);
 
   ctx.save();
-  // 1. Extruded 3D dark base lip.
-  ctx.fillStyle = color.dark;
+
+  // 1. Deep extruded 3D front vertical wall with subtle cylinder-corner shading.
+  const wallGrad = ctx.createLinearGradient(0, y + topH - 1, 0, y + h);
+  wallGrad.addColorStop(0, color.midDark);
+  wallGrad.addColorStop(0.55, color.dark);
+  wallGrad.addColorStop(1, color.ink);
+  ctx.fillStyle = wallGrad;
   rr(ctx, x, y, w, h, radius);
   ctx.fill();
 
-  // 2. Smooth saturated top face.
-  ctx.fillStyle = color.base;
+  ctx.save();
+  rr(ctx, x, y, w, h, radius);
+  ctx.clip();
+  const sideShade = ctx.createLinearGradient(x, 0, x + w, 0);
+  sideShade.addColorStop(0, 'rgba(0, 0, 0, 0.2)');
+  sideShade.addColorStop(0.18, 'rgba(255, 255, 255, 0.05)');
+  sideShade.addColorStop(0.82, 'rgba(0, 0, 0, 0)');
+  sideShade.addColorStop(1, 'rgba(0, 0, 0, 0.24)');
+  ctx.fillStyle = sideShade;
+  ctx.fillRect(x, y + topH * 0.5, w, h - topH * 0.5);
+  ctx.restore();
+
+  // 2. Chiseled 4-sided outer bevel rim on the elevated top face (lit from top-left).
+  const bevelGrad = ctx.createLinearGradient(x, y, x + w, y + topH);
+  bevelGrad.addColorStop(0, color.light);
+  bevelGrad.addColorStop(0.45, color.rimLight);
+  bevelGrad.addColorStop(1, color.midDark);
+  ctx.fillStyle = bevelGrad;
   rr(ctx, x, y, w, topH, radius);
   ctx.fill();
 
-  // 3. Crisp top specular bevel along the upper edge.
+  // 3. Saturated inner cube plateau + soft upper-left toy-plastic cushion sheen.
+  const innerW = Math.max(1, w - bevel * 2);
+  const innerH = Math.max(1, topH - bevel * 1.85);
+  const innerR = Math.max(0.9, radius - bevel * 0.72);
+  const ix = x + bevel;
+  const iy = y + bevel * 0.82;
+
+  ctx.fillStyle = color.base;
+  rr(ctx, ix, iy, innerW, innerH, innerR);
+  ctx.fill();
+
+  ctx.save();
+  rr(ctx, ix, iy, innerW, innerH, innerR);
+  ctx.clip();
+  const gloss = ctx.createLinearGradient(ix, iy, ix + innerW * 0.75, iy + innerH);
+  gloss.addColorStop(0, 'rgba(255, 255, 255, 0.36)');
+  gloss.addColorStop(0.38, 'rgba(255, 255, 255, 0.08)');
+  gloss.addColorStop(1, 'rgba(0, 0, 0, 0.08)');
+  ctx.fillStyle = gloss;
+  ctx.fillRect(ix, iy, innerW, innerH);
+  ctx.restore();
+
+  // 4. Crisp specular ridge along the front edge where top face meets vertical front wall.
   ctx.save();
   rr(ctx, x, y, w, topH, radius);
   ctx.clip();
-  const gloss = ctx.createLinearGradient(0, y, 0, y + topH);
-  gloss.addColorStop(0, 'rgba(255, 255, 255, 0.32)');
-  gloss.addColorStop(0.28, 'rgba(255, 255, 255, 0.08)');
-  gloss.addColorStop(1, 'rgba(0, 0, 0, 0.04)');
-  ctx.fillStyle = gloss;
-  ctx.fillRect(x, y, w, topH);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.36)';
+  ctx.lineWidth = Math.max(0.55, minDim * 0.048);
+  ctx.beginPath();
+  ctx.moveTo(x + radius * 0.65, y + topH - 0.35);
+  ctx.lineTo(x + w - radius * 0.65, y + topH - 0.35);
+  ctx.stroke();
   ctx.restore();
 
-  // 4. Hairline seam so neighboring blocks of the same color stay crisp and distinct.
-  ctx.strokeStyle = 'rgba(18, 22, 38, 0.16)';
-  ctx.lineWidth = Math.max(0.45, minDim * 0.032);
-  rr(ctx, x + 0.15, y + 0.15, w - 0.3, h - 0.3, radius);
+  // 5. Crisp outer contour so adjacent cubes of the same color pop individually.
+  ctx.strokeStyle = 'rgba(16, 20, 36, 0.34)';
+  ctx.lineWidth = Math.max(0.44, minDim * 0.042);
+  rr(ctx, x + 0.18, y + 0.18, w - 0.36, h - 0.36, radius);
   ctx.stroke();
   ctx.restore();
 }
@@ -298,20 +372,32 @@ function drawTileLayer(
   board: Tile[][],
   palette: Record<number, string>,
   showAccessible: boolean,
+  dpr = SCALE,
 ) {
   const ctx = layer.getContext('2d')!;
   const size = board.length;
   const cell = GRID_PX / size;
-  const gap = Math.max(0.45, cell * 0.048);
+  const gap = Math.max(0.42, cell * 0.048);
   const face = cell - gap * 2;
-  ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+  const shadowOffsetY = Math.min(2.05, cell * 0.145);
+  const shadowOffsetX = Math.min(0.55, cell * 0.042);
+  syncCanvasDpr(layer, dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
 
-  ctx.fillStyle = 'rgba(24, 28, 48, .26)';
+  // Grounded 3D cube contact shadow cast onto the board well.
+  ctx.fillStyle = 'rgba(14, 18, 36, 0.38)';
   board.forEach((row, r) =>
     row.forEach((tile, c) => {
       if (tile.state === 'EMPTY') return;
-      rr(ctx, GRID_LEFT + c * cell + gap + 0.25, GRID_TOP + r * cell + gap + 1.35, face, face, Math.max(1.5, face * 0.2));
+      rr(
+        ctx,
+        GRID_LEFT + c * cell + gap + shadowOffsetX,
+        GRID_TOP + r * cell + gap + shadowOffsetY,
+        face,
+        face,
+        Math.max(1.5, face * 0.21),
+      );
       ctx.fill();
     }),
   );
@@ -324,14 +410,14 @@ function drawTileLayer(
       if (tile.isHidden) {
         drawBlockTileAt(ctx, x, y, face, face, hiddenShade);
         ctx.save();
-        ctx.font = `800 ${Math.max(8, face * 0.62)}px system-ui, sans-serif`;
+        ctx.font = `800 ${Math.max(6.2, face * 0.6)}px system-ui, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.strokeStyle = 'rgba(66, 36, 14, 0.92)';
-        ctx.lineWidth = Math.max(1.2, face * 0.12);
-        ctx.strokeText('?', x + face / 2, y + face * 0.46);
+        ctx.lineWidth = Math.max(1.0, face * 0.12);
+        ctx.strokeText('?', x + face / 2, y + face * 0.45);
         ctx.fillStyle = '#ffffff';
-        ctx.fillText('?', x + face / 2, y + face * 0.46);
+        ctx.fillText('?', x + face / 2, y + face * 0.45);
         ctx.restore();
         return;
       }
@@ -413,6 +499,22 @@ function drawBarn(ctx: CanvasRenderingContext2D, x: number, y: number, barnScale
   ctx.fillStyle = '#f2c14e';
   ctx.fillRect(x - 3.6, y + 1.6, 7.2, 2);
 
+  // Golden honeycomb crest above the barn doorway for the Prairie Honeybee apiary.
+  ctx.fillStyle = '#ffd43b';
+  ctx.strokeStyle = '#7c4a08';
+  ctx.lineWidth = 0.7;
+  ctx.beginPath();
+  for (let i = 0; i < 6; i += 1) {
+    const ang = (Math.PI / 3) * i - Math.PI / 6;
+    const hx = x + Math.cos(ang) * 2.5;
+    const hy = y + 9.4 + Math.sin(ang) * 2.5;
+    if (i === 0) ctx.moveTo(hx, hy);
+    else ctx.lineTo(hx, hy);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
   const doorTop = y + 14;
   const doorW = 11;
   ctx.fillStyle = '#ffffff';
@@ -462,34 +564,51 @@ function wrapAngle(angle: number): number {
   return Math.atan2(Math.sin(angle), Math.cos(angle));
 }
 
+function lerpAngle(current: number, target: number, t: number): number {
+  const clamped = Math.max(0, Math.min(1, t));
+  return wrapAngle(current + wrapAngle(target - current) * clamped);
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const u = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-5, edge1 - edge0)));
+  return u * u * (3 - 2 * u);
+}
+
+function hashSlotLaneOffset(slotId: string): number {
+  let h = 0;
+  for (let i = 0; i < slotId.length; i += 1) {
+    h = (h * 31 + slotId.charCodeAt(i)) | 0;
+  }
+  return ((Math.abs(h) % 3) - 1) * 1.15;
+}
+
 /**
- * Evaluates a C1-smooth corner-rounded screen position along `collector.path`.
- * Pulls the target endpoint back by `grappleStandOffPx` so the tractor's front bale-grapple
- * lands directly over the target hay bale and transitions into `returning` with zero position jump.
+ * Evaluates a C1-smooth quadratic-Bezier corner-rounded position and analytical tangent
+ * along `collector.path` so Prairie Honeybees bank gracefully around turns with zero 90° snaps.
  */
 function smoothCollectorSample(
   collector: Collector,
   progressAt: number,
   size: number,
-  grappleStandOffPx: number,
-): { x: number; y: number; fromBarn: number; s: number; maxS: number } {
+  hoverStandOffPx: number,
+): { x: number; y: number; tx: number; ty: number; fromBarn: number; s: number; maxS: number } {
   const path = collector.path;
   const maxS = path.length - 1;
   if (maxS <= 0) {
     const only = boardPointToCanvas(path[0]?.x ?? 0, path[0]?.y ?? 0, size);
-    return { x: only.x, y: only.y, fromBarn: 1, s: 0, maxS: 0 };
+    return { x: only.x, y: only.y, tx: 0, ty: -1, fromBarn: 1, s: 0, maxS: 0 };
   }
 
   const wp = (k: number): { x: number; y: number } => {
     const pt = boardPointToCanvas(path[k].x, path[k].y, size);
-    if (grappleStandOffPx > 0) {
+    if (hoverStandOffPx > 0) {
       if (collector.phase === 'outbound' && k === maxS) {
         const prev = boardPointToCanvas(path[maxS - 1].x, path[maxS - 1].y, size);
         const dx = prev.x - pt.x;
         const dy = prev.y - pt.y;
         const dist = Math.hypot(dx, dy);
         if (dist > 0.01) {
-          const pull = Math.min(dist * 0.65, grappleStandOffPx);
+          const pull = Math.min(dist * 0.45, hoverStandOffPx);
           return { x: pt.x + (dx / dist) * pull, y: pt.y + (dy / dist) * pull };
         }
       } else if (collector.phase === 'returning' && k === 0) {
@@ -498,7 +617,7 @@ function smoothCollectorSample(
         const dy = next.y - pt.y;
         const dist = Math.hypot(dx, dy);
         if (dist > 0.01) {
-          const pull = Math.min(dist * 0.65, grappleStandOffPx);
+          const pull = Math.min(dist * 0.45, hoverStandOffPx);
           return { x: pt.x + (dx / dist) * pull, y: pt.y + (dy / dist) * pull };
         }
       }
@@ -507,10 +626,13 @@ function smoothCollectorSample(
   };
 
   const s = Math.max(0, Math.min(maxS, progressAt));
-  const cornerR = 0.42;
+  // Wide quadratic Bezier corner radius eliminates all 90° grid snaps on lane turns.
+  const cornerR = 0.46;
   const nearK = Math.round(s);
   let bx = 0;
   let by = 0;
+  let tx = 0;
+  let ty = -1;
 
   if (nearK >= 1 && nearK <= maxS - 1 && Math.abs(s - nearK) < cornerR) {
     const dx1 = path[nearK].x - path[nearK - 1].x;
@@ -529,6 +651,8 @@ function smoothCollectorSample(
       const om = 1 - u;
       bx = om * om * ax + 2 * om * u * pCorner.x + u * u * cx;
       by = om * om * ay + 2 * om * u * pCorner.y + u * u * cy;
+      tx = 2 * om * (pCorner.x - ax) + 2 * u * (cx - pCorner.x);
+      ty = 2 * om * (pCorner.y - ay) + 2 * u * (cy - pCorner.y);
     } else {
       const seg = Math.min(Math.floor(s), maxS - 1);
       const frac = s - seg;
@@ -536,6 +660,8 @@ function smoothCollectorSample(
       const p1 = wp(seg + 1);
       bx = p0.x + (p1.x - p0.x) * frac;
       by = p0.y + (p1.y - p0.y) * frac;
+      tx = p1.x - p0.x;
+      ty = p1.y - p0.y;
     }
   } else {
     const seg = Math.min(Math.floor(s), maxS - 1);
@@ -544,12 +670,14 @@ function smoothCollectorSample(
     const p1 = wp(seg + 1);
     bx = p0.x + (p1.x - p0.x) * frac;
     by = p0.y + (p1.y - p0.y) * frac;
+    tx = p1.x - p0.x;
+    ty = p1.y - p0.y;
   }
 
   const fromBarn = collector.phase === 'outbound' ? s : maxS - s;
   const uBarn = Math.max(0, Math.min(1, fromBarn / 0.55));
   const doorDip = (1 - uBarn) * (1 - uBarn) * 14;
-  return { x: bx, y: by + doorDip, fromBarn, s, maxS };
+  return { x: bx, y: by + doorDip, tx, ty, fromBarn, s, maxS };
 }
 
 /**
@@ -651,351 +779,268 @@ function drawGoldfinch(
 }
 
 /**
- * Overhead / top-down farm tractor with a front-end hydraulic hay-bale grapple attachment.
- * Rotates smoothly through all 360° like Colony Flow's ants, steering its front tires into
- * corners, spreading its grapple jaws to grab puzzle hay bales, and hauling them into the barn.
+ * Compact, high-readability top-down Prairie Honeybee rendered at 60fps on `<canvas>`:
+ * - Offset grounded drop shadow beneath the bee for floating depth above the board
+ * - Color-coded radial pollen glow + crisp assigned-color accent ring for instant lane readability
+ * - Plump oval golden-yellow & dark-brown striped abdomen, warm fuzzy thorax, tiny bobbing antennae
+ * - Rapidly fluttering translucent white wings (or shimmering sky-blue Clean Water Pass supporter wings)
+ * - Plump color-coded pollen baskets + harvested cube parcel on the return trip
  */
-function drawTractor(
+function drawHoneybee(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   scale: number,
   heading: number,
-  steer: number,
-  wheelPhase: number,
-  grappleOpen: number,
+  bank: number,
   time: number,
   id: number,
   carry: Shades | null,
-  body: Shades,
-  speed = 1,
+  laneColorHex: string,
+  laneShades: Shades,
+  cleanWaterSkin: boolean,
 ) {
-  const rumble = Math.sin(time * 0.055 * speed + id * 2.3) * 0.13;
+  const wingPrimary = Math.sin(time * 0.058 + id * 1.93);
+  const wingSecondary = Math.sin(time * 0.116 + id * 0.77);
+  const flutter = wingPrimary * 0.78 + wingSecondary * 0.22;
+  const hoverBob = Math.sin(time * 0.009 + id * 1.37) * 0.35;
 
-  // 1. World-space ground shadow (light from top-left regardless of travel heading).
+  // 1. Grounded drop shadow offset below-right (world space) so the bee visibly floats above the puzzle board.
   ctx.save();
-  ctx.translate(x + 1.35 * scale, y + 2.3 * scale);
+  ctx.translate(x + 2.1 * scale, y + (4.5 - hoverBob * 0.5) * scale);
   ctx.rotate(heading);
   ctx.scale(scale, scale);
-  ctx.fillStyle = 'rgba(58, 28, 8, 0.25)';
-  rr(ctx, -7.6, -6.4, 14.4, 12.8, 3.6);
+  ctx.fillStyle = 'rgba(34, 20, 8, 0.23)';
+  ctx.beginPath();
+  ctx.ellipse(-0.4, 0, 6.4, 4.3, 0, 0, Math.PI * 2);
   ctx.fill();
-  rr(ctx, 5.4, -4.4, carry ? 7.8 : 5.8, 8.8, 2.4);
+  ctx.fillStyle = 'rgba(34, 20, 8, 0.10)';
+  ctx.beginPath();
+  ctx.ellipse(0.4, 0, 4.4, 6.8 + Math.abs(flutter) * 1.2, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
+  // 2. Color-coded pollen glow + crisp lane-color accent halo ring so players read assigned colors effortlessly.
   ctx.save();
-  ctx.translate(x, y);
+  ctx.translate(x, y + hoverBob * scale);
+  const glowR = (carry ? 11.4 : 9.6) * scale;
+  const glow = ctx.createRadialGradient(0, 0, 1.2 * scale, 0, 0, glowR);
+  glow.addColorStop(0, hexToRgba(laneColorHex, carry ? 0.44 : 0.34));
+  glow.addColorStop(0.62, hexToRgba(laneColorHex, 0.16));
+  glow.addColorStop(1, hexToRgba(laneColorHex, 0));
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(0, 0, glowR, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Crisp subtle color-coded accent ring around the hovering bee.
+  ctx.strokeStyle = hexToRgba(laneShades.light, carry ? 0.88 : 0.72);
+  ctx.lineWidth = Math.max(0.9, 1.15 * scale);
+  ctx.beginPath();
+  ctx.arc(0, 0, 6.9 * scale, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = hexToRgba(laneColorHex, 0.92);
+  ctx.lineWidth = Math.max(0.65, 0.78 * scale);
+  ctx.beginPath();
+  ctx.arc(0, 0, 6.25 * scale, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // 3. Bee local space (aligned to smooth flight heading + gentle turn banking).
+  ctx.save();
+  ctx.translate(x, y + hoverBob * scale);
   ctx.rotate(heading);
-  ctx.scale(scale, scale);
-  ctx.translate(0, rumble);
+  ctx.scale(scale, scale * (1 - Math.abs(bank) * 0.06));
+  ctx.translate(0, bank * 0.7);
 
-  // 2. Twin front-end loader boom arms & hydraulic rams extending ahead of the hood.
+  // Harvested 3D color parcel tucked cleanly in front + plump color-coded pollen baskets on hind sides.
+  if (carry) {
+    drawBlockTileAt(ctx, 5.1, -2.35, 4.4, 4.7, carry);
+    for (const side of [-1, 1] as const) {
+      ctx.fillStyle = laneShades.base;
+      ctx.strokeStyle = laneShades.ink;
+      ctx.lineWidth = 0.6;
+      ctx.beginPath();
+      ctx.ellipse(-2.1, side * 3.85, 1.85, 1.2, side * 0.25, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = laneShades.light;
+      ctx.beginPath();
+      ctx.arc(-1.85, side * 3.65, 0.58, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    // Outbound color-coded pollen-saddle dots so lane color is doubly clear even inside the body silhouette.
+    for (const side of [-1, 1] as const) {
+      ctx.fillStyle = laneShades.base;
+      ctx.strokeStyle = '#2a170b';
+      ctx.lineWidth = 0.5;
+      ctx.beginPath();
+      ctx.ellipse(-1.9, side * 3.35, 1.25, 0.82, side * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  // 4. Tiny delicate antennae at the front of the head.
+  const antWiggle = Math.sin(time * 0.014 + id * 2.1) * 0.16;
+  ctx.strokeStyle = '#24130a';
+  ctx.lineWidth = 0.72;
+  ctx.lineCap = 'round';
   for (const side of [-1, 1] as const) {
-    // Silver hydraulic piston cylinder.
-    ctx.strokeStyle = '#cfd7e3';
-    ctx.lineWidth = 0.85;
     ctx.beginPath();
-    ctx.moveTo(2.2, side * 2.35);
-    ctx.lineTo(6.9, side * 2.85);
+    ctx.moveTo(4.9, side * 0.95);
+    ctx.quadraticCurveTo(6.7, side * (1.55 + antWiggle), 7.65, side * (2.55 + antWiggle));
+    ctx.stroke();
+    ctx.fillStyle = cleanWaterSkin ? '#7ce8ff' : '#f7b728';
+    ctx.beginPath();
+    ctx.arc(7.65, side * (2.55 + antWiggle), 0.52, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 5. Plump oval abdomen (golden-yellow with crisp dark-brown stripes).
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(-2.35, 0, 4.35, 3.35, 0, 0, Math.PI * 2);
+  const abdGrad = ctx.createLinearGradient(-6.6, -2.5, 1.8, 2.5);
+  abdGrad.addColorStop(0, '#eaa012');
+  abdGrad.addColorStop(0.55, '#ffd43b');
+  abdGrad.addColorStop(1, '#ffe474');
+  ctx.fillStyle = abdGrad;
+  ctx.fill();
+
+  // Clip 3 warm dark-espresso honeybee stripes cleanly inside the oval abdomen.
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = '#331b0e';
+  ctx.fillRect(-5.65, -4, 1.25, 8);
+  ctx.fillRect(-3.35, -4, 1.35, 8);
+  ctx.fillRect(-0.95, -4, 1.2, 8);
+
+  // Subtle color-coded pollen band accent on the abdomen tip.
+  ctx.fillStyle = hexToRgba(laneShades.light, 0.42);
+  ctx.beginPath();
+  ctx.ellipse(-2.4, -1.15, 2.8, 1.05, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.strokeStyle = '#26140a';
+  ctx.lineWidth = 0.82;
+  ctx.beginPath();
+  ctx.ellipse(-2.35, 0, 4.35, 3.35, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Tiny tucked tail tip.
+  ctx.fillStyle = '#26140a';
+  ctx.beginPath();
+  ctx.moveTo(-6.45, -0.75);
+  ctx.lineTo(-7.55, 0);
+  ctx.lineTo(-6.45, 0.75);
+  ctx.closePath();
+  ctx.fill();
+
+  // 6. Fuzzy warm honey-brown thorax + espresso head.
+  ctx.fillStyle = '#593216';
+  ctx.strokeStyle = '#24130a';
+  ctx.lineWidth = 0.78;
+  ctx.beginPath();
+  ctx.ellipse(1.65, 0, 2.55, 2.65, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Golden-amber fuzzy collar on thorax (or subtle sky-aqua supporter collar for Clean Water Pass).
+  ctx.fillStyle = cleanWaterSkin ? '#9beeff' : '#e89d1e';
+  ctx.beginPath();
+  ctx.ellipse(1.9, 0, 1.65, 1.95, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Lane-color nectar dot on top of thorax so players can spot assigned color directly on the bee too.
+  ctx.fillStyle = laneShades.light;
+  ctx.strokeStyle = laneShades.ink;
+  ctx.lineWidth = 0.45;
+  ctx.beginPath();
+  ctx.arc(1.55, 0, 1.05, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Rounded dark head + glossy compound eyes.
+  ctx.fillStyle = '#2a160c';
+  ctx.strokeStyle = '#170b05';
+  ctx.lineWidth = 0.65;
+  ctx.beginPath();
+  ctx.ellipse(4.15, 0, 1.65, 2.05, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  for (const side of [-1, 1] as const) {
+    ctx.fillStyle = '#fff6dc';
+    ctx.beginPath();
+    ctx.arc(4.55, side * 1.05, 0.36, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 7. Rapidly fluttering 60fps translucent double wings (white gossamer or shimmering Clean Water sky-blue!).
+  for (const side of [-1, 1] as const) {
+    const bankTilt = side * bank * 0.18;
+    const sweep = -0.58 + flutter * 0.46 + bankTilt;
+    const ghostSweep = -0.58 - flutter * 0.34 + bankTilt;
+
+    // Motion-blur gossamer trailing wing pass for silky 60fps flutter.
+    ctx.save();
+    ctx.translate(1.35, side * 1.45);
+    ctx.scale(1, side);
+    ctx.rotate(ghostSweep);
+    ctx.fillStyle = cleanWaterSkin ? 'rgba(150, 232, 255, 0.28)' : 'rgba(255, 255, 255, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(-1.4, 3.55, 2.15, 4.35, 0.24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Primary forewing + smaller hindwing.
+    ctx.save();
+    ctx.translate(1.45, side * 1.45);
+    ctx.scale(1, side);
+    ctx.rotate(sweep);
+
+    // Hindwing
+    ctx.fillStyle = cleanWaterSkin ? 'rgba(176, 240, 255, 0.68)' : 'rgba(255, 253, 246, 0.68)';
+    ctx.strokeStyle = cleanWaterSkin ? 'rgba(84, 198, 240, 0.72)' : 'rgba(198, 178, 146, 0.62)';
+    ctx.lineWidth = 0.45;
+    ctx.beginPath();
+    ctx.ellipse(-2.45, 2.55, 1.45, 2.85, 0.38, 0, Math.PI * 2);
+    ctx.fill();
     ctx.stroke();
 
-    // Heavy steel loader boom arm.
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = '#1b1e24';
-    ctx.lineWidth = 2.05;
+    // Forewing with translucent pearlescent / sky-blue shimmer
+    const wingGrad = ctx.createLinearGradient(-2.6, 0.4, 0.8, 6.6);
+    if (cleanWaterSkin) {
+      const shimmer = 0.82 + 0.14 * Math.sin(time * 0.012 + id);
+      wingGrad.addColorStop(0, `rgba(232, 252, 255, ${shimmer.toFixed(2)})`);
+      wingGrad.addColorStop(0.55, 'rgba(154, 231, 255, 0.84)');
+      wingGrad.addColorStop(1, 'rgba(104, 208, 250, 0.66)');
+    } else {
+      wingGrad.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
+      wingGrad.addColorStop(0.65, 'rgba(252, 249, 238, 0.78)');
+      wingGrad.addColorStop(1, 'rgba(240, 232, 212, 0.54)');
+    }
+    ctx.fillStyle = wingGrad;
+    ctx.strokeStyle = cleanWaterSkin ? 'rgba(72, 190, 238, 0.88)' : 'rgba(164, 142, 112, 0.72)';
+    ctx.lineWidth = 0.55;
     ctx.beginPath();
-    ctx.moveTo(0.6, side * 3.0);
-    ctx.lineTo(7.25, side * 3.15);
+    ctx.ellipse(-1.1, 3.75, 2.15, 4.55, 0.22, 0, Math.PI * 2);
+    ctx.fill();
     ctx.stroke();
 
-    ctx.strokeStyle = '#4e5563';
-    ctx.lineWidth = 1.25;
-    ctx.beginPath();
-    ctx.moveTo(0.6, side * 3.0);
-    ctx.lineTo(7.25, side * 3.15);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#9aa3b2';
+    // Delicate wing vein highlight
+    ctx.strokeStyle = cleanWaterSkin ? 'rgba(255, 255, 255, 0.78)' : 'rgba(255, 255, 255, 0.82)';
     ctx.lineWidth = 0.42;
     ctx.beginPath();
-    ctx.moveTo(1.1, side * 2.85);
-    ctx.lineTo(6.9, side * 3.0);
+    ctx.moveTo(-0.35, 0.85);
+    ctx.quadraticCurveTo(-0.95, 3.2, -1.65, 6.2);
     ctx.stroke();
 
-    // Tractor-painted loader mounting bracket on chassis flank.
-    ctx.fillStyle = body.dark;
-    ctx.strokeStyle = body.ink;
-    ctx.lineWidth = 0.55;
-    rr(ctx, 0.1, side > 0 ? 2.35 : -3.65, 2.1, 1.3, 0.45);
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Heavy steel grapple crossbar / hay-bale cradle backstop.
-  ctx.fillStyle = '#323741';
-  ctx.strokeStyle = '#181b20';
-  ctx.lineWidth = 0.7;
-  rr(ctx, 6.75, -4.3, 1.35, 8.6, 0.6);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#7c8596';
-  ctx.fillRect(7.05, -3.7, 0.45, 7.4);
-
-  // 3. Carried 3D puzzle block nestled cleanly on the front loader forks.
-  if (carry) {
-    drawBlockTileAt(ctx, 7.55, -3.45, 5.8, 6.9, carry);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
-    ctx.lineWidth = 0.48;
-    rr(ctx, 7.65, -3.35, 5.6, 6.7, 1.25);
-    ctx.stroke();
-  }
-
-  // 4. Clean front-loader clamp arms.
-  const jawAngle = carry
-    ? 0.03 + Math.sin(time * 0.022 + id) * 0.01
-    : 0.1 + grappleOpen * 0.42;
-  for (const side of [-1, 1] as const) {
-    ctx.save();
-    ctx.translate(7.5, side * 3.9);
-    ctx.scale(1, side);
-    ctx.rotate(jawAngle);
-
-    ctx.beginPath();
-    ctx.moveTo(-0.2, -0.55);
-    ctx.lineTo(4.8, -0.45);
-    ctx.quadraticCurveTo(5.6, -0.45, 5.6, -1.2);
-    ctx.lineTo(0.1, -1.25);
-    ctx.closePath();
-    ctx.fillStyle = '#474e5c';
-    ctx.fill();
-    ctx.strokeStyle = '#181b21';
-    ctx.lineWidth = 0.65;
-    ctx.lineJoin = 'round';
-    ctx.stroke();
-
-    ctx.strokeStyle = '#b4bfd1';
-    ctx.lineWidth = 0.45;
-    ctx.beginPath();
-    ctx.moveTo(0.35, -0.7);
-    ctx.lineTo(4.7, -0.62);
-    ctx.stroke();
-
-    ctx.fillStyle = '#f5be36';
-    ctx.strokeStyle = '#23262d';
-    ctx.lineWidth = 0.5;
-    ctx.beginPath();
-    ctx.arc(0, -0.35, 0.78, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
     ctx.restore();
-  }
-
-  // 5. Rear drawbar hitch & front/rear steel axles.
-  ctx.fillStyle = '#3d434f';
-  ctx.strokeStyle = '#1a1d22';
-  ctx.lineWidth = 0.6;
-  rr(ctx, -8.15, -1.05, 1.5, 2.1, 0.5);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = '#262a32';
-  ctx.fillRect(-4.9, -5.8, 1.8, 11.6);
-  ctx.fillRect(3.55, -4.65, 1.1, 9.3);
-
-  // 6. Four agricultural tires from above (steerable front wheels + wide chevron-lugged rear wheels).
-  for (const side of [-1, 1] as const) {
-    // Steerable front wheel.
-    ctx.save();
-    ctx.translate(4.1, side * 4.65);
-    ctx.rotate(steer);
-    ctx.fillStyle = '#1f2228';
-    ctx.strokeStyle = '#101216';
-    ctx.lineWidth = 0.65;
-    rr(ctx, -2.15, -1.05, 4.3, 2.1, 0.72);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.save();
-    rr(ctx, -1.95, -0.9, 3.9, 1.8, 0.55);
-    ctx.clip();
-    ctx.strokeStyle = '#474e5c';
-    ctx.lineWidth = 0.7;
-    const frontShift = ((wheelPhase * 1.2) % 1.4 + 1.4) % 1.4;
-    for (let tx = -2.4 + frontShift; tx <= 2.4; tx += 1.4) {
-      ctx.beginPath();
-      ctx.moveTo(tx, -1.0);
-      ctx.lineTo(tx - 0.25 * side, 1.0);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // Yellow outer wheel rim peek.
-    ctx.fillStyle = '#f2c438';
-    ctx.fillRect(-0.95, side > 0 ? 0.68 : -0.95, 1.9, 0.28);
-    ctx.restore();
-
-    // Wide rear tractor tire with angled chevron lugs.
-    ctx.save();
-    ctx.translate(-4.05, side * 5.6);
-    ctx.fillStyle = '#1e2127';
-    ctx.strokeStyle = '#0f1115';
-    ctx.lineWidth = 0.75;
-    rr(ctx, -3.45, -1.52, 6.9, 3.04, 1.05);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.save();
-    rr(ctx, -3.2, -1.35, 6.4, 2.7, 0.85);
-    ctx.clip();
-    ctx.strokeStyle = '#49505e';
-    ctx.lineWidth = 0.88;
-    const rearShift = ((wheelPhase * 1.45) % 1.75 + 1.75) % 1.75;
-    for (let tx = -4.0 + rearShift; tx <= 4.2; tx += 1.75) {
-      ctx.beginPath();
-      ctx.moveTo(tx + 0.35, 0);
-      ctx.lineTo(tx - 0.3, -1.4);
-      ctx.moveTo(tx + 0.35, 0);
-      ctx.lineTo(tx - 0.3, 1.4);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // Classic yellow rear wheel dish edge on outer face.
-    ctx.fillStyle = '#f2c438';
-    rr(ctx, -1.65, side > 0 ? 1.06 : -1.42, 3.3, 0.36, 0.18);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // 7. Painted rear fenders flanking the cab.
-  for (const side of [-1, 1] as const) {
-    ctx.fillStyle = body.dark;
-    ctx.strokeStyle = body.ink;
-    ctx.lineWidth = 0.72;
-    rr(ctx, -6.95, side > 0 ? 2.7 : -4.85, 5.8, 2.15, 0.85);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = body.base;
-    rr(ctx, -6.45, side > 0 ? 2.9 : -4.45, 4.8, 1.35, 0.55);
-    ctx.fill();
-  }
-
-  // 8. Tapered tractor engine hood, racing stripe, grille vents, headlights & exhaust stack.
-  ctx.beginPath();
-  ctx.moveTo(-1.35, -3.05);
-  ctx.lineTo(5.15, -2.35);
-  ctx.quadraticCurveTo(6.45, -2.2, 6.45, -1.15);
-  ctx.lineTo(6.45, 1.15);
-  ctx.quadraticCurveTo(6.45, 2.2, 5.15, 2.35);
-  ctx.lineTo(-1.35, 3.05);
-  ctx.closePath();
-  ctx.fillStyle = body.dark;
-  ctx.fill();
-  ctx.strokeStyle = body.ink;
-  ctx.lineWidth = 0.82;
-  ctx.stroke();
-
-  // Raised center hood crown.
-  ctx.beginPath();
-  ctx.moveTo(-1.15, -2.35);
-  ctx.lineTo(5.35, -1.75);
-  ctx.quadraticCurveTo(6.1, -1.65, 6.1, 0);
-  ctx.quadraticCurveTo(6.1, 1.65, 5.35, 1.75);
-  ctx.lineTo(-1.15, 2.35);
-  ctx.closePath();
-  ctx.fillStyle = body.base;
-  ctx.fill();
-
-  ctx.fillStyle = body.light;
-  ctx.globalAlpha = 0.45;
-  rr(ctx, -0.85, -1.2, 6.1, 2.4, 0.9);
-  ctx.fill();
-  ctx.globalAlpha = 1;
-
-  // Cream-gold farm hood stripe.
-  ctx.fillStyle = 'rgba(255, 246, 206, 0.9)';
-  rr(ctx, -0.75, -0.44, 5.45, 0.88, 0.42);
-  ctx.fill();
-
-  // Front grille louver vents.
-  ctx.strokeStyle = body.ink;
-  ctx.lineWidth = 0.58;
-  for (const gx of [4.85, 5.45]) {
-    ctx.beginPath();
-    ctx.moveTo(gx, -1.35);
-    ctx.lineTo(gx, 1.35);
-    ctx.stroke();
-  }
-
-  // Twin warm front headlights.
-  for (const side of [-1, 1] as const) {
-    ctx.fillStyle = 'rgba(255, 244, 180, 0.24)';
-    ctx.beginPath();
-    ctx.ellipse(7.0, side * 1.55, 1.3, 0.75, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#fff6b8';
-    ctx.strokeStyle = '#4a3610';
-    ctx.lineWidth = 0.45;
-    ctx.beginPath();
-    ctx.ellipse(6.15, side * 1.52, 0.55, 0.72, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Vertical exhaust stack cap seen from above.
-  ctx.fillStyle = '#5c6472';
-  ctx.strokeStyle = '#171a20';
-  ctx.lineWidth = 0.55;
-  ctx.beginPath();
-  ctx.arc(2.55, -1.78, 1.02, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#1b1e24';
-  ctx.beginPath();
-  ctx.arc(2.55, -1.78, 0.52, 0, Math.PI * 2);
-  ctx.fill();
-
-  // 9. Overhead operator cab: wraparound tinted glass + painted ribbed roof canopy.
-  ctx.fillStyle = '#a4e1ff';
-  ctx.strokeStyle = '#25313f';
-  ctx.lineWidth = 0.78;
-  rr(ctx, -6.75, -3.65, 6.2, 7.3, 1.5);
-  ctx.fill();
-  ctx.stroke();
-
-  // Front windshield reflection glint.
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
-  ctx.lineWidth = 0.65;
-  ctx.beginPath();
-  ctx.moveTo(-1.05, -2.55);
-  ctx.lineTo(-1.05, -0.55);
-  ctx.stroke();
-
-  // Painted cab roof canopy.
-  ctx.fillStyle = body.base;
-  ctx.strokeStyle = body.ink;
-  ctx.lineWidth = 0.8;
-  rr(ctx, -6.3, -3.08, 4.95, 6.16, 1.25);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = body.light;
-  ctx.globalAlpha = 0.5;
-  rr(ctx, -5.75, -2.45, 3.85, 4.9, 0.9);
-  ctx.fill();
-  ctx.globalAlpha = 1;
-
-  // Stamped longitudinal cab roof ribs.
-  ctx.strokeStyle = body.dark;
-  ctx.lineWidth = 0.65;
-  ctx.lineCap = 'round';
-  for (const ry of [-1.15, 1.15]) {
-    ctx.beginPath();
-    ctx.moveTo(-5.35, ry);
-    ctx.lineTo(-2.25, ry);
-    ctx.stroke();
   }
 
   ctx.restore();
@@ -1010,7 +1055,16 @@ interface Particle {
   maxLife: number;
   size: number;
   color: string;
-  kind?: 'spark' | 'dust';
+  kind: 'pollen' | 'sparkle' | 'ring';
+}
+
+interface BeeFlightState {
+  angle: number;
+  bank: number;
+  visualProg: number;
+  phase: 'outbound' | 'returning';
+  trail: Array<{ x: number; y: number }>;
+  lastTrailAt: number;
 }
 
 export function GameBoard({
@@ -1019,6 +1073,7 @@ export function GameBoard({
   sprite,
   speed,
   paused,
+  hasSupporterPass = false,
   dispatch,
 }: {
   game: GameState;
@@ -1026,45 +1081,85 @@ export function GameBoard({
   sprite: Sprite;
   speed: number;
   paused: boolean;
+  hasSupporterPass?: boolean;
   dispatch: Dispatch<GameAction>;
 }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const latest = useRef({ game, showAccessible, sprite });
-  latest.current = { game, showAccessible, sprite };
+  const boardCanvasRef = useRef<HTMLCanvasElement>(null);
+  const beeCanvasRef = useRef<HTMLCanvasElement>(null);
+  const latest = useRef({ game, showAccessible, sprite, hasSupporterPass });
+  latest.current = { game, showAccessible, sprite, hasSupporterPass };
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d');
-    if (!canvas || !ctx) return;
-    canvas.width = CANVAS_W * SCALE;
-    canvas.height = CANVAS_H * SCALE;
-    const backdrop = makeLayer();
-    const tiles = makeLayer();
+    const boardCanvas = boardCanvasRef.current;
+    const beeCanvas = beeCanvasRef.current;
+    const boardCtx = boardCanvas?.getContext('2d');
+    const beeCtx = beeCanvas?.getContext('2d');
+    if (!boardCanvas || !beeCanvas || !boardCtx || !beeCtx) return;
+
+    const getDpr = () =>
+      typeof window !== 'undefined' ? Math.min(3, Math.max(1, window.devicePixelRatio || 1)) : SCALE;
+
+    let activeDpr = getDpr();
+    syncCanvasDpr(boardCanvas, activeDpr);
+    syncCanvasDpr(beeCanvas, activeDpr);
+
+    const backdrop = makeLayer(activeDpr);
+    const tiles = makeLayer(activeDpr);
     let backdropSize = -1;
+    let backdropDpr = -1;
     let drawnBoard: Tile[][] | null = null;
     let drawnLevel = -1;
     let drawnOverlay = false;
+    let drawnDpr = -1;
     let celebrated = false;
     const prevReturning = new Map<number, { x: number; y: number; color: string }>();
+    const seenCollectorIds = new Set<number>();
+    let tileComboIndex = 0;
+    let lastTilePickupAt = 0;
     const particles: Particle[] = [];
-    const headings = new Map<number, { angle: number; spinBias: 1 | -1 }>();
+    const flightStates = new Map<number, BeeFlightState>();
     let previous = performance.now();
     let accum = 0;
     let frame = 0;
 
-    const burst = (x: number, y: number, color: string, count: number, power: number) => {
+    const spawnPollenBurst = (
+      x: number,
+      y: number,
+      tileHex: string,
+      count: number,
+      power: number,
+      cleanWater: boolean,
+    ) => {
+      // Soft golden + tile-colored expanding pollen halo ring
+      particles.push({
+        x,
+        y,
+        vx: 0,
+        vy: 0,
+        life: 0,
+        maxLife: 0.36,
+        size: 3.4,
+        color: cleanWater ? '#9ceeff' : '#ffe066',
+        kind: 'ring',
+      });
+
+      const paletteChoices = cleanWater
+        ? [tileHex, '#ffe474', '#8cebff', '#fff9db']
+        : [tileHex, '#ffd43b', '#ffe885', '#fff8dc'];
+
       for (let i = 0; i < count; i += 1) {
-        const angle = Math.random() * Math.PI * 2;
-        const speedPx = power * (0.4 + Math.random() * 0.8);
+        const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.55;
+        const speedPx = power * (0.35 + Math.random() * 0.65);
         particles.push({
-          x,
-          y,
+          x: x + (Math.random() - 0.5) * 2.5,
+          y: y + (Math.random() - 0.5) * 2.5,
           vx: Math.cos(angle) * speedPx,
-          vy: Math.sin(angle) * speedPx - power * 0.6,
+          vy: Math.sin(angle) * speedPx - 14 - Math.random() * 14,
           life: 0,
-          maxLife: 0.45 + Math.random() * 0.45,
-          size: 1.4 + Math.random() * 2.2,
-          color,
+          maxLife: 0.42 + Math.random() * 0.34,
+          size: 1.5 + Math.random() * 1.8,
+          color: paletteChoices[i % paletteChoices.length],
+          kind: i % 2 === 0 ? 'sparkle' : 'pollen',
         });
       }
     };
@@ -1080,273 +1175,411 @@ export function GameBoard({
           dispatch({ type: 'STEP', steps });
         }
       }
-      const renderOffset = paused ? 0 : accum * COLLECTOR_SPEED;
 
       const current = latest.current;
       const level = activeLevel(current.game);
       const board = current.game.board;
       const size = board.length;
       const cell = GRID_PX / size;
+      const renderOffset = paused ? 0 : accum * collectorSpeedForSize(size);
 
-      if (backdropSize !== size) {
-        drawBackdrop(backdrop, size);
-        backdropSize = size;
+      // Keep both canvases razor-sharp on high-DPI mobile WebViews (Android + iOS).
+      const nextDpr = getDpr();
+      if (nextDpr !== activeDpr) {
+        activeDpr = nextDpr;
+        syncCanvasDpr(boardCanvas, activeDpr);
+        syncCanvasDpr(beeCanvas, activeDpr);
       }
-      if (board !== drawnBoard || drawnLevel !== level.id || drawnOverlay !== current.showAccessible) {
+
+      if (backdropSize !== size || backdropDpr !== activeDpr) {
+        drawBackdrop(backdrop, size, activeDpr);
+        backdropSize = size;
+        backdropDpr = activeDpr;
+      }
+
+      const needsBoardComposite =
+        board !== drawnBoard ||
+        drawnLevel !== level.id ||
+        drawnOverlay !== current.showAccessible ||
+        drawnDpr !== activeDpr;
+
+      if (needsBoardComposite) {
         if (drawnBoard && drawnLevel === level.id && drawnBoard.length === size) {
+          let newlyCleared = 0;
+          const pickupParticles = size >= 28 ? 5 : 7;
           board.forEach((row, r) =>
             row.forEach((tile, c) => {
               if (tile.state === 'EMPTY' && drawnBoard![r][c].state !== 'EMPTY') {
-                burst(
+                newlyCleared += 1;
+                spawnPollenBurst(
                   GRID_LEFT + (c + 0.5) * cell,
                   GRID_TOP + (r + 0.5) * cell,
                   level.palette[tile.colorId],
-                  6,
-                  54,
+                  pickupParticles,
+                  42,
+                  current.hasSupporterPass,
                 );
               }
             }),
           );
+          if (newlyCleared > 0) {
+            if (now - lastTilePickupAt > 1200) {
+              tileComboIndex = 0;
+            }
+            sfx.playTilePluck(tileComboIndex);
+            tileComboIndex += newlyCleared;
+            lastTilePickupAt = now;
+            if (tileComboIndex >= 6 && tileComboIndex % 6 === 0) {
+              sfx.playPollenChime();
+            }
+          }
         }
-        if (drawnLevel !== level.id) celebrated = false;
-        drawTileLayer(tiles, board, level.palette, current.showAccessible);
+        if (drawnLevel !== level.id) {
+          celebrated = false;
+          tileComboIndex = 0;
+          lastTilePickupAt = 0;
+          seenCollectorIds.clear();
+          flightStates.clear();
+          sfx.resetTileCombo();
+        }
+        drawTileLayer(tiles, board, level.palette, current.showAccessible, activeDpr);
         drawnBoard = board;
         drawnLevel = level.id;
         drawnOverlay = current.showAccessible;
+        drawnDpr = activeDpr;
+
+        // Composite static board + apiary barns once onto `boardCanvas` (untouched on intermediate 60fps bee frames).
+        boardCtx.setTransform(1, 0, 0, 1, 0, 0);
+        boardCtx.clearRect(0, 0, boardCanvas.width, boardCanvas.height);
+        boardCtx.drawImage(backdrop, 0, 0);
+        boardCtx.drawImage(tiles, 0, 0);
+        boardCtx.setTransform(activeDpr, 0, 0, activeDpr, 0, 0);
+
+        const homes = levelHomePoints(level);
+        const barnScale = homes.length > 1 ? 0.82 : 1;
+        for (const home of homes) {
+          const pt = boardPointToCanvas(home.x, home.y, size);
+          boardCtx.fillStyle = '#626989';
+          rr(boardCtx, pt.x - 13 * barnScale, ROAD_BOTTOM_Y, 26 * barnScale, 26, 5);
+          boardCtx.fill();
+          drawBarn(boardCtx, pt.x, ROAD_BOTTOM_Y + 4, barnScale);
+        }
       }
 
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(backdrop, 0, 0);
-      ctx.drawImage(tiles, 0, 0);
-      ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+      // Clear and paint the lightweight 60fps HTML5 `<canvas>` Honeybee overlay.
+      beeCtx.setTransform(activeDpr, 0, 0, activeDpr, 0, 0);
+      beeCtx.clearRect(0, 0, CANVAS_W, CANVAS_H);
 
-      const pulse = 0.55 + Math.sin(now / 120) * 0.35;
-      ctx.strokeStyle = `rgba(255, 255, 255, ${pulse})`;
-      ctx.lineWidth = 1.6;
+      // Subtle warm pulsing highlight on tiles currently targeted by inbound honeybees.
+      const pulse = 0.42 + Math.sin(now / 150) * 0.26;
+      const pulseInset = Math.min(1.2, cell * 0.09);
+      const pulseRadius = Math.min(3, Math.max(1.8, cell * 0.22));
+      beeCtx.strokeStyle = `rgba(255, 248, 210, ${pulse})`;
+      beeCtx.lineWidth = Math.min(1.45, Math.max(0.95, cell * 0.1));
       board.forEach((row, r) =>
         row.forEach((tile, c) => {
           if (tile.state !== 'RESERVED') return;
-          rr(ctx, GRID_LEFT + c * cell + 1.2, GRID_TOP + r * cell + 1.2, cell - 2.4, cell - 2.4, 3);
-          ctx.stroke();
+          rr(
+            beeCtx,
+            GRID_LEFT + c * cell + pulseInset,
+            GRID_TOP + r * cell + pulseInset,
+            cell - pulseInset * 2,
+            cell - pulseInset * 2,
+            pulseRadius,
+          );
+          beeCtx.stroke();
         }),
       );
-
-      const homes = levelHomePoints(level);
-      const barnScale = homes.length > 1 ? 0.82 : 1;
-      for (const home of homes) {
-        const pt = boardPointToCanvas(home.x, home.y, size);
-        ctx.fillStyle = '#626989';
-        rr(ctx, pt.x - 13 * barnScale, ROAD_BOTTOM_Y, 26 * barnScale, 26, 5);
-        ctx.fill();
-        drawBarn(ctx, pt.x, ROAD_BOTTOM_Y + 4, barnScale);
-      }
 
       const activeIds = new Set(current.game.collectors.map((c) => c.id));
       for (const [id, info] of prevReturning) {
         if (!activeIds.has(id)) {
-          burst(info.x, info.y, info.color, 5, 44);
+          spawnPollenBurst(info.x, info.y, info.color, 4, 30, current.hasSupporterPass);
           prevReturning.delete(id);
         }
       }
       for (const collector of current.game.collectors) {
+        if (!seenCollectorIds.has(collector.id)) {
+          seenCollectorIds.add(collector.id);
+          sfx.playBeeFlutter();
+        }
         if (collector.phase === 'returning') {
           const dest = collector.path[collector.path.length - 1];
           const destPt = boardPointToCanvas(dest.x, dest.y, size);
           prevReturning.set(collector.id, {
             x: destPt.x,
-            y: destPt.y + 20,
+            y: destPt.y + 16,
             color: level.palette[collector.colorId],
           });
         }
       }
 
-      const scale = Math.min(1.2, Math.max(0.82, (cell / 15) * 1.0));
-      const tractorScale = scale * 1.04;
-      const grappleStandOffPx = current.sprite === 'tractor' ? 9.8 * tractorScale : 7.5 * scale;
-      const dustColors = ['#ffffff', '#e8ecfa', '#cfd6ee', '#b7c0de'];
-      const ordered = current.game.collectors
-        .map((collector) => {
-          const prog = collector.progress + renderOffset;
-          return {
-            collector,
-            position: collectorPosition(collector, renderOffset),
-            sample: smoothCollectorSample(collector, prog, size, grappleStandOffPx),
-            prog,
-          };
-        })
-        .sort((a, b) => a.sample.y - b.sample.y);
+      const scale = Math.min(1.16, Math.max(0.68, cell / 14.5));
+      const beeScale = scale * (size >= 30 ? 1.04 : size >= 26 ? 1.08 : 1.14);
+      const hoverStandOffPx = current.sprite === 'goldfinch' ? 7.2 * scale : 2.6 * beeScale;
 
-      const poses = ordered.map((entry) => {
-        const { collector, sample, prog } = entry;
-        const eps = 0.045;
-        const ptBack = smoothCollectorSample(collector, Math.max(0, prog - eps), size, grappleStandOffPx);
-        const ptFwd = smoothCollectorSample(collector, Math.min(sample.maxS, prog + eps), size, grappleStandOffPx);
-        const vx = ptFwd.x - ptBack.x;
-        const vy = ptFwd.y - ptBack.y;
-        const prevState = headings.get(collector.id);
-        const targetAngle = Math.hypot(vx, vy) > 0.001 ? Math.atan2(vy, vx) : prevState?.angle ?? -Math.PI / 2;
-
-        let state = prevState;
-        if (!state) {
-          state = { angle: targetAngle, spinBias: collector.id % 2 === 0 ? 1 : -1 };
-          headings.set(collector.id, state);
-        } else if (!paused && realDelta > 0) {
-          let diff = wrapAngle(targetAngle - state.angle);
-          if (Math.abs(diff) > 2.65) {
-            diff = state.spinBias * Math.abs(diff);
-          }
-          const blend = 1 - Math.exp(-realDelta * 18 * speed);
-          const maxTurn = realDelta * 22 * speed;
-          const stepAngle =
-            Math.abs(diff) > 1.15
-              ? Math.sign(diff) * Math.min(Math.abs(diff), Math.max(Math.abs(diff) * blend, maxTurn * 0.78))
-              : diff * blend;
-          state.angle = wrapAngle(state.angle + stepAngle);
+      // Anti-clumping stream spacing: keep clean visual separation between bees in the same slot stream.
+      const streamGroups = new Map<string, Array<{ collector: Collector; rawProg: number }>>();
+      for (const collector of current.game.collectors) {
+        const rawProg = collector.progress + renderOffset;
+        const key = `${collector.slotId}:${collector.phase}`;
+        let group = streamGroups.get(key);
+        if (!group) {
+          group = [];
+          streamGroups.set(key, group);
         }
+        group.push({ collector, rawProg });
+      }
 
-        const ptLook = smoothCollectorSample(collector, Math.min(sample.maxS, prog + 0.34), size, grappleStandOffPx);
-        const lx = ptLook.x - sample.x;
-        const ly = ptLook.y - sample.y;
-        const lookAngle = Math.hypot(lx, ly) > 0.08 ? Math.atan2(ly, lx) : targetAngle;
-        const steerRaw = wrapAngle(lookAngle - state.angle) * 0.85;
-        const steer = Math.max(-0.48, Math.min(0.48, steerRaw));
-
-        let grappleOpen = 0.05;
-        if (collector.phase === 'outbound') {
-          const distToTarget = Math.max(0, sample.maxS - sample.s);
-          if (distToTarget >= 1.35) {
-            grappleOpen = 0.24;
-          } else if (distToTarget >= 0.18) {
-            const tOpen = 1 - (distToTarget - 0.18) / (1.35 - 0.18);
-            grappleOpen = 0.24 + 0.76 * Math.sin(tOpen * Math.PI * 0.5);
-          } else {
-            const tSnap = 1 - distToTarget / 0.18;
-            grappleOpen = 1.0 - 0.92 * tSnap;
-          }
-        }
-
-        const wheelPhase =
-          collector.phase === 'outbound' ? prog * 2.5 : (sample.maxS + prog) * 2.5;
-
-        return { ...entry, heading: state.angle, steer, grappleOpen, wheelPhase };
-      });
-
-      if (!paused && realDelta > 0) {
-        for (const { collector, position, sample, heading } of poses) {
-          const onRoad =
-            position.x < -0.28 ||
-            position.x > size - 0.72 ||
-            position.y < -0.28 ||
-            position.y > size - 0.72;
-          if (!onRoad || particles.length > 320 || sample.fromBarn < 0.45) continue;
-          const ux = Math.cos(heading);
-          const uy = Math.sin(heading);
-          const nx = -uy;
-          const ny = ux;
-          const puffs = Math.random() < Math.min(0.95, realDelta * speed * 22) ? (speed === 2 ? 2 : 1) : 0;
-          for (let p = 0; p < puffs; p += 1) {
-            const isPebble = Math.random() < 0.18;
-            const tireSide = (collector.id + p) % 2 === 0 ? -1 : 1;
-            const rearBack = 6.6 * tractorScale;
-            const rearSpread = 4.6 * tractorScale * tireSide;
-            particles.push({
-              x: sample.x - ux * rearBack + nx * rearSpread + (Math.random() - 0.5) * 2.4,
-              y: sample.y - uy * rearBack + ny * rearSpread + (Math.random() - 0.5) * 2.4,
-              vx: -ux * (16 + Math.random() * 20) + (Math.random() - 0.5) * 14,
-              vy: -uy * (14 + Math.random() * 18) - (2 + Math.random() * 7),
-              life: 0,
-              maxLife: isPebble ? 0.3 + Math.random() * 0.2 : 0.62 + Math.random() * 0.42,
-              size: isPebble ? 1.5 + Math.random() * 0.9 : 3.0 + Math.random() * 2.4,
-              color: isPebble ? '#8f7755' : dustColors[(collector.id + p) % dustColors.length],
-              kind: isPebble ? 'spark' : 'dust',
-            });
-          }
+      const spacedProgById = new Map<number, number>();
+      const minStreamGap = size >= 28 ? 0.84 : 0.92;
+      for (const group of streamGroups.values()) {
+        group.sort((a, b) => b.rawProg - a.rawProg);
+        let leaderProg = Infinity;
+        for (const item of group) {
+          const maxS = Math.max(0, item.collector.path.length - 1);
+          const desired = Math.max(0, Math.min(maxS, Math.min(item.rawProg, leaderProg - minStreamGap)));
+          spacedProgById.set(item.collector.id, desired);
+          leaderProg = desired;
         }
       }
 
+      const poses = current.game.collectors
+        .map((collector) => {
+          const rawProg = collector.progress + renderOffset;
+          const targetSpacedProg = spacedProgById.get(collector.id) ?? rawProg;
+          let state = flightStates.get(collector.id);
+
+          if (!state) {
+            const initSample = smoothCollectorSample(collector, targetSpacedProg, size, hoverStandOffPx);
+            const initAngle =
+              Math.hypot(initSample.tx, initSample.ty) > 0.001
+                ? Math.atan2(initSample.ty, initSample.tx)
+                : -Math.PI / 2;
+            state = {
+              angle: initAngle,
+              bank: 0,
+              visualProg: targetSpacedProg,
+              phase: collector.phase,
+              trail: [],
+              lastTrailAt: 0,
+            };
+            flightStates.set(collector.id, state);
+          } else if (state.phase !== collector.phase) {
+            state.phase = collector.phase;
+            state.visualProg = targetSpacedProg;
+          } else if (!paused && realDelta > 0) {
+            const progBlend = 1 - Math.exp(-realDelta * 22 * speed);
+            state.visualProg += (targetSpacedProg - state.visualProg) * progBlend;
+          }
+
+          const prog = paused ? targetSpacedProg : state.visualProg;
+          const sample = smoothCollectorSample(collector, prog, size, hoverStandOffPx);
+
+          const targetAngle =
+            Math.hypot(sample.tx, sample.ty) > 0.001 ? Math.atan2(sample.ty, sample.tx) : state.angle;
+
+          if (!paused && realDelta > 0) {
+            const angleDiff = wrapAngle(targetAngle - state.angle);
+            state.angle = lerpAngle(state.angle, targetAngle, 1 - Math.exp(-realDelta * 15 * speed));
+            const targetBank = Math.max(-0.42, Math.min(0.42, angleDiff * 1.15));
+            state.bank += (targetBank - state.bank) * (1 - Math.exp(-realDelta * 12));
+          }
+
+          // Calming lateral sine-wave flight weave + subtle per-slot lane offset (eased to 0 at barn & pickup).
+          const distFromTile =
+            collector.phase === 'outbound' ? Math.max(0, sample.maxS - sample.s) : sample.s;
+          const weaveEnvelope =
+            smoothstep(0.05, 0.8, sample.fromBarn) * smoothstep(0.05, 0.72, distFromTile);
+          const weavePhase = now * 0.0044 + collector.id * 2.39996;
+          const lateralOffset =
+            (Math.sin(weavePhase) * 2.05 * beeScale + hashSlotLaneOffset(collector.slotId) * 0.55) *
+            weaveEnvelope;
+
+          const nx = -Math.sin(state.angle);
+          const ny = Math.cos(state.angle);
+          const renderX = sample.x + nx * lateralOffset;
+          const renderY = sample.y + ny * lateralOffset;
+
+          // Record silky pollen trail points along the curved flight path.
+          if (!paused && sample.fromBarn > 0.25 && now - state.lastTrailAt >= 18) {
+            state.trail.unshift({ x: renderX, y: renderY });
+            if (state.trail.length > 9) state.trail.length = 9;
+            state.lastTrailAt = now;
+          }
+
+          // Subtle Clean Water Pass or golden pollen ambient shimmer motes during flight.
+          if (
+            !paused &&
+            realDelta > 0 &&
+            particles.length < 260 &&
+            sample.fromBarn > 0.55 &&
+            Math.random() < Math.min(0.32, realDelta * speed * (current.hasSupporterPass ? 7.5 : 4.2))
+          ) {
+            const trailColor = current.hasSupporterPass
+              ? collector.id % 2 === 0
+                ? '#7ee8ff'
+                : '#ffe474'
+              : level.palette[collector.colorId];
+            particles.push({
+              x: renderX - Math.cos(state.angle) * 4.2 * beeScale + (Math.random() - 0.5) * 2.2,
+              y: renderY - Math.sin(state.angle) * 4.2 * beeScale + (Math.random() - 0.5) * 2.2,
+              vx: (Math.random() - 0.5) * 8,
+              vy: -4 - Math.random() * 8,
+              life: 0,
+              maxLife: 0.34 + Math.random() * 0.22,
+              size: 1.15 + Math.random() * 1.1,
+              color: trailColor,
+              kind: current.hasSupporterPass ? 'sparkle' : 'pollen',
+            });
+          }
+
+          return { collector, sample, renderX, renderY, heading: state.angle, bank: state.bank, trail: state.trail };
+        })
+        .sort((a, b) => a.renderY - b.renderY);
+
+      // 1. Draw soft fading color-coded pollen trails behind every bee (plus aqua-gold shimmer for Clean Water Pass).
+      beeCtx.save();
+      beeCtx.lineCap = 'round';
+      beeCtx.lineJoin = 'round';
+      for (const { collector, sample, trail } of poses) {
+        if (trail.length < 2) continue;
+        const barnAlpha = Math.max(0, Math.min(1, sample.fromBarn / 0.55));
+        const laneHex = level.palette[collector.colorId];
+        for (let i = 0; i < trail.length - 1; i += 1) {
+          const tFrac = 1 - i / trail.length;
+          const p0 = trail[i];
+          const p1 = trail[i + 1];
+          beeCtx.strokeStyle = hexToRgba(laneHex, 0.34 * tFrac * tFrac * barnAlpha);
+          beeCtx.lineWidth = Math.max(0.8, 3.4 * beeScale * tFrac);
+          beeCtx.beginPath();
+          beeCtx.moveTo(p0.x, p0.y);
+          beeCtx.lineTo(p1.x, p1.y);
+          beeCtx.stroke();
+
+          if (current.hasSupporterPass && i % 2 === 0) {
+            beeCtx.strokeStyle =
+              i % 4 === 0
+                ? `rgba(130, 236, 255, ${(0.38 * tFrac * barnAlpha).toFixed(3)})`
+                : `rgba(255, 226, 112, ${(0.34 * tFrac * barnAlpha).toFixed(3)})`;
+            beeCtx.lineWidth = Math.max(0.6, 1.5 * beeScale * tFrac);
+            beeCtx.beginPath();
+            beeCtx.moveTo(p0.x, p0.y);
+            beeCtx.lineTo(p1.x, p1.y);
+            beeCtx.stroke();
+          }
+        }
+      }
+      beeCtx.restore();
+
+      // 2. Draw all active 60fps Prairie Honeybees (or optional Goldfinch sprite).
+      for (const { collector, sample, renderX, renderY, heading, bank } of poses) {
+        const laneHex = level.palette[collector.colorId];
+        const laneShades = shades(laneHex);
+        const carry =
+          collector.phase === 'returning' || (collector.phase === 'outbound' && sample.maxS - sample.s < 0.14)
+            ? laneShades
+            : null;
+        beeCtx.globalAlpha = Math.max(0, Math.min(1, sample.fromBarn / 0.55));
+        if (current.sprite === 'goldfinch') {
+          drawGoldfinch(beeCtx, renderX, renderY, scale, heading, now, collector.id, carry);
+        } else {
+          drawHoneybee(
+            beeCtx,
+            renderX,
+            renderY,
+            beeScale,
+            heading,
+            bank,
+            now,
+            collector.id,
+            carry,
+            laneHex,
+            laneShades,
+            current.hasSupporterPass,
+          );
+        }
+        beeCtx.globalAlpha = 1;
+      }
+
+      if (flightStates.size > 200) {
+        for (const id of flightStates.keys()) {
+          if (!activeIds.has(id)) flightStates.delete(id);
+        }
+      }
+      if (seenCollectorIds.size > 600) {
+        for (const id of seenCollectorIds) {
+          if (!activeIds.has(id)) seenCollectorIds.delete(id);
+        }
+      }
+
+      if (!celebrated && isComplete(current.game)) {
+        celebrated = true;
+        const colors = Object.values(level.palette);
+        for (let i = 0; i < 22; i += 1) {
+          spawnPollenBurst(
+            GRID_LEFT + Math.random() * GRID_PX,
+            GRID_TOP + Math.random() * GRID_PX,
+            colors[i % colors.length],
+            6,
+            90,
+            current.hasSupporterPass,
+          );
+        }
+      }
+
+      // 3. Render buoyant golden pollen-sparkle bursts & soft expanding pickup rings.
       for (let i = particles.length - 1; i >= 0; i -= 1) {
         const particle = particles[i];
-        if (particle.kind !== 'dust') continue;
         particle.life += realDelta;
         if (particle.life >= particle.maxLife) {
           particles.splice(i, 1);
           continue;
         }
         const t = particle.life / particle.maxLife;
-        const drag = Math.pow(0.22, realDelta);
-        particle.vx *= drag;
-        particle.vy = particle.vy * drag - 6 * realDelta;
-        particle.x += particle.vx * realDelta;
-        particle.y += particle.vy * realDelta;
-        const radius = particle.size * (0.85 + 1.75 * t);
-        ctx.globalAlpha = 0.68 * Math.pow(1 - t, 1.25);
-        ctx.fillStyle = particle.color;
-        ctx.beginPath();
-        ctx.arc(particle.x, particle.y, radius, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
+        const fade = Math.pow(1 - t, 1.35);
 
-      for (const { collector, sample, heading, steer, grappleOpen, wheelPhase } of poses) {
-        const carry = collector.phase === 'returning' ? shades(level.palette[collector.colorId]) : null;
-        ctx.globalAlpha = Math.max(0, Math.min(1, sample.fromBarn / 0.55));
-        if (current.sprite === 'goldfinch') {
-          drawGoldfinch(ctx, sample.x, sample.y, scale, heading, now, collector.id, carry);
-        } else {
-          drawTractor(
-            ctx,
-            sample.x,
-            sample.y,
-            tractorScale,
-            heading,
-            steer,
-            wheelPhase,
-            grappleOpen,
-            now,
-            collector.id,
-            carry,
-            shades(level.palette[collector.colorId]),
-            speed,
-          );
-        }
-        ctx.globalAlpha = 1;
-      }
-      if (headings.size > 400) {
-        for (const id of headings.keys()) if (!activeIds.has(id)) headings.delete(id);
-      }
-
-      if (!celebrated && isComplete(current.game)) {
-        celebrated = true;
-        const colors = Object.values(level.palette);
-        for (let i = 0; i < 26; i += 1) {
-          burst(
-            GRID_LEFT + Math.random() * GRID_PX,
-            GRID_TOP + Math.random() * GRID_PX,
-            colors[i % colors.length],
-            8,
-            120,
-          );
-        }
-      }
-
-      for (let i = particles.length - 1; i >= 0; i -= 1) {
-        const particle = particles[i];
-        if (particle.kind === 'dust') continue;
-        particle.life += realDelta;
-        if (particle.life >= particle.maxLife) {
-          particles.splice(i, 1);
+        if (particle.kind === 'ring') {
+          const ringR = particle.size + t * (cell * 0.62 + 6);
+          beeCtx.globalAlpha = 0.62 * (1 - t);
+          beeCtx.strokeStyle = particle.color;
+          beeCtx.lineWidth = Math.max(0.7, 1.7 * (1 - t));
+          beeCtx.beginPath();
+          beeCtx.arc(particle.x, particle.y, ringR, 0, Math.PI * 2);
+          beeCtx.stroke();
           continue;
         }
-        particle.vy += 260 * realDelta;
+
+        const drag = Math.pow(0.18, realDelta);
+        particle.vx *= drag;
+        particle.vy = particle.vy * drag - 12 * realDelta;
         particle.x += particle.vx * realDelta;
         particle.y += particle.vy * realDelta;
-        ctx.globalAlpha = 1 - particle.life / particle.maxLife;
-        ctx.fillStyle = particle.color;
-        rr(ctx, particle.x, particle.y, particle.size, particle.size, particle.size * 0.3);
-        ctx.fill();
+
+        beeCtx.globalAlpha = fade;
+        beeCtx.fillStyle = particle.color;
+        const r = particle.size * (1 - t * 0.32);
+
+        if (particle.kind === 'sparkle') {
+          beeCtx.save();
+          beeCtx.translate(particle.x, particle.y);
+          beeCtx.rotate(t * 2.2);
+          beeCtx.beginPath();
+          beeCtx.moveTo(0, -r * 1.45);
+          beeCtx.quadraticCurveTo(r * 0.25, -r * 0.25, r * 1.45, 0);
+          beeCtx.quadraticCurveTo(r * 0.25, r * 0.25, 0, r * 1.45);
+          beeCtx.quadraticCurveTo(-r * 0.25, r * 0.25, -r * 1.45, 0);
+          beeCtx.quadraticCurveTo(-r * 0.25, -r * 0.25, 0, -r * 1.45);
+          beeCtx.closePath();
+          beeCtx.fill();
+          beeCtx.restore();
+        } else {
+          beeCtx.beginPath();
+          beeCtx.arc(particle.x, particle.y, r, 0, Math.PI * 2);
+          beeCtx.fill();
+        }
       }
-      ctx.globalAlpha = 1;
+      beeCtx.globalAlpha = 1;
 
       frame = requestAnimationFrame(draw);
     };
@@ -1355,11 +1588,15 @@ export function GameBoard({
   }, [dispatch, speed, paused]);
 
   return (
-    <canvas
-      ref={canvasRef}
-      className="board-canvas"
-      aria-label="Puzzle board: top-down collectors roll out from the barn to clear matching 3D puzzle blocks"
-    />
+    <div className="board-stage">
+      <canvas ref={boardCanvasRef} className="board-canvas" aria-hidden="true" />
+      <canvas
+        ref={beeCanvasRef}
+        className="board-bee-canvas"
+        role="img"
+        aria-label="Puzzle board: Prairie Honeybees glide smoothly from the honey barn to gather matching 3D puzzle blocks"
+      />
+    </div>
   );
 }
 
@@ -1406,18 +1643,16 @@ export function Cube({
         <span className="cube-number">{count}</span>
       )}
       {status === 'SPAWNING' && (
-        <svg className="cube-tractor" viewBox="0 0 32 22" aria-hidden="true">
-          {/* Top-down mini tractor with front hay-bale grapple */}
-          <path d="M21 5 L27 5 Q30 5 30 8.5 M21 17 L27 17 Q30 17 30 13.5" fill="none" stroke="#474e5c" strokeWidth="2.1" strokeLinecap="round" />
-          <rect x="20" y="4" width="2.2" height="14" rx="1" fill="#2f343e" />
-          <rect x="3" y="2" width="9" height="4" rx="1.6" fill="#1e2127" />
-          <rect x="3" y="16" width="9" height="4" rx="1.6" fill="#1e2127" />
-          <rect x="14" y="3.2" width="5.5" height="2.8" rx="1.2" fill="#1e2127" />
-          <rect x="14" y="16" width="5.5" height="2.8" rx="1.2" fill="#1e2127" />
-          <rect x="4" y="5" width="16.5" height="12" rx="3" fill="var(--c)" stroke="#2b1b10" strokeWidth="1.2" />
-          <rect x="12" y="10.2" width="7.5" height="1.6" rx="0.8" fill="#fff6ce" opacity="0.9" />
-          <rect x="4.8" y="6.2" width="7" height="9.6" rx="1.8" fill="#a4e1ff" stroke="#25313f" strokeWidth="0.9" />
-          <rect x="5.6" y="7.1" width="5.2" height="7.8" rx="1.4" fill="var(--c-light)" stroke="#2b1b10" strokeWidth="0.8" />
+        <svg className="cube-tractor" viewBox="0 0 36 26" aria-hidden="true">
+          {/* Top-down mini Prairie Honeybee hovering above an active holding-slot cube */}
+          <ellipse cx="15" cy="5.5" rx="7.2" ry="4.1" transform="rotate(-18 15 5.5)" fill="rgba(255,255,255,0.9)" stroke="#9a825e" strokeWidth="1" />
+          <ellipse cx="15" cy="20.5" rx="7.2" ry="4.1" transform="rotate(18 15 20.5)" fill="rgba(255,255,255,0.9)" stroke="#9a825e" strokeWidth="1" />
+          <path d="M27.5 10.5 Q31 8.5 33 7.2 M27.5 15.5 Q31 17.5 33 18.8" fill="none" stroke="#26140a" strokeWidth="1.4" strokeLinecap="round" />
+          <ellipse cx="12.5" cy="13" rx="7.8" ry="5.6" fill="#ffd43b" stroke="#26140a" strokeWidth="1.4" />
+          <path d="M8.5 8.1 V17.9 M12.5 7.6 V18.4 M16.5 8.2 V17.8" stroke="#331b0e" strokeWidth="2.1" />
+          <circle cx="21.2" cy="13" r="4.1" fill="#593216" stroke="#26140a" strokeWidth="1.3" />
+          <circle cx="21.2" cy="13" r="2.1" fill="var(--c)" stroke="#26140a" strokeWidth="0.8" />
+          <ellipse cx="26.2" cy="13" rx="2.7" ry="3.2" fill="#2a160c" />
         </svg>
       )}
       {status === 'PARKED' && (
@@ -1427,6 +1662,88 @@ export function Cube({
       )}
     </span>
   );
+}
+
+/**
+ * Playful Midwest mini-tornado ("twister") exit animation rendered over a holding-slot well
+ * the instant an active block's remaining count hits 0: swirling vortex rings yank the 3D cube
+ * upward in a corkscrew spiral out of play without blocking the slot for new taps.
+ */
+export function SlotTornado({ color }: { color: string }) {
+  const gradientId = useId();
+  return (
+    <div className="slot-tornado" style={cubeVars(color)} aria-hidden="true">
+      <svg className="slot-tornado-funnel" viewBox="0 0 76 108">
+        <defs>
+          <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#e6eef8" stopOpacity="0.72" />
+            <stop offset="55%" stopColor="#cbd7e8" stopOpacity="0.48" />
+            <stop offset="100%" stopColor="#d9c3a3" stopOpacity="0.18" />
+          </linearGradient>
+        </defs>
+        <path
+          className="slot-tornado-cone"
+          d="M12 12 Q38 4 64 12 L47 96 Q38 102 29 96 Z"
+          fill={`url(#${gradientId})`}
+        />
+        <ellipse className="twister-ring twister-ring-1" cx="38" cy="15" rx="26" ry="6.5" />
+        <ellipse className="twister-ring twister-ring-2" cx="38" cy="31" rx="22" ry="5.6" />
+        <ellipse className="twister-ring twister-ring-3" cx="38" cy="48" rx="17.5" ry="4.8" />
+        <ellipse className="twister-ring twister-ring-4" cx="38" cy="65" rx="13.5" ry="4.0" />
+        <ellipse className="twister-ring twister-ring-5" cx="38" cy="82" rx="9.5" ry="3.2" />
+        <circle className="twister-fleck twister-fleck-1" cx="16" cy="24" r="2.2" />
+        <circle className="twister-fleck twister-fleck-2" cx="61" cy="20" r="1.9" />
+        <circle className="twister-fleck twister-fleck-3" cx="54" cy="46" r="2.1" />
+        <circle className="twister-fleck twister-fleck-4" cx="22" cy="56" r="1.8" />
+      </svg>
+      <div className="slot-tornado-cube">
+        <span className="cube">
+          <span className="cube-number">0</span>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+export function SlotTornadoLayer({ game, palette }: { game: GameState; palette: Record<number, string> }) {
+  const previous = useRef(game);
+  const [exits, setExits] = useState<{ id: string; boxIndex: number; color: string }[]>([]);
+
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = game;
+    if (game.levelId !== before.levelId || game.simSteps < before.simSteps) {
+      setExits([]);
+      return;
+    }
+    if (game.simSteps <= before.simSteps) return;
+    const activeIds = new Set(game.collectors.map((collector) => collector.id));
+    const finished = before.slots.filter((slot) => {
+      if (game.slots.some((current) => current.id === slot.id)) return false;
+      const deliveries = before.collectors.filter(
+        (collector) => collector.slotId === slot.id && collector.phase === 'returning' && !activeIds.has(collector.id),
+      ).length;
+      return deliveries >= slot.remainingCount;
+    });
+    if (finished.length === 0) return;
+    setExits((current) => [...current, ...finished.map((slot) => ({
+      id: slot.id,
+      boxIndex: slot.boxIndex,
+      color: palette[slot.colorId],
+    }))]);
+    sfx.playTornadoWhirl();
+  }, [game, palette]);
+
+  return <div className="slot-exit-layer" aria-hidden="true">
+    {exits.map((exit) => <div
+      key={exit.id}
+      className="slot-exit-position"
+      style={{ left: `${(exit.boxIndex + 0.5) / game.slotCapacity * 100}%`, width: `${100 / game.slotCapacity}%` }}
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget) setExits((current) => current.filter((item) => item.id !== exit.id));
+      }}
+    ><SlotTornado color={exit.color} /></div>)}
+  </div>;
 }
 
 interface HitchLine {

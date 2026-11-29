@@ -25,8 +25,8 @@ const BANDS = {
   'Super Hard': { careful: [77, 95], random: [96, 100] },
 };
 
-// Knob ranges per tier. Full-canvas 20x20/22x22/24x24 boards use larger friendly crates on Easy
-// and tighter multi-layer scrambled crates on Hard and Super Hard.
+// Knob ranges per tier. Full-canvas 20x20..32x32 boards scale crate sizes with board tile count
+// so 28x28 (784 tiles) and 32x32 (1,024 tiles) stay brisk (~26-40 crates) rather than tedious.
 const GRID = {
   Tutorial: { layerSpan: [1], scramble: [0, 1], scrambleRate: [0, 0.2], traps: [0, 1], minBlock: [14, 18], maxBlock: [40, 48], columns: [4] },
   Easy: { layerSpan: [1, 2, 3], scramble: [1, 3, 5], scrambleRate: [0.25, 0.5, 0.75], traps: [1, 4, 8, 12], minBlock: [7, 11, 16], maxBlock: [24, 36, 46], columns: [4, 5] },
@@ -34,6 +34,19 @@ const GRID = {
   Hard: { layerSpan: [1, 2, 3, 4], scramble: [3, 5, 7, 9], scrambleRate: [0.45, 0.68, 0.88], traps: [4, 10, 16, 22], minBlock: [6, 9, 12], maxBlock: [24, 34, 44], columns: [5] },
   'Super Hard': { layerSpan: [2, 3, 4], scramble: [5, 8, 10, 12], scrambleRate: [0.6, 0.8, 0.95], traps: [10, 18, 26, 34], minBlock: [6, 8, 11], maxBlock: [22, 30, 40], columns: [5] },
 };
+
+function gridForSize(designTier, size) {
+  const base = GRID[designTier];
+  if (designTier === 'Tutorial' || size <= 24) return base;
+  const mult = size >= 30 ? 1.85 : 1.45;
+  const trapMult = size >= 30 ? 1.3 : 1.15;
+  return {
+    ...base,
+    traps: [...new Set(base.traps.map((v) => Math.max(1, Math.round(v * trapMult))))],
+    minBlock: [...new Set(base.minBlock.map((v) => Math.round(v * mult)))],
+    maxBlock: [...new Set(base.maxBlock.map((v) => Math.round(v * mult)))],
+  };
+}
 const deep = process.argv.includes('--deep');
 const MAX_CONFIGS = deep ? 96 : 48;
 const SEEDS_PER_CONFIG = deep ? 4 : 2;
@@ -131,7 +144,7 @@ for (const base of engine.LEVELS) {
   for (const fill of passes) {
   if (best?.penalty === 0) break;
   const source = fill ? engine.withBackground(base) : base;
-  for (const config of combos(GRID[designTier])) {
+  for (const config of combos(gridForSize(designTier, source.board.length))) {
     for (let attempt = 0; attempt < SEEDS_PER_CONFIG; attempt += 1) {
       const seed = (base.difficulty.seed + attempt * 7777 + fakeId * 13 + (deep ? 50021 : 0)) % 100000;
       const trial = fakeId++;

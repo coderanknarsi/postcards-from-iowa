@@ -12,6 +12,7 @@ import { STORAGE_PREFIX } from './brand';
 import { getDeviceInstallHash, requestIntegrityToken } from './integrity';
 import {
   acknowledgeSyncedXpEvents,
+  lifetimeClearStats,
   periodTally,
   settleXpPeriods,
   type LeaderboardProfile,
@@ -93,6 +94,8 @@ export interface LeaderboardEntry {
   threeStarClears: number;
   cleanDailyCount: number;
   cleanDailyTotalMs: number;
+  levelsCleared: number;
+  totalClearSeconds: number;
   playDays: number;
   reachedAt: string;
   hasSupporterPass?: boolean;
@@ -326,17 +329,23 @@ export class LocalMockLeaderboardAdapter implements LeaderboardService {
     const rawEntries: Omit<LeaderboardEntry, 'rank'>[] = MOCK_NEIGHBORS.filter(
       (n) => scope !== 'prize' || n.eligible,
     ).map((n, index) => {
+      const countedXp = period === 'week' ? n.weekBase : period === 'month' ? n.monthBase : n.yearBase;
+      const threeStarClears = period === 'week' ? n.stars : period === 'month' ? n.stars * 3 : n.stars * 10;
       const cleanDailyCount = period === 'week' ? Math.min(7, n.days) : period === 'month' ? n.days * 3 : n.days * 12;
       const avgMs = 24_500 + index * 1_650;
+      const levelsCleared = Math.max(threeStarClears, Math.round(countedXp / 130));
+      const avgLevelSec = 41 + (index % 5) * 4;
       return {
         playerId: n.id,
         handle: n.handle,
         homeCounty: n.county,
         prizeEligible: n.eligible,
-        countedXp: period === 'week' ? n.weekBase : period === 'month' ? n.monthBase : n.yearBase,
-        threeStarClears: period === 'week' ? n.stars : period === 'month' ? n.stars * 3 : n.stars * 10,
+        countedXp,
+        threeStarClears,
         cleanDailyCount,
         cleanDailyTotalMs: cleanDailyCount * avgMs,
+        levelsCleared,
+        totalClearSeconds: levelsCleared * avgLevelSec,
         playDays: period === 'week' ? n.days : period === 'month' ? n.days * 4 : n.days * 16,
         reachedAt: new Date(Date.now() - (index + 2) * 3_600_000).toISOString(),
         hasSupporterPass: index === 0 || index === 3,
@@ -345,6 +354,8 @@ export class LocalMockLeaderboardAdapter implements LeaderboardService {
     });
 
     if (profile && (scope !== 'prize' || profile.prizeEligibleIowa18)) {
+      const fallbackStats =
+        tally.totalClearSeconds === 0 && tally.countedXp > 0 ? lifetimeClearStats(settled) : null;
       rawEntries.push({
         playerId: profile.playerId ?? 'local-me',
         handle: profile.handle,
@@ -354,6 +365,8 @@ export class LocalMockLeaderboardAdapter implements LeaderboardService {
         threeStarClears: tally.threeStarClears,
         cleanDailyCount: tally.cleanDailyCount,
         cleanDailyTotalMs: tally.cleanDailyTotalMs,
+        levelsCleared: fallbackStats ? fallbackStats.levelsCleared : tally.levelsCleared,
+        totalClearSeconds: fallbackStats ? fallbackStats.totalClearSeconds : tally.totalClearSeconds,
         playDays: tally.playDays.length,
         reachedAt: tally.reachedAt,
         hasSupporterPass: settled.hasSupporterPass,
@@ -609,8 +622,14 @@ export class SupabaseLeaderboardAdapter implements LeaderboardService {
           popCans?: number;
           xpCountedToday?: number;
           weekCounted?: number;
+          weekLevelsCleared?: number;
+          weekClearSeconds?: number;
           monthCounted?: number;
+          monthLevelsCleared?: number;
+          monthClearSeconds?: number;
           yearCounted?: number;
+          yearLevelsCleared?: number;
+          yearClearSeconds?: number;
         };
       };
       return acknowledgeSyncedXpEvents(settled, payload.acceptedIds ?? [], payload.totals);
@@ -650,24 +669,45 @@ export class SupabaseLeaderboardAdapter implements LeaderboardService {
         me: Record<string, unknown> | null;
         todayCountedXp: number;
       };
-      const mapEntry = (r: Record<string, unknown>, isMe = false): LeaderboardEntry => ({
-        rank: Number(r.rank),
-        playerId: String(r.player_id),
-        handle: String(r.handle),
-        homeCounty: String(r.home_county),
-        prizeEligible: Boolean(r.prize_eligible),
-        countedXp: Number(r.counted_xp),
-        threeStarClears: Number(r.three_star_clears ?? 0),
-        cleanDailyCount: Number(r.clean_daily_count ?? 0),
-        cleanDailyTotalMs: Number(r.clean_daily_total_ms ?? 0),
-        playDays: Number(r.play_days ?? 1),
-        reachedAt: String(r.reached_at ?? ''),
-        hasSupporterPass: isMe
-          ? Boolean(r.has_supporter_pass ?? progress.hasSupporterPass)
-          : Boolean(r.has_supporter_pass),
-        prizeCooldownUntil: typeof r.prize_cooldown_until === 'string' ? r.prize_cooldown_until : null,
-        isMe,
-      });
+      const settled = settleXpPeriods(progress);
+      const localTally =
+        period === 'week' ? settled.xpWeek : period === 'month' ? settled.xpMonth : settled.xpYear;
+      const lifeStats = lifetimeClearStats(settled);
+      const localMeClearStats =
+        localTally.totalClearSeconds > 0 ? localTally : lifeStats;
+      const mapEntry = (r: Record<string, unknown>, isMe = false): LeaderboardEntry => {
+        const serverLevels = Number(r.levels_cleared ?? 0);
+        const serverClearSec = Number(r.total_clear_seconds ?? 0);
+        const useLocalMeClear = isMe && serverClearSec === 0 && localMeClearStats.totalClearSeconds > 0;
+        return {
+          rank: Number(r.rank),
+          playerId: String(r.player_id),
+          handle: String(r.handle),
+          homeCounty: String(r.home_county),
+          prizeEligible: Boolean(r.prize_eligible),
+          countedXp: Number(r.counted_xp),
+          threeStarClears: Number(r.three_star_clears ?? 0),
+          cleanDailyCount: Number(r.clean_daily_count ?? 0),
+          cleanDailyTotalMs: Number(r.clean_daily_total_ms ?? 0),
+          levelsCleared: useLocalMeClear
+            ? localMeClearStats.levelsCleared
+            : isMe
+              ? Math.max(serverLevels, localTally.levelsCleared)
+              : serverLevels,
+          totalClearSeconds: useLocalMeClear
+            ? localMeClearStats.totalClearSeconds
+            : isMe
+              ? Math.max(serverClearSec, localTally.totalClearSeconds)
+              : serverClearSec,
+          playDays: Number(r.play_days ?? 1),
+          reachedAt: String(r.reached_at ?? ''),
+          hasSupporterPass: isMe
+            ? Boolean(r.has_supporter_pass ?? progress.hasSupporterPass)
+            : Boolean(r.has_supporter_pass),
+          prizeCooldownUntil: typeof r.prize_cooldown_until === 'string' ? r.prize_cooldown_until : null,
+          isMe,
+        };
+      };
       const meId = raw.me ? String(raw.me.player_id) : progress.leaderboardProfile?.playerId;
       const snapshot: LeaderboardSnapshot = {
         period,

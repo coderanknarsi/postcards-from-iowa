@@ -12,15 +12,31 @@ import { dailyResetRemainingMs, formatPeriodCountdown } from './xp';
 function UnlimitedDieselArt() {
   return (
     <svg className="daily-tier-svg" viewBox="0 0 64 64" aria-hidden="true">
-      {/* Red jerrycan / heart-fuel emblem with golden infinity badge */}
-      <rect x="12" y="16" width="32" height="38" rx="8" fill="#d93b2b" stroke="#6b2414" strokeWidth="2.6" />
-      <path d="M18 16 V10 H31 V16" fill="none" stroke="#6b2414" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-      <rect x="17" y="23" width="22" height="22" rx="4" fill="#f25d49" />
-      <path d="M22 28 L34 40 M34 28 L22 40" stroke="#b92d1e" strokeWidth="2.6" strokeLinecap="round" />
-      {/* Golden infinity pill */}
-      <circle cx="45" cy="41" r="14" fill="#ffd447" stroke="#6b3410" strokeWidth="2.5" />
+      {/* Warm amber Prairie Honey Jar with cozy cloth lid & golden infinity badge */}
       <path
-        d="M39.5 41c-1.8 0-3.2-1.4-3.2-3s1.4-3 3.2-3c2.1 0 3.7 2.2 5.5 6 1.8-3.8 3.4-6 5.5-6 1.8 0 3.2 1.4 3.2 3s-1.4 3-3.2 3c-2.1 0-3.7-2.2-5.5-6-1.8 3.8-3.4 6-5.5 6z"
+        d="M16 21 H38 C42.2 24 43.8 28.5 43.8 36 V46.5 C43.8 51.2 40.2 54 35.2 54 H18.8 C13.8 54 10.2 51.2 10.2 46.5 V36 C10.2 28.5 11.8 24 16 21 Z"
+        fill="#ffd84d"
+        stroke="#6b3410"
+        strokeWidth="2.5"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M12.2 29 Q20 31.2 27 29.2 T41.8 29 V46 C41.8 49.8 38.8 51.8 34.8 51.8 H19.2 C15.2 51.8 12.2 49.8 12.2 46 Z"
+        fill="#ea9612"
+      />
+      <path d="M15.4 26 C14.2 30.5 14 40 14.5 47" fill="none" stroke="rgba(255,255,255,0.72)" strokeWidth="2.8" strokeLinecap="round" />
+      <path
+        d="M13 13.5 C13 9.2 18.2 7 27 7 C35.8 7 41 9.2 41 13.5 L43.2 19.2 C40.2 21.4 37.2 19.2 34.6 20.8 C32 22.4 29.5 19.8 27 21.2 C24.5 19.8 22 22.4 19.4 20.8 C16.8 19.2 13.8 21.4 10.8 19.2 Z"
+        fill="#fff3d1"
+        stroke="#6b3410"
+        strokeWidth="2.3"
+        strokeLinejoin="round"
+      />
+      <rect x="14.5" y="16" width="25" height="3.6" rx="1.8" fill="#b86b1b" stroke="#6b3410" strokeWidth="1.6" />
+      {/* Golden infinity pill */}
+      <circle cx="46" cy="43" r="13.5" fill="#ffd447" stroke="#6b3410" strokeWidth="2.5" />
+      <path
+        d="M40.8 43c-1.7 0-3.1-1.3-3.1-2.9s1.4-2.9 3.1-2.9c2 0 3.5 2.1 5.2 5.8 1.7-3.7 3.2-5.8 5.2-5.8 1.7 0 3.1 1.3 3.1 2.9S53 43 51.2 43c-2 0-3.5-2.1-5.2-5.8-1.7 3.7-3.2 5.8-5.2 5.8z"
         fill="none"
         stroke="#6b3410"
         strokeWidth="2.4"
@@ -183,7 +199,7 @@ export function DailyRewardsModal({
 
             const subCaption =
               tier.kind === 'unlimited_diesel'
-                ? 'Unlimited Diesel'
+                ? 'Unlimited Honey'
                 : tier.kind === 'booster'
                   ? 'Random Unlocked'
                   : 'Coins';
@@ -242,7 +258,7 @@ export function DailyRewardsModal({
         </div>
 
         <p className="daily-fairplay-note">
-          Fair Play: Daily Rewards grant Coins, Boosters &amp; Diesel (0 Pop Cans) so Prize Boards stay 100% puzzle
+          Fair Play: Daily Rewards grant Coins, Boosters &amp; Honey Jars (0 Pop Cans) so Prize Boards stay 100% puzzle
           skill.
         </p>
       </div>

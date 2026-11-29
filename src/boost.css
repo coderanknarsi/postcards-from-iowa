@@ -808,10 +808,15 @@
 /* =================== FIT THE GAME SCREEN ON SHORTER PHONES =================== */
 
 /* The board shrinks (keeping its shape) so header + board + slots + tray + booster bar always fit on screen. */
-.board-canvas {
+.board-stage {
   width: min(100%, calc((100dvh - 462px) * 420 / 446));
   min-width: 220px;
   margin: 0 auto;
+}
+
+.board-stage > .board-canvas {
+  width: 100%;
+  height: 100%;
 }
 
 /* Dev Tools (testing builds only) float in a corner instead of taking a row. */
@@ -1075,10 +1080,11 @@
   top: -15px;
   left: 50%;
   width: 28px;
-  height: 19px;
+  height: 20px;
   transform: translateX(-50%);
   pointer-events: none;
   z-index: 2;
+  animation: chug 0.52s ease-in-out infinite alternate;
   filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.28));
 }
 

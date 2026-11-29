@@ -94,6 +94,8 @@ export interface PeriodTally {
   threeStarClears: number;
   cleanDailyCount: number;
   cleanDailyTotalMs: number;
+  levelsCleared: number;
+  totalClearSeconds: number;
   playDays: string[];
   reachedAt: string;
 }
@@ -265,7 +267,7 @@ export interface DailyRewardTier {
  * Step 0 is an instant free login gift; Steps 1..4 unlock sequentially via optional rewarded ads.
  */
 export const DAILY_REWARD_TIERS: ReadonlyArray<DailyRewardTier> = [
-  { step: 0, requiresAd: false, kind: 'unlimited_diesel', amount: 15, label: '15m Unlimited Diesel' },
+  { step: 0, requiresAd: false, kind: 'unlimited_diesel', amount: 15, label: '15m Unlimited Honey' },
   { step: 1, requiresAd: true, kind: 'coins', amount: 50, label: '+50 Coins' },
   { step: 2, requiresAd: true, kind: 'coins', amount: 75, label: '+75 Coins' },
   { step: 3, requiresAd: true, kind: 'booster', amount: 1, label: '1 Booster' },
@@ -313,6 +315,8 @@ const emptyPeriodTally = (key: string): PeriodTally => ({
   threeStarClears: 0,
   cleanDailyCount: 0,
   cleanDailyTotalMs: 0,
+  levelsCleared: 0,
+  totalClearSeconds: 0,
   playDays: [],
   reachedAt: new Date(0).toISOString(),
 });
@@ -518,6 +522,8 @@ function sanitizePeriodTally(raw: unknown, expectedKey: string): PeriodTally {
     threeStarClears: Number.isInteger(obj.threeStarClears) ? Math.max(0, obj.threeStarClears as number) : 0,
     cleanDailyCount: Number.isInteger(obj.cleanDailyCount) ? Math.max(0, obj.cleanDailyCount as number) : 0,
     cleanDailyTotalMs: Number.isInteger(obj.cleanDailyTotalMs) ? Math.max(0, obj.cleanDailyTotalMs as number) : 0,
+    levelsCleared: Number.isInteger(obj.levelsCleared) ? Math.max(0, obj.levelsCleared as number) : 0,
+    totalClearSeconds: Number.isInteger(obj.totalClearSeconds) ? Math.max(0, obj.totalClearSeconds as number) : 0,
     playDays: Array.isArray(obj.playDays)
       ? (obj.playDays as unknown[]).filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))
       : [],
@@ -872,18 +878,26 @@ const newEventId = () =>
     ? crypto.randomUUID()
     : `xp-${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
 
+function isLevelCompletionEvent(kind: XpEventKind): boolean {
+  return kind === 'first_clear' || kind === 'replay_clear' || kind === 'daily_clear' || kind === 'neighbor_clear';
+}
+
 function addPeriodActivity(
   tally: PeriodTally,
   countedXp: number,
   earnedThreeStar: boolean,
   day: string,
   isoNow: string,
+  clearSeconds = 0,
 ): PeriodTally {
   const playDays = tally.playDays.includes(day) ? tally.playDays : [...tally.playDays, day];
+  const safeClearSec = Number.isFinite(clearSeconds) && clearSeconds > 0 ? Math.max(1, Math.round(clearSeconds)) : 0;
   return {
     ...tally,
     countedXp: tally.countedXp + countedXp,
     threeStarClears: tally.threeStarClears + (earnedThreeStar ? 1 : 0),
+    levelsCleared: tally.levelsCleared + (safeClearSec > 0 ? 1 : 0),
+    totalClearSeconds: tally.totalClearSeconds + safeClearSec,
     playDays,
     reachedAt: countedXp > 0 ? isoNow : tally.reachedAt,
   };
@@ -925,14 +939,36 @@ function applyXpBatch(
 
     const exempt = isMilestoneExempt(spec.kind);
     const cap = applyDailyCap(spec.rawXp, exempt, state.xpCountedToday);
+    const completionSeconds = isLevelCompletionEvent(spec.kind) ? (spec.clearSeconds ?? 0) : 0;
     state = {
       ...state,
       popCans: state.popCans + cap.rawXp,
       xpRawToday: state.xpRawToday + cap.rawXp,
       xpCountedToday: cap.nextCountedToday,
-      xpWeek: addPeriodActivity(state.xpWeek, cap.countedXp, Boolean(spec.earnedThreeStar), state.xpDay, isoNow),
-      xpMonth: addPeriodActivity(state.xpMonth, cap.countedXp, Boolean(spec.earnedThreeStar), state.xpDay, isoNow),
-      xpYear: addPeriodActivity(state.xpYear, cap.countedXp, Boolean(spec.earnedThreeStar), state.xpDay, isoNow),
+      xpWeek: addPeriodActivity(
+        state.xpWeek,
+        cap.countedXp,
+        Boolean(spec.earnedThreeStar),
+        state.xpDay,
+        isoNow,
+        completionSeconds,
+      ),
+      xpMonth: addPeriodActivity(
+        state.xpMonth,
+        cap.countedXp,
+        Boolean(spec.earnedThreeStar),
+        state.xpDay,
+        isoNow,
+        completionSeconds,
+      ),
+      xpYear: addPeriodActivity(
+        state.xpYear,
+        cap.countedXp,
+        Boolean(spec.earnedThreeStar),
+        state.xpDay,
+        isoNow,
+        completionSeconds,
+      ),
     };
     if (!opts.skipServerQueue) {
       queued.push({
@@ -1229,6 +1265,19 @@ export function chapterRibbons(progress: Progress, chapter: Chapter): number {
 
 export function totalScore(progress: Progress): number {
   return Object.values(progress.bestScores).reduce((sum, pts) => sum + pts, 0);
+}
+
+/** Cumulative best clear seconds across all distinct puzzles the player has passed so far. */
+export function lifetimeClearStats(progress: Progress): { levelsCleared: number; totalClearSeconds: number } {
+  let levelsCleared = 0;
+  let totalClearSeconds = 0;
+  for (const sec of Object.values(progress.bestTimes)) {
+    if (Number.isFinite(sec) && sec > 0) {
+      levelsCleared += 1;
+      totalClearSeconds += Math.round(sec);
+    }
+  }
+  return { levelsCleared, totalClearSeconds };
 }
 
 /** Updates the persisted gameplay-neutral Supporter Pass flag after billing startup/purchase/restore. */
@@ -1677,8 +1726,14 @@ export function acknowledgeSyncedXpEvents(
     popCans?: number;
     xpCountedToday?: number;
     weekCounted?: number;
+    weekLevelsCleared?: number;
+    weekClearSeconds?: number;
     monthCounted?: number;
+    monthLevelsCleared?: number;
+    monthClearSeconds?: number;
     yearCounted?: number;
+    yearLevelsCleared?: number;
+    yearClearSeconds?: number;
   },
 ): Progress {
   const drop = new Set(syncedIds);
@@ -1690,15 +1745,30 @@ export function acknowledgeSyncedXpEvents(
     xpCountedToday: serverTotals?.xpCountedToday ?? progress.xpCountedToday,
     xpWeek:
       serverTotals?.weekCounted !== undefined
-        ? { ...progress.xpWeek, countedXp: serverTotals.weekCounted }
+        ? {
+            ...progress.xpWeek,
+            countedXp: serverTotals.weekCounted,
+            levelsCleared: serverTotals.weekLevelsCleared ?? progress.xpWeek.levelsCleared,
+            totalClearSeconds: serverTotals.weekClearSeconds ?? progress.xpWeek.totalClearSeconds,
+          }
         : progress.xpWeek,
     xpMonth:
       serverTotals?.monthCounted !== undefined
-        ? { ...progress.xpMonth, countedXp: serverTotals.monthCounted }
+        ? {
+            ...progress.xpMonth,
+            countedXp: serverTotals.monthCounted,
+            levelsCleared: serverTotals.monthLevelsCleared ?? progress.xpMonth.levelsCleared,
+            totalClearSeconds: serverTotals.monthClearSeconds ?? progress.xpMonth.totalClearSeconds,
+          }
         : progress.xpMonth,
     xpYear:
       serverTotals?.yearCounted !== undefined
-        ? { ...progress.xpYear, countedXp: serverTotals.yearCounted }
+        ? {
+            ...progress.xpYear,
+            countedXp: serverTotals.yearCounted,
+            levelsCleared: serverTotals.yearLevelsCleared ?? progress.xpYear.levelsCleared,
+            totalClearSeconds: serverTotals.yearClearSeconds ?? progress.xpYear.totalClearSeconds,
+          }
         : progress.xpYear,
   };
 }

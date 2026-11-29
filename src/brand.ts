@@ -76,15 +76,15 @@ export const ENABLE_GAMEPLAY_BANNER: boolean = true;
  */
 export const ENABLE_SUPPORTER_PASS: boolean = true;
 
-/** First campaign level eligible for an automatic post-level interstitial (Level 1 stays ad-free for onboarding). */
-export const INTERSTITIAL_MIN_LEVEL: number = 2;
+/** Every campaign clear, including Level 1, is eligible for a post-level ad. */
+export const INTERSTITIAL_MIN_LEVEL: number = 1;
 
 /**
  * Automatic post-level interstitial cadence:
- * - `2` = every other level passed (recommended balance for retention & AdMob traffic quality)
+ * - `2` = every other level passed
  * - `1` = every eligible level passed
  */
-export const INTERSTITIAL_EVERY_N_LEVELS: number = 2;
+export const INTERSTITIAL_EVERY_N_LEVELS: number = 1;
 
 /**
  * Brief pause (ms) between clearing the last tile and launching an automatic interstitial.

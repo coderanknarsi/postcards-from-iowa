@@ -6,7 +6,7 @@
 import { writeFile, mkdir } from 'node:fs/promises';
 import sharp from 'sharp';
 
-const SIZES = [12, 14, 16, 20];
+const SIZES = [12, 14, 16, 20, 24, 28, 32];
 
 /* ---------- shapes (all in 16-unit design space) ---------- */
 const rect = (x0, y0, x1, y1) => (u, v) => u >= x0 && u < x1 && v >= y0 && v < y1;

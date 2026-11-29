@@ -407,6 +407,24 @@ export function formatPeriodCountdown(ms: number): string {
   return `${mins}m ${pad2(secs)}s`;
 }
 
+/**
+ * Formats cumulative active seconds used to pass levels (e.g. "48s", "14m 22s", "1h 18m" compact / "1h 18m 05s" full).
+ */
+export function formatClearDuration(totalSeconds: number, compact = false): string {
+  const whole = Math.max(0, Math.round(Number.isFinite(totalSeconds) ? totalSeconds : 0));
+  if (whole === 0) return '0s';
+  const hours = Math.floor(whole / 3600);
+  const mins = Math.floor((whole % 3600) / 60);
+  const secs = whole % 60;
+  if (hours > 0) {
+    return compact ? `${hours}h ${pad2(mins)}m` : `${hours}h ${pad2(mins)}m ${pad2(secs)}s`;
+  }
+  if (mins > 0) {
+    return `${mins}m ${pad2(secs)}s`;
+  }
+  return `${secs}s`;
+}
+
 /* ---------- Tie-Breakers & Plausibility ---------- */
 
 export interface TieBreakCandidate {
@@ -416,6 +434,10 @@ export interface TieBreakCandidate {
   cleanDailyCount?: number;
   /** Cumulative best active wall-clock milliseconds across clean 3★ Daily Puzzles in the period. */
   cleanDailyTotalMs?: number;
+  /** Number of puzzle completions with recorded clear times in the period. */
+  levelsCleared?: number;
+  /** Cumulative active seconds used to pass levels in the period. */
+  totalClearSeconds?: number;
   /** Optional activity days count (retained for display; not used in tiebreaker order). */
   playDays?: number;
   /** ISO timestamp when the player reached their current countedXp. */
@@ -428,7 +450,9 @@ export interface TieBreakCandidate {
  * 2. Most Clean 3★ Clears
  * 3. Fastest Cumulative Clean Daily Puzzle Time for the period
  *    (exact cumulative ms when Daily counts match; lowest average clean Daily clear time otherwise)
- * 4. Earliest timestamp reaching the score
+ * 4. Fastest Level Clear Time for the period
+ *    (exact total clear seconds when passed level counts match; lowest average seconds per level otherwise)
+ * 5. Earliest timestamp reaching the score
  */
 export function compareLeaderboardStanding(a: TieBreakCandidate, b: TieBreakCandidate): number {
   if (b.countedXp !== a.countedXp) return b.countedXp - a.countedXp;
@@ -444,6 +468,18 @@ export function compareLeaderboardStanding(a: TieBreakCandidate, b: TieBreakCand
     const avgCross = aTotal * bCount - bTotal * aCount;
     if (avgCross !== 0) return avgCross < 0 ? -1 : 1;
     if (bCount !== aCount) return bCount - aCount;
+  }
+  const aLvls = Math.max(0, Math.floor(a.levelsCleared ?? 0));
+  const bLvls = Math.max(0, Math.floor(b.levelsCleared ?? 0));
+  const aSec = Math.max(0, Math.floor(a.totalClearSeconds ?? 0));
+  const bSec = Math.max(0, Math.floor(b.totalClearSeconds ?? 0));
+  const aHasClearTime = aLvls > 0 && aSec > 0;
+  const bHasClearTime = bLvls > 0 && bSec > 0;
+  if (aHasClearTime !== bHasClearTime) return aHasClearTime ? -1 : 1;
+  if (aHasClearTime && bHasClearTime) {
+    const paceCross = aSec * bLvls - bSec * aLvls;
+    if (paceCross !== 0) return paceCross < 0 ? -1 : 1;
+    if (bLvls !== aLvls) return bLvls - aLvls;
   }
   return a.reachedAt.localeCompare(b.reachedAt);
 }

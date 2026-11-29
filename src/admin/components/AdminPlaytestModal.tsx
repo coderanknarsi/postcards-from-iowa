@@ -35,7 +35,7 @@ export function AdminPlaytestModal({
   const [game, dispatch] = useReducer(gameReducer, level, (lvl) => createGame(lvl));
   const [speed, setSpeed] = useState<1 | 2>(1);
   const [showAccessible, setShowAccessible] = useState(true);
-  const [sprite, setSprite] = useState<Sprite>('tractor');
+  const [sprite, setSprite] = useState<Sprite>('bee');
   const slotsRef = useRef<HTMLElement | null>(null);
   const trayRef = useRef<HTMLElement | null>(null);
 
@@ -104,9 +104,9 @@ export function AdminPlaytestModal({
           <button
             type="button"
             className="adm-btn adm-btn-ghost adm-btn-sm"
-            onClick={() => setSprite((s) => (s === 'tractor' ? 'goldfinch' : 'tractor'))}
+            onClick={() => setSprite((s) => (s === 'goldfinch' ? 'bee' : 'goldfinch'))}
           >
-            {sprite === 'tractor' ? 'Tractor' : 'Goldfinch'}
+            {sprite === 'goldfinch' ? 'Goldfinch' : 'Honeybee'}
           </button>
           <button type="button" className="adm-btn adm-btn-ghost adm-btn-sm" onClick={() => dispatch({ type: 'UNDO' })}>
             Undo

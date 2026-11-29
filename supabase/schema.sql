@@ -1206,6 +1206,8 @@ create table if not exists public.period_results (
   play_days int not null,
   clean_daily_count int not null default 0,
   clean_daily_total_ms bigint not null default 0,
+  levels_cleared int not null default 0,
+  total_clear_seconds bigint not null default 0,
   reached_at timestamptz not null,
   verified boolean not null default false,
   disqualified boolean not null default false,
@@ -1346,6 +1348,17 @@ begin
       count(distinct e.chicago_day)::int as play_days,
       coalesce(da.clean_daily_count, 0)::int as clean_daily_count,
       coalesce(da.clean_daily_total_ms, 0)::bigint as clean_daily_total_ms,
+      count(*) filter (
+        where e.kind in ('first_clear', 'replay_clear', 'daily_clear', 'neighbor_clear')
+          and coalesce(e.clear_seconds, 0) > 0
+      )::int as levels_cleared,
+      coalesce(
+        sum(e.clear_seconds) filter (
+          where e.kind in ('first_clear', 'replay_clear', 'daily_clear', 'neighbor_clear')
+            and coalesce(e.clear_seconds, 0) > 0
+        ),
+        0
+      )::bigint as total_clear_seconds,
       max(e.created_at) filter (where e.counted_xp > 0) as reached_at
     from public.xp_events e
     join public.players p on p.id = e.player_id
@@ -1374,6 +1387,12 @@ begin
             else null
           end asc nulls last,
           clean_daily_count desc,
+          (levels_cleared > 0 and total_clear_seconds > 0) desc,
+          case
+            when levels_cleared > 0 and total_clear_seconds > 0 then (total_clear_seconds::numeric / levels_cleared::numeric)
+            else null
+          end asc nulls last,
+          levels_cleared desc,
           reached_at asc
       )::int as rank,
       player_id,
@@ -1386,6 +1405,8 @@ begin
       play_days,
       clean_daily_count,
       clean_daily_total_ms,
+      levels_cleared,
+      total_clear_seconds,
       case
         when p_scope = 'prize' then public.player_prize_cooldown_until(player_id, p_period, now())
         else null
@@ -1430,7 +1451,8 @@ begin
 
   insert into public.period_results (
     period_kind, period_key, rank, player_id, handle, home_county, prize_eligible,
-    counted_xp, three_star_clears, play_days, clean_daily_count, clean_daily_total_ms, reached_at
+    counted_xp, three_star_clears, play_days, clean_daily_count, clean_daily_total_ms,
+    levels_cleared, total_clear_seconds, reached_at
   )
   with daily_agg as (
     select
@@ -1456,6 +1478,17 @@ begin
       count(distinct e.chicago_day)::int as play_days,
       coalesce(da.clean_daily_count, 0)::int as clean_daily_count,
       coalesce(da.clean_daily_total_ms, 0)::bigint as clean_daily_total_ms,
+      count(*) filter (
+        where e.kind in ('first_clear', 'replay_clear', 'daily_clear', 'neighbor_clear')
+          and coalesce(e.clear_seconds, 0) > 0
+      )::int as levels_cleared,
+      coalesce(
+        sum(e.clear_seconds) filter (
+          where e.kind in ('first_clear', 'replay_clear', 'daily_clear', 'neighbor_clear')
+            and coalesce(e.clear_seconds, 0) > 0
+        ),
+        0
+      )::bigint as total_clear_seconds,
       max(e.created_at) filter (where e.counted_xp > 0) as reached_at
     from public.xp_events e
     join public.players p on p.id = e.player_id
@@ -1482,10 +1515,17 @@ begin
           else null
         end asc nulls last,
         clean_daily_count desc,
+        (levels_cleared > 0 and total_clear_seconds > 0) desc,
+        case
+          when levels_cleared > 0 and total_clear_seconds > 0 then (total_clear_seconds::numeric / levels_cleared::numeric)
+          else null
+        end asc nulls last,
+        levels_cleared desc,
         reached_at asc
     )::int,
     player_id, handle, home_county, prize_eligible,
-    counted_xp, three_star_clears, play_days, clean_daily_count, clean_daily_total_ms, reached_at
+    counted_xp, three_star_clears, play_days, clean_daily_count, clean_daily_total_ms,
+    levels_cleared, total_clear_seconds, reached_at
   from agg
   limit 100;
 

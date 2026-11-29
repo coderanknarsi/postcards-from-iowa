@@ -229,7 +229,7 @@ assert.equal(xp.rankForPopCans(75_000).nextTitle, null);
   assert.equal(p.coins, startCoins + 20 + 150);
   assert.equal(p.popCans, 165);
 
-  // Post-level interstitial cadence: Level 1 onboarding exempt, every 2nd passed level eligible, Supporter Pass suppresses, 0 Pop Cans impact
+  // Every clear is eligible, including Level 1 and consecutive levels; passes suppress ads without changing XP.
   assert.equal(p.levelsSinceInterstitial, 1);
   assert.equal(
     ads.shouldShowPostLevelInterstitial({
@@ -238,7 +238,7 @@ assert.equal(xp.rankForPopCans(75_000).nextTitle, null);
       hasSupporterPass: false,
       levelsSinceInterstitial: p.levelsSinceInterstitial,
     }),
-    false,
+    true,
   );
   assert.equal(
     ads.shouldShowPostLevelInterstitial({
@@ -259,7 +259,7 @@ assert.equal(xp.rankForPopCans(75_000).nextTitle, null);
       hasSupporterPass: false,
       levelsSinceInterstitial: p.levelsSinceInterstitial,
     }),
-    false,
+    true,
   );
   p = prog.advanceInterstitialCadence(p, false);
   assert.equal(p.levelsSinceInterstitial, 1);
@@ -281,6 +281,15 @@ assert.equal(xp.rankForPopCans(75_000).nextTitle, null);
     }),
     false,
   );
+  ads.registerInterstitialPresenter(async () => 'unavailable');
+  assert.equal(await ads.showInterstitial('post-level'), 'unavailable');
+  ads.registerInterstitialPresenter(async () => 'shown');
+  assert.equal(await ads.showInterstitial('post-level'), 'shown');
+  const closedAt = Date.now();
+  const eligible = { levelId: 5, isCustom: false, hasSupporterPass: false, levelsSinceInterstitial: 0 };
+  assert.equal(ads.shouldShowPostLevelInterstitial({ ...eligible, now: closedAt }), false);
+  assert.equal(ads.shouldShowPostLevelInterstitial({ ...eligible, now: closedAt + ads.MIN_INTERSTITIAL_GAP_MS + 1 }), true);
+  ads.registerInterstitialPresenter(null);
 }
 
 // 10. Midwest rebrand: legacy localStorage migration + activeState default + next-state vote persistence
@@ -579,4 +588,63 @@ assert.equal(xp.rankForPopCans(75_000).nextTitle, null);
   assert.equal(prog.hasFreeDailyReward(p, day2), true);
 }
 
-console.log('xp:verify passed — earning rules, daily cap, Chicago periods, clean Daily speed tie-breakers, 0-Pop-Can replays, daily rewards, handles, replay proofs, referrals, share builders, and progress verified.');
+// Total level clear time formatting, single-count period tracking, and tie-breaking
+{
+  assert.equal(xp.formatClearDuration(0), '0s');
+  assert.equal(xp.formatClearDuration(48), '48s');
+  assert.equal(xp.formatClearDuration(862), '14m 22s');
+  assert.equal(xp.formatClearDuration(4685, true), '1h 18m');
+  assert.equal(xp.formatClearDuration(4685, false), '1h 18m 05s');
+
+  const now = Date.UTC(2026, 10, 17, 17, 0, 0);
+  let p = prog.defaultProgress(now);
+  // 3★ first clear emits both first_clear and three_star_bonus — must count as 1 passed level & 42s (not 84s)
+  p = prog.recordWin(p, 1, 20, 42, 600, 3, null, { usedBooster: false, now });
+  assert.equal(p.xpWeek.levelsCleared, 1);
+  assert.equal(p.xpWeek.totalClearSeconds, 42);
+  assert.equal(p.xpMonth.levelsCleared, 1);
+  assert.equal(p.xpMonth.totalClearSeconds, 42);
+  assert.equal(p.xpYear.levelsCleared, 1);
+  assert.equal(p.xpYear.totalClearSeconds, 42);
+
+  // 2★ first clear on Level 2 (55s), then 3★ upgrade replay on Level 2 (38s) -> 3 total passed levels, 42 + 55 + 38 = 135s
+  p = prog.recordWin(p, 2, 12, 55, 500, 2, null, { usedBooster: true, now: now + 60_000 });
+  p = prog.recordWin(p, 2, 20, 38, 650, 3, null, { usedBooster: false, now: now + 120_000 });
+  assert.equal(p.xpWeek.levelsCleared, 3);
+  assert.equal(p.xpWeek.totalClearSeconds, 135);
+
+  const tiedOnDaily = [
+    {
+      id: 'slower_levels_earlier',
+      countedXp: 1000,
+      threeStarClears: 7,
+      levelsCleared: 7,
+      totalClearSeconds: 410,
+      reachedAt: '2026-11-17T12:00:00Z',
+    },
+    {
+      id: 'faster_levels_later',
+      countedXp: 1000,
+      threeStarClears: 7,
+      levelsCleared: 7,
+      totalClearSeconds: 318,
+      reachedAt: '2026-11-17T16:00:00Z',
+    },
+    {
+      id: 'no_level_time',
+      countedXp: 1000,
+      threeStarClears: 7,
+      levelsCleared: 0,
+      totalClearSeconds: 0,
+      reachedAt: '2026-11-17T08:00:00Z',
+    },
+  ];
+  tiedOnDaily.sort(xp.compareLeaderboardStanding);
+  assert.deepEqual(
+    tiedOnDaily.map((r) => r.id),
+    ['faster_levels_later', 'slower_levels_earlier', 'no_level_time'],
+    'Faster total level clear time wins tiebreaker when Pop Cans, 3★, and Daily speed are tied',
+  );
+}
+
+console.log('xp:verify passed — earning rules, daily cap, Chicago periods, clean Daily & level clear time tie-breakers, 0-Pop-Can replays, daily rewards, handles, replay proofs, referrals, share builders, and progress verified.');

@@ -15,6 +15,7 @@
     "preview": "vite preview",
     "preview:admin": "vite preview --config vite.admin.config.ts",
     "levels:tune": "node scripts/tune-levels.mjs",
+    "art:landmarks": "node scripts/build-landmarks.mjs",
     "build:pictures": "node scripts/build-pictures.mjs",
     "build:counties": "node scripts/build-county-scenes.mjs",
     "build:map": "node scripts/build-iowa-map.mjs",

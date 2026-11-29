@@ -41,6 +41,7 @@ import { resolvePrizePresenter, type SponsorshipFlight } from './sponsors';
 import {
   currentLevelId,
   iowaRankTitle,
+  lifetimeClearStats,
   periodTally,
   settleXpPeriods,
   totalStars,
@@ -50,6 +51,7 @@ import {
 import { IOWA_COUNTIES } from './SubmitPhotoModal';
 import {
   DAILY_COUNTED_CAP,
+  formatClearDuration,
   formatPeriodCountdown,
   MONTHLY_WINNER_COOLDOWN_DAYS,
   RANK_TIERS,
@@ -98,13 +100,12 @@ export const LEADERBOARD_UNLOCK = 10;
 function MiniTractorAvatar() {
   return (
     <svg viewBox="0 0 40 40" aria-hidden="true">
-      <rect x="6" y="18" width="26" height="10" rx="3" fill="#43a94f" />
-      <rect x="8" y="8" width="12" height="13" rx="2" fill="#2e8b3e" />
-      <rect x="10" y="11" width="8" height="6" rx="1" fill="#bfe8ff" />
-      <circle cx="13" cy="29" r="7" fill="#26282c" />
-      <circle cx="13" cy="29" r="3" fill="#ffd23f" />
-      <circle cx="29" cy="31" r="4.5" fill="#26282c" />
-      <circle cx="29" cy="31" r="2" fill="#ffd23f" />
+      <ellipse cx="13" cy="18" rx="8.5" ry="5" transform="rotate(-24 13 18)" fill="rgba(255,255,255,0.9)" stroke="#93c5fd" strokeWidth="1.4" />
+      <ellipse cx="27" cy="18" rx="8.5" ry="5" transform="rotate(24 27 18)" fill="rgba(255,255,255,0.9)" stroke="#93c5fd" strokeWidth="1.4" />
+      <ellipse cx="20" cy="24" rx="7.6" ry="9.4" fill="#fbbf24" stroke="#3b200c" strokeWidth="2" />
+      <path d="M13.4 22 Q20 23.6 26.6 22 M13.8 26.8 Q20 28.4 26.2 26.8" stroke="#3b200c" strokeWidth="2.6" strokeLinecap="round" fill="none" />
+      <circle cx="20" cy="13.5" r="5" fill="#6b3d17" stroke="#3b200c" strokeWidth="1.6" />
+      <path d="M17.5 9.2 Q15.5 5.6 13.2 5.4 M22.5 9.2 Q24.5 5.6 26.8 5.4" stroke="#3b200c" strokeWidth="1.8" strokeLinecap="round" fill="none" />
     </svg>
   );
 }
@@ -194,7 +195,7 @@ export function OfficialRulesModal({
               <p>
                 Up to <b>{DAILY_COUNTED_CAP.toLocaleString()} gameplay Pop Cans a day</b> count toward Weekly, Monthly,
                 and Yearly Prize Boards (one-time county milestones always count on top). Daily Rewards, Sharing,
-                Neighbor Invites, and approved Neighbor Postcard photos reward bonus <b>Coins, Boosters, or Diesel</b>
+                Neighbor Invites, and approved Neighbor Postcard photos reward bonus <b>Coins, Boosters, or Honey Jars</b>
                 —never Pop Cans—so steady daily puzzle skill wins every board!
               </p>
             </div>
@@ -240,9 +241,9 @@ export function OfficialRulesModal({
             <p className="rules-highlight">
               <b>No Purchase Necessary.</b> No purchase or payment of any kind is necessary to enter or win, and making
               a purchase will not increase your chances of winning. {APP_NAME} is free to play. Coins, boosters,
-              diesel, and speed boosts are earned through play and cannot be bought with real money. The optional Iowa
-              Clean Water Pass removes forced banner/interstitial ads and adds a cosmetic supporter badge only—it grants
-              zero Pop Cans, coins, boosters, diesel, or speed advantages. Watching ads is always optional and never
+              Honey Jars, and speed boosts are earned through play and cannot be bought with real money. The optional Iowa
+              Clean Water Pass removes forced banner/interstitial ads and adds a cosmetic supporter badge &amp; bee wings
+              only—it grants zero Pop Cans, coins, boosters, Honey Jars, or speed advantages. Watching ads is always optional and never
               awards Pop Cans.{' '}
               <i>
                 (Placeholder Official Rules for launch — update final prize ARVs, contest dates, and organizer mailing
@@ -290,15 +291,18 @@ export function OfficialRulesModal({
               Postcards (100) count up to <b>{DAILY_COUNTED_CAP.toLocaleString()} Pop Cans per day</b> toward Prize
               Boards. One-time County Complete (+300) milestones count in full above the daily cap. Daily Rewards,
               Sharing, Neighbor Invites (+75 Coins after Level 3), and approved Neighbor Postcards (+50–150 Coins) award
-              in-game Coins, Boosters, or Diesel only and never grant Pop Cans. Pop Cans have no cash or redemption
+              in-game Coins, Boosters, or Honey Jars only and never grant Pop Cans. Pop Cans have no cash or redemption
               value and cannot be transferred.
             </p>
             <p>
-              <b>Tie-Breakers:</b> Ties break strictly in order by (1) most counted Pop Cans in the period (capped at{' '}
-              {DAILY_COUNTED_CAP.toLocaleString()}/day CT), (2) most clean 3★ clears in the period, (3) fastest
-              cumulative clean 3★ Daily Puzzle active clear time for that period (0 boosters, 0 rescues; exact
-              cumulative time among players who cleared the same number of Daily Puzzles, or lowest average clean Daily
-              clear time otherwise), and (4) earliest server timestamp reaching the tied score.
+              <b>Tie-Breakers &amp; Clear Time:</b> Every leaderboard row displays each player&apos;s counted Pop Cans
+              alongside their <b>total active time used to pass levels</b> during that period. Ties break strictly in
+              order by (1) most counted Pop Cans in the period (capped at {DAILY_COUNTED_CAP.toLocaleString()}/day CT),
+              (2) most clean 3★ clears in the period, (3) fastest cumulative clean 3★ Daily Puzzle active clear time for
+              that period (0 boosters, 0 rescues; exact cumulative time when Daily clear counts match, or lowest average
+              clean Daily clear time otherwise), (4) fastest level clear time across passed levels in that period (exact
+              total clear time when passed level counts match, or lowest average clear time per level otherwise), and
+              (5) earliest server timestamp reaching the tied score.
             </p>
             <p>
               <b>Verification &amp; 14-Day Claim Window:</b> Within 48–72 hours after each period closes, top
@@ -705,6 +709,7 @@ export function RanksTab({
     settled.popCans,
     settled.hasSupporterPass,
     settled.xpWeek.cleanDailyTotalMs,
+    settled.xpWeek.totalClearSeconds,
     settled.leaderboardProfile,
   ]);
 
@@ -724,6 +729,7 @@ export function RanksTab({
   const standing = rankForPopCans(settled.popCans);
   const stars = totalStars(settled);
   const myTally = periodTally(settled, period, now);
+  const lifeClears = lifetimeClearStats(settled);
   const todayCounted = snapshot?.todayCountedXp ?? settled.xpCountedToday;
   const activeAward = awards.find((a) =>
     ['pending_review', 'notified', 'claimed', 'shipped'].includes(a.status),
@@ -769,6 +775,16 @@ export function RanksTab({
                 {stars} / {LEVELS.length * 3}
               </b>
               <span>Stars Earned</span>
+            </div>
+          </div>
+          <div className="ranks-stat-card ranks-stat-card-wide">
+            <Clock size={18} />
+            <div>
+              <b>{formatClearDuration(lifeClears.totalClearSeconds)}</b>
+              <span>
+                Total Level Time ({lifeClears.levelsCleared} {lifeClears.levelsCleared === 1 ? 'level' : 'levels'} passed ·{' '}
+                {Math.max(1, LEADERBOARD_UNLOCK - settled.unlockedLevel)} more to unlock Prize Board)
+              </span>
             </div>
           </div>
         </div>
@@ -842,7 +858,8 @@ export function RanksTab({
           <span className="me-name">
             You
             <small className="me-points">
-              {iowaRankTitle(settled)} · {settled.popCans.toLocaleString()} Pop Cans
+              {iowaRankTitle(settled)} · {settled.popCans.toLocaleString()} Pop Cans · ⏱{' '}
+              {formatClearDuration(lifeClears.totalClearSeconds, true)}
             </small>
           </span>
           <span className="me-level">
@@ -894,6 +911,84 @@ export function RanksTab({
         : null))
     : null;
   const bannerHasRealFlight = Boolean(ENABLE_SPONSORS && (liveFlight || snapshot?.prize?.sponsorshipId));
+  const boardRows = snapshot?.rows ?? [];
+  const meEntry = snapshot?.me ?? null;
+  const myCountedXp = meEntry?.countedXp ?? myTally.countedXp;
+  const myThreeStarClears = meEntry?.threeStarClears ?? myTally.threeStarClears;
+  const fallbackClearStats =
+    myTally.totalClearSeconds === 0 && (myCountedXp > 0 || lifeClears.totalClearSeconds > 0) ? lifeClears : null;
+  const myLevelsCleared =
+    meEntry && meEntry.totalClearSeconds > 0
+      ? meEntry.levelsCleared
+      : fallbackClearStats
+        ? fallbackClearStats.levelsCleared
+        : myTally.levelsCleared;
+  const myTotalClearSeconds =
+    meEntry && meEntry.totalClearSeconds > 0
+      ? meEntry.totalClearSeconds
+      : fallbackClearStats
+        ? fallbackClearStats.totalClearSeconds
+        : myTally.totalClearSeconds;
+  const todayRoom = Math.max(0, DAILY_COUNTED_CAP - todayCounted);
+  const prizeSpotLeader =
+    scope === 'prize'
+      ? (boardRows.find((r) => r.prizeEligible && !r.prizeCooldownUntil) ?? boardRows[0] ?? null)
+      : (boardRows[0] ?? null);
+  const isHoldingTopSpot = Boolean(meEntry && prizeSpotLeader && meEntry.playerId === prizeSpotLeader.playerId);
+  const runnerUp = isHoldingTopSpot
+    ? (boardRows.find(
+        (r) => r.playerId !== meEntry!.playerId && (scope !== 'prize' || (r.prizeEligible && !r.prizeCooldownUntil)),
+      ) ?? null)
+    : null;
+  const cansBehindLeader = prizeSpotLeader ? Math.max(0, prizeSpotLeader.countedXp - myCountedXp) : 0;
+
+  let whatToDoHeadline = '';
+  let whatToDoDetail = '';
+  if (!settled.leaderboardProfile) {
+    whatToDoHeadline = 'Join the Leaderboard to post your standing';
+    whatToDoDetail =
+      myCountedXp > 0
+        ? `You already have ${myCountedXp.toLocaleString()} Pop Cans (${formatClearDuration(myTotalClearSeconds)} total level time) ready for this ${period}!`
+        : 'Pick your Iowa handle & county, then clear puzzles cleanly (3★, no boosters) to climb toward #1.';
+  } else if (scope === 'prize' && !settled.leaderboardProfile.prizeEligibleIowa18) {
+    whatToDoHeadline = 'Switch to Everyone or confirm Iowa 18+ eligibility';
+    whatToDoDetail = `Your ${myCountedXp.toLocaleString()} Pop Cans & ${formatClearDuration(myTotalClearSeconds)} clear time rank on the Everyone tab.`;
+  } else if (!prizeSpotLeader) {
+    whatToDoHeadline = 'Clear 1 puzzle to claim the #1 spot!';
+    whatToDoDetail = `No scores posted yet for this ${period} — up to ${DAILY_COUNTED_CAP.toLocaleString()} Pop Cans/day count toward the prize.`;
+  } else if (isHoldingTopSpot) {
+    const lead = runnerUp ? Math.max(0, myCountedXp - runnerUp.countedXp) : myCountedXp;
+    whatToDoHeadline = runnerUp
+      ? `You hold #1 by +${lead.toLocaleString()} Pop Cans over ${runnerUp.handle}!`
+      : 'You hold the #1 prize spot!';
+    whatToDoDetail =
+      todayRoom > 0
+        ? `Earn ${todayRoom.toLocaleString()} more Pop Cans today to max your ${DAILY_COUNTED_CAP.toLocaleString()}/day cap & keep fast clean 3★ times (${formatClearDuration(myTotalClearSeconds)} across ${myLevelsCleared} lvls).`
+        : `Today's ${DAILY_COUNTED_CAP.toLocaleString()} cap is maxed! Finish a County (+300 above cap) or return at 12:00 AM CT to defend #1.`;
+  } else if (cansBehindLeader === 0) {
+    const starGap = Math.max(0, prizeSpotLeader.threeStarClears - myThreeStarClears);
+    whatToDoHeadline = `Tied on Pop Cans with #${prizeSpotLeader.rank} ${prizeSpotLeader.handle}!`;
+    whatToDoDetail =
+      starGap > 0
+        ? `Earn ${starGap + 1} more clean 3★ clear${starGap + 1 === 1 ? '' : 's'} (no boosters) to win the tie-breaker.`
+        : prizeSpotLeader.totalClearSeconds > 0
+          ? `Improve today's clean 3★ Daily Puzzle speed or beat ${prizeSpotLeader.handle}'s level clear pace (${formatClearDuration(prizeSpotLeader.totalClearSeconds)} across ${prizeSpotLeader.levelsCleared} lvls).`
+          : `Improve today's clean 3★ Daily Puzzle speed or keep faster clean level clear times to win the tie-breaker.`;
+  } else {
+    const needed = cansBehindLeader + 1;
+    const estCleanLevels = Math.max(1, Math.ceil(Math.min(needed, Math.max(150, todayRoom)) / 150));
+    const leaderPaceSuffix =
+      prizeSpotLeader.totalClearSeconds > 0
+        ? ` (#1 time: ${formatClearDuration(prizeSpotLeader.totalClearSeconds, true)} / ${prizeSpotLeader.levelsCleared} lvls)`
+        : '';
+    whatToDoHeadline = `Need +${needed.toLocaleString()} Pop Cans to pass #${prizeSpotLeader.rank} ${prizeSpotLeader.handle}`;
+    whatToDoDetail =
+      todayRoom >= needed
+        ? `Clear ~${estCleanLevels} clean 3★ level${estCleanLevels === 1 ? '' : 's'} (150 each) or today's Daily Puzzle — ${todayRoom.toLocaleString()} Pop Cans still available today.${leaderPaceSuffix}`
+        : todayRoom > 0
+          ? `Earn ${todayRoom.toLocaleString()} more Pop Cans today to fill your 1,000/day cap, then keep climbing after 12:00 AM CT (County Complete +300 counts above cap).`
+          : `Today's 1,000/day cap is full! Complete a County (+300 bonus above cap) or return at 12:00 AM CT when your daily cap resets.`;
+  }
 
   return (
     <div className="ranks-tab">
@@ -1084,10 +1179,6 @@ export function RanksTab({
         </button>
       )}
 
-      {onRedeemInviteCode && (
-        <NeighborInviteCard progress={settled} onRedeemCode={onRedeemInviteCode} onTap={onTap} />
-      )}
-
       {settled.leaderboardProfile && scope === 'prize' && !settled.leaderboardProfile.prizeEligibleIowa18 && (
         <div className="ineligible-note">
           <span>
@@ -1105,13 +1196,35 @@ export function RanksTab({
         </div>
       )}
 
+      <div className="standing-goal-card" role="region" aria-label="Your standing and next goal">
+        <div className="standing-goal-top">
+          <span className="standing-rank-badge">
+            {meEntry ? `Your Rank: #${meEntry.rank}` : settled.leaderboardProfile ? 'Not Ranked Yet' : 'Your Progress'}
+          </span>
+          <span className="standing-stats-pills">
+            <span>
+              <PopCan size={12} /> <b>{myCountedXp.toLocaleString()}</b>
+            </span>
+            <span>· {myThreeStarClears}× 3★</span>
+            <span>
+              · <Clock size={11} /> <b>{formatClearDuration(myTotalClearSeconds)}</b> ({myLevelsCleared}{' '}
+              {myLevelsCleared === 1 ? 'lvl' : 'lvls'})
+            </span>
+          </span>
+        </div>
+        <div className="standing-goal-next">
+          <b>{whatToDoHeadline}</b>
+          <span>{whatToDoDetail}</span>
+        </div>
+      </div>
+
       <div className="board-list" role="list" aria-label="Leaderboard standings">
-        {(snapshot?.rows ?? []).length === 0 && (
+        {boardRows.length === 0 && (
           <p className="board-empty">
             <Sparkles size={18} /> First Pop Cans of the {period} take the #1 spot!
           </p>
         )}
-        {(snapshot?.rows ?? []).map((entry) => (
+        {boardRows.map((entry) => (
           <div
             key={entry.playerId}
             role="listitem"
@@ -1135,20 +1248,40 @@ export function RanksTab({
               <span>
                 <MapPin size={11} /> {shortCounty(entry.homeCounty)}
                 {entry.threeStarClears > 0 ? ` · ${entry.threeStarClears}× 3★` : ''}
+                {entry.levelsCleared > 0 ? ` · ${entry.levelsCleared} lvls` : ''}
                 {entry.cleanDailyCount > 0 && entry.cleanDailyTotalMs > 0
                   ? ` · ${(entry.cleanDailyTotalMs / entry.cleanDailyCount / 1000).toFixed(1)}s daily`
                   : ''}
               </span>
             </div>
-            <span className="board-xp">
-              <PopCan size={16} />
-              <b>{entry.countedXp.toLocaleString()}</b>
-            </span>
+            <div
+              className="board-score-col"
+              title={
+                entry.totalClearSeconds > 0
+                  ? `Total time used to pass ${entry.levelsCleared} levels: ${formatClearDuration(entry.totalClearSeconds)}`
+                  : undefined
+              }
+            >
+              <span className="board-xp">
+                <PopCan size={16} />
+                <b>{entry.countedXp.toLocaleString()}</b>
+              </span>
+              <span className="board-clear-time">
+                <Clock size={10} />
+                <span>
+                  {entry.totalClearSeconds > 0 ? formatClearDuration(entry.totalClearSeconds, true) : '—'}
+                </span>
+              </span>
+            </div>
           </div>
         ))}
       </div>
 
       <WinnersWallSection winners={visibleWinners} />
+
+      {onRedeemInviteCode && (
+        <NeighborInviteCard progress={settled} onRedeemCode={onRedeemInviteCode} onTap={onTap} />
+      )}
 
       <div className="me-row me-row-live">
         <span className="me-rank">{snapshot?.me ? `#${snapshot.me.rank}` : '–'}</span>
@@ -1161,13 +1294,15 @@ export function RanksTab({
             {settled.hasSupporterPass && <SupporterWaterDropBadge />}
           </span>
           <small className="me-points">
-            {standing.title} · {settled.leaderboardProfile ? shortCounty(settled.leaderboardProfile.homeCounty) : `Lv.${currentLevelId(settled)}`}
+            ⏱ {formatClearDuration(myTotalClearSeconds, true)} ·{' '}
+            {settled.leaderboardProfile ? shortCounty(settled.leaderboardProfile.homeCounty) : `Lv.${currentLevelId(settled)}`}{' '}
+            · {standing.title}
           </small>
         </span>
         <div className="me-right">
           <span className="me-popcans">
             <PopCan size={16} />
-            <b>{(snapshot?.me?.countedXp ?? myTally.countedXp).toLocaleString()}</b>
+            <b>{myCountedXp.toLocaleString()}</b>
           </span>
           <button
             type="button"

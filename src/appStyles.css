@@ -320,11 +320,28 @@ select {
   margin: 0 -4px;
 }
 
+.board-stage {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 420 / 446;
+}
+
 .board-canvas {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
   aspect-ratio: 420 / 446;
+}
+
+.board-bee-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
 }
 
 /* ---------- cubes ---------- */
@@ -343,6 +360,25 @@ select {
     0 5px 9px rgba(68, 32, 8, 0.26);
 }
 
+.cube::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 8px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, var(--c-light), var(--c) 46%, var(--c-mid-dark));
+  box-shadow: inset 2px 2px 0 rgba(255,255,255,.55), inset -2px -2px 0 rgba(0,0,0,.16);
+  pointer-events: none;
+}
+
+.cube::after {
+  content: '';
+  position: absolute;
+  inset: 4px 4px 12px;
+  border-radius: 8px;
+  background: linear-gradient(145deg, var(--c-light), var(--c) 42%, var(--c-mid-dark));
+  pointer-events: none;
+}
+
 .cube-number {
   position: relative;
   z-index: 1;
@@ -354,6 +390,11 @@ select {
   -webkit-text-stroke: 3.2px #3b200d;
   paint-order: stroke fill;
   text-shadow: 0 1.5px 0 #3b200d;
+}
+
+.cube-question,
+.cube-padlock {
+  z-index: 1;
 }
 
 .cube-mystery {
@@ -441,6 +482,7 @@ select {
 /* ---------- holding slots ---------- */
 
 .slots {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: 10px;
@@ -450,6 +492,81 @@ select {
   margin: 2px auto 0;
   background: transparent;
   box-shadow: none;
+}
+
+.slot-exit-layer {
+  position: absolute;
+  inset: 4px 10px 6px;
+  pointer-events: none;
+  z-index: 8;
+}
+
+.slot-exit-position {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  transform: translateX(-50%);
+  animation: twister-exit-lifetime 650ms linear both;
+}
+
+.slot-tornado {
+  position: relative;
+  height: 100%;
+}
+
+.slot-tornado-funnel {
+  position: absolute;
+  width: 140%;
+  height: 110px;
+  bottom: -4px;
+  left: -20%;
+  animation: twister-funnel 650ms ease-out both;
+}
+
+.twister-ring {
+  fill: none;
+  stroke: #f4f8ff;
+  stroke-width: 2.5;
+  stroke-dasharray: 18 7;
+  animation: twister-wind 180ms linear infinite;
+}
+
+.twister-fleck {
+  fill: var(--c-light);
+}
+
+.slot-tornado-cube {
+  width: 90%;
+  margin: -5px auto 0;
+  animation: twister-cube 650ms ease-in both;
+}
+
+@keyframes twister-exit-lifetime {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes twister-wind {
+  to { stroke-dashoffset: -50; }
+}
+
+@keyframes twister-funnel {
+  0% { opacity: 0; transform: scale(.3); transform-origin: bottom; }
+  25% { opacity: 1; transform: scale(1); }
+  75% { opacity: .8; }
+  100% { opacity: 0; transform: translateY(-25px) scale(.65); }
+}
+
+@keyframes twister-cube {
+  0% { transform: translate(0, 0) rotate(0) scale(1); }
+  30% { transform: translate(12px, -15px) rotate(100deg) scale(.85); }
+  60% { transform: translate(-12px, -45px) rotate(250deg) scale(.5); }
+  100% { transform: translate(5px, -85px) rotate(500deg) scale(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slot-tornado-funnel, .twister-ring { animation: none; opacity: 0; }
+  .slot-tornado-cube { animation: none; }
 }
 
 .slot-well {
@@ -1440,10 +1557,31 @@ select {
   border-radius: 99px;
   font-size: 19px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   color: #fff;
   cursor: pointer;
   background: rgba(30, 40, 70, 0.55);
   box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.25);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.coin-pill.is-rolling {
+  transform: scale(1.07);
+  color: #fff6c2;
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.2),
+    0 0 0 2.5px #ffd447,
+    0 0 16px rgba(255, 208, 56, 0.72);
+  animation: coin-pill-pulse 0.28s ease-in-out infinite alternate;
+}
+
+@keyframes coin-pill-pulse {
+  from {
+    transform: scale(1.05);
+  }
+  to {
+    transform: scale(1.1);
+  }
 }
 
 .coin-pill .coin {

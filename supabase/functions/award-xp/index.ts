@@ -262,6 +262,16 @@ Deno.serve(async (req: Request) => {
       continue;
     }
 
+    const isCompletionKind =
+      ev.kind === 'first_clear' ||
+      ev.kind === 'replay_clear' ||
+      ev.kind === 'daily_clear' ||
+      ev.kind === 'neighbor_clear';
+    const safeClearSeconds =
+      isCompletionKind && typeof ev.clearSeconds === 'number' && Number.isFinite(ev.clearSeconds) && ev.clearSeconds >= 3
+        ? Math.min(86_400, Math.round(ev.clearSeconds))
+        : null;
+
     const cap = applyDailyCap(rawXp, isMilestoneExempt(ev.kind), countedToday, config.dailyCountedCap);
     const { error: insErr } = await admin.from('xp_events').insert({
       player_id: playerId,
@@ -275,7 +285,7 @@ Deno.serve(async (req: Request) => {
       counted_xp: cap.countedXp,
       three_star: ev.stars === 3 && (ev.kind === 'first_clear' || ev.kind === 'three_star_bonus' || ev.kind === 'daily_clear'),
       level_key: ev.levelKey ?? null,
-      clear_seconds: ev.clearSeconds ?? null,
+      clear_seconds: safeClearSeconds,
       proof: ev.proof ?? null,
     });
 
@@ -306,13 +316,33 @@ Deno.serve(async (req: Request) => {
   // Return authoritative period totals for instant client reconciliation.
   const [{ data: lifeRows }, { data: weekRows }, { data: monthRows }, { data: yearRows }] = await Promise.all([
     admin.from('xp_events').select('raw_xp').eq('player_id', playerId),
-    admin.from('xp_events').select('counted_xp').eq('player_id', playerId).eq('week_start', weekStart),
-    admin.from('xp_events').select('counted_xp').eq('player_id', playerId).eq('month_key', monthKey),
-    admin.from('xp_events').select('counted_xp').eq('player_id', playerId).eq('year_key', yearKey),
+    admin.from('xp_events').select('kind, counted_xp, clear_seconds').eq('player_id', playerId).eq('week_start', weekStart),
+    admin.from('xp_events').select('kind, counted_xp, clear_seconds').eq('player_id', playerId).eq('month_key', monthKey),
+    admin.from('xp_events').select('kind, counted_xp, clear_seconds').eq('player_id', playerId).eq('year_key', yearKey),
   ]);
 
   const sum = (rows: { [k: string]: number }[] | null, col: string) =>
     (rows ?? []).reduce((acc, row) => acc + (row[col] ?? 0), 0);
+
+  const periodClearTotals = (rows: { kind?: string; clear_seconds?: number | null }[] | null) => {
+    let levelsCleared = 0;
+    let totalClearSeconds = 0;
+    for (const r of rows ?? []) {
+      if (
+        (r.kind === 'first_clear' || r.kind === 'replay_clear' || r.kind === 'daily_clear' || r.kind === 'neighbor_clear') &&
+        typeof r.clear_seconds === 'number' &&
+        r.clear_seconds > 0
+      ) {
+        levelsCleared += 1;
+        totalClearSeconds += r.clear_seconds;
+      }
+    }
+    return { levelsCleared, totalClearSeconds };
+  };
+
+  const weekClears = periodClearTotals(weekRows);
+  const monthClears = periodClearTotals(monthRows);
+  const yearClears = periodClearTotals(yearRows);
 
   return jsonResponse({
     acceptedIds,
@@ -320,8 +350,14 @@ Deno.serve(async (req: Request) => {
       popCans: sum(lifeRows, 'raw_xp'),
       xpCountedToday: countedToday,
       weekCounted: sum(weekRows, 'counted_xp'),
+      weekLevelsCleared: weekClears.levelsCleared,
+      weekClearSeconds: weekClears.totalClearSeconds,
       monthCounted: sum(monthRows, 'counted_xp'),
+      monthLevelsCleared: monthClears.levelsCleared,
+      monthClearSeconds: monthClears.totalClearSeconds,
       yearCounted: sum(yearRows, 'counted_xp'),
+      yearLevelsCleared: yearClears.levelsCleared,
+      yearClearSeconds: yearClears.totalClearSeconds,
     },
   });
 });

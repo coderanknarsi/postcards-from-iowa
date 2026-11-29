@@ -8,7 +8,7 @@
  * - When no sponsor flight is live, nothing renders (never an empty "Your ad here" box).
  */
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
-import { Clock, ExternalLink, Fuel, Gift, ShieldCheck, Stamp, Ticket } from 'lucide-react';
+import { Clock, ExternalLink, Gift, ShieldCheck, Sparkles, Stamp, Ticket } from 'lucide-react';
 import { ENABLE_SPONSORS } from './brand';
 import {
   buildSponsorLink,
@@ -253,7 +253,7 @@ export function SponsorLockup({
           <div className="sp-fuel-text">
             <span className="sp-eyebrow-row">
               <span className="sp-eyebrow-label">
-                <Fuel size={11} /> {prefixLabel ?? 'Fuel stop presented by'} <b>{flight.sponsorName}</b>
+                <Sparkles size={11} /> {prefixLabel ?? 'Honey stand presented by'} <b>{flight.sponsorName}</b>
               </span>
               <span className="sp-badge">Sponsored</span>
             </span>

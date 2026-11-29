@@ -548,6 +548,75 @@
   cursor: pointer;
 }
 
+/* Your Standing & Next Goal Card */
+.ranks-stat-card-wide {
+  grid-column: 1 / -1;
+}
+
+.standing-goal-card {
+  margin: 0 12px 8px;
+  padding: 9px 12px 10px;
+  border-radius: 15px;
+  color: #fff;
+  background: linear-gradient(180deg, rgba(22, 52, 98, 0.82), rgba(16, 36, 74, 0.88));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 3px 8px rgba(10, 20, 48, 0.22);
+}
+
+.standing-goal-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 5px;
+  font-size: 11.5px;
+}
+
+.standing-rank-badge {
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #24346b;
+  background: linear-gradient(180deg, #fff5be, #ffd24c);
+}
+
+.standing-stats-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: #dbeeff;
+}
+
+.standing-stats-pills span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.standing-stats-pills b {
+  color: #fff;
+}
+
+.standing-goal-next {
+  display: grid;
+  gap: 2px;
+}
+
+.standing-goal-next b {
+  font-size: 12.5px;
+  line-height: 1.25;
+  color: #ffe588;
+}
+
+.standing-goal-next span {
+  font-size: 11.5px;
+  line-height: 1.32;
+  color: rgba(255, 250, 238, 0.92);
+}
+
 /* Standings Rows */
 .board-list {
   flex: none;
@@ -654,12 +723,32 @@
   color: #64533e;
 }
 
+.board-score-col {
+  display: grid;
+  justify-items: end;
+  gap: 1px;
+}
+
 .board-xp {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   font-size: 15px;
+  line-height: 1.1;
   color: #165e91;
+}
+
+.board-clear-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #4b5563;
+  background: rgba(39, 52, 92, 0.08);
 }
 
 .me-row-live {
@@ -1191,3 +1280,309 @@
   text-align: right;
   white-space: nowrap;
 }
+
+/* =================== POST-LEVEL HOME HARVEST FLIGHT & HUD TALLY =================== */
+
+.home-harvest-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 22;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.harvest-origin-card {
+  position: absolute;
+  left: 50%;
+  top: 34.5%;
+  z-index: 25;
+  min-width: 184px;
+  max-width: min(226px, calc(100% - 156px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 10px 16px 12px;
+  border: 2px solid #ffd45a;
+  border-radius: 22px;
+  text-align: center;
+  color: #fffaf0;
+  background: linear-gradient(180deg, rgba(48, 28, 12, 0.93) 0%, rgba(28, 16, 7, 0.95) 100%);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 245, 205, 0.35),
+    0 5px 0 rgba(68, 34, 6, 0.62),
+    0 14px 28px rgba(14, 26, 52, 0.38),
+    0 0 28px rgba(255, 210, 68, 0.42);
+  backdrop-filter: blur(4px);
+  animation: harvest-card-life 2.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes harvest-card-life {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -42%) scale(0.76);
+  }
+  12% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.04);
+  }
+  20%,
+  82% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -58%) scale(0.92);
+  }
+}
+
+.harvest-origin-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #ffd23f;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.45));
+}
+
+.harvest-origin-stars .is-dim {
+  color: rgba(255, 255, 255, 0.32);
+}
+
+.harvest-origin-title {
+  font-size: 16.5px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+  color: #fff8df;
+  text-shadow: 0 2px 0 #3a1c06;
+  white-space: nowrap;
+}
+
+.harvest-origin-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.harvest-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px 3px 7px;
+  border-radius: 99px;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+.harvest-chip-coins {
+  color: #fff4b8;
+  background: rgba(255, 196, 46, 0.24);
+}
+
+.harvest-chip-popcans {
+  color: #d9f3ff;
+  background: rgba(54, 172, 245, 0.26);
+}
+
+.harvest-chip-diesel {
+  color: #ffeab3;
+  background: rgba(242, 162, 24, 0.26);
+}
+
+.harvest-chip-postcard {
+  color: #ffe7c2;
+  background: rgba(245, 138, 44, 0.28);
+}
+
+.harvest-chip-booster {
+  color: #dcffd8;
+  background: rgba(76, 187, 68, 0.28);
+}
+
+.harvest-chip-booster-icon {
+  width: 16px;
+  height: 16px;
+  display: inline-grid;
+  place-items: center;
+}
+
+.harvest-chip-booster-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.harvest-fly-token {
+  position: absolute;
+  z-index: 24;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  opacity: 0;
+  filter: drop-shadow(0 3px 6px rgba(18, 12, 4, 0.44));
+  will-change: transform, opacity;
+  animation: harvest-token-flight var(--fly-dur, 520ms) cubic-bezier(0.26, 0.86, 0.42, 1) var(--fly-delay, 0ms) forwards;
+}
+
+.harvest-fly-postcard {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  color: #8f4108;
+  background: linear-gradient(180deg, #ffe89e, #ffb940);
+  box-shadow: 0 2px 0 #b86812;
+}
+
+.harvest-fly-booster {
+  width: 30px;
+  height: 30px;
+}
+
+.harvest-fly-booster svg {
+  width: 28px;
+  height: 28px;
+}
+
+@keyframes harvest-token-flight {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.35);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(calc(-50% + var(--burst-x, 0px)), calc(-50% + var(--burst-y, 0px))) scale(1.16);
+  }
+  88% {
+    opacity: 1;
+    transform: translate(calc(-50% + var(--end-x, 0px)), calc(-50% + var(--end-y, 0px))) scale(0.94);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--end-x, 0px)), calc(-50% + var(--end-y, 0px))) scale(0.4);
+  }
+}
+
+.diesel-pill {
+  position: relative;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.diesel-pill.is-rolling {
+  transform: scale(1.07);
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.2),
+    0 0 0 2.5px #ffd447,
+    0 0 16px rgba(255, 200, 48, 0.72);
+}
+
+.home-rank-chip.is-rolling {
+  z-index: 8;
+  background: #fffdf5;
+  box-shadow:
+    0 0 0 2.5px #3cc460,
+    0 0 18px rgba(60, 196, 96, 0.65),
+    0 6px 14px rgba(30, 60, 110, 0.2);
+  animation: rank-chip-pulse 0.28s ease-in-out infinite alternate;
+}
+
+@keyframes rank-chip-pulse {
+  from {
+    transform: translateX(-50%) scale(1.04);
+  }
+  to {
+    transform: translateX(-50%) scale(1.08);
+  }
+}
+
+.collection-banner.is-rolling {
+  z-index: 8;
+  box-shadow:
+    0 0 0 2.5px #ffd447,
+    0 0 18px rgba(255, 198, 52, 0.72),
+    0 6px 14px rgba(30, 60, 110, 0.2);
+  animation: postcard-banner-pulse 0.3s ease-in-out infinite alternate;
+}
+
+@keyframes postcard-banner-pulse {
+  from {
+    transform: scale(1.02);
+  }
+  to {
+    transform: scale(1.05);
+  }
+}
+
+.hud-gain-pop {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 5px);
+  z-index: 30;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  color: #3a1f04;
+  background: linear-gradient(180deg, #fff3a6 0%, #ffd042 100%);
+  box-shadow:
+    0 2px 0 #b8730e,
+    0 4px 10px rgba(20, 28, 48, 0.32);
+  animation: hud-gain-badge 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.hud-gain-popcans {
+  color: #fff;
+  background: linear-gradient(180deg, #32b2f0 0%, #197dc2 100%);
+  box-shadow:
+    0 2px 0 #0e4e80,
+    0 4px 10px rgba(15, 36, 68, 0.32);
+}
+
+.hud-gain-postcard {
+  color: #4a2304;
+  background: linear-gradient(180deg, #ffe799 0%, #ffad33 100%);
+  box-shadow:
+    0 2px 0 #b05c08,
+    0 4px 10px rgba(30, 20, 8, 0.32);
+}
+
+@keyframes hud-gain-badge {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -6px) scale(0.7);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1.08);
+  }
+  34%,
+  78% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, 5px) scale(0.92);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .harvest-fly-token {
+    display: none;
+  }
+  .home-rank-chip.is-rolling,
+  .collection-banner.is-rolling {
+    animation: none;
+  }
+}
+

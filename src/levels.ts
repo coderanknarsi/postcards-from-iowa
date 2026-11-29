@@ -21,8 +21,11 @@ import balloonClassic from './art/balloon-classic.json';
 import blueRibbonPig from './art/blue-ribbon-pig.json';
 import effigyMounds from './art/effigy-mounds.json';
 import fieldOfDreams from './art/field-of-dreams.json';
+import goldfinchPrairie from './art/goldfinch-prairie.json';
 import highTrestle from './art/high-trestle.json';
+import lakeOkoboji from './art/lake-okoboji.json';
 import pellaTulips from './art/pella-tulips.json';
+import rosemanBridge from './art/roseman-bridge.json';
 import stateCapitol from './art/state-capitol.json';
 import stateFair from './art/state-fair.json';
 import countySceneLibrary from './art/county-scenes.json';
@@ -104,151 +107,74 @@ function fromArt(rows: string[], legend: Record<string, string>, outline?: Outli
 }
 
 const ROSEMAN = fromArt(
-  [
-    'ssssssssssssssssssssssss',
-    'ssscccssssssssssssyyyyss',
-    'sscccccssssssssssyyyyyys',
-    'ssscccssssssssssssyyyyss',
-    'ssssssssssssssccccssssss',
-    'sssssssssssscccccccsssss',
-    'ssssssssKKKKKKKKssssssss',
-    'sgssssKKKKKKKKKKKKssssgs',
-    'gggsKKKKKKKKKKKKKKKKsggg',
-    'gggKKKKKKKKKKKKKKKKKKggg',
-    'gggscrrrrrrrrrrrrrrcsggg',
-    'GggscrrddrrddrrddrrcsggG',
-    'GggscrrddrrddrrddrrcsggG',
-    'GGgscrrrrrrrrrrrrrrcsgGG',
-    'GGGgccccccccccccccccgGGG',
-    'GGGGdbbbbbbbbbbbbbbdGGGG',
-    'GGGddbbbbBBbbbbBBbbddGGG',
-    'GGbbbbbbbbbbbbbbbbbbbbGG',
-    'GbbBBbbbbbbbbBBbbbbbbbbG',
-    'bbbbbbbbbbbbbbbbbbbbbbbb',
-    'bbbbbbBBbbbbbbbbbbBBbbbb',
-    'bbbbbbbbbbbbbbbbbbbbbbbb',
-    'gggbbbbbbbbbbbbbbbbbbggg',
-    'gggggggggggggggggggggggg',
-  ],
-  {
-    s: '#8ad6f7',
-    c: '#ffffff',
-    y: '#ffd23f',
-    K: '#6f7f96',
-    r: '#e5483d',
-    d: '#2e2433',
-    g: '#74c947',
-    G: '#2e8b4a',
-    b: '#3a7fdc',
-    B: '#1f4c9e',
-  },
-  { subject: 'Krdy', background: 'sgGc', char: 'O', color: '#3a2340' },
+  rosemanBridge.rows,
+  rosemanBridge.legend,
+  { subject: rosemanBridge.subject, background: rosemanBridge.background, char: 'O', color: '#3a2340' },
   { char: 'F', color: '#8e5bd6' },
 );
 
 const OKOBOJI = fromArt(
-  [
-    'ssssssssssssssssssssssss',
-    'sssssssssssssssssyyyysss',
-    'sssscccccsssssssyyyyyyss',
-    'sscccccccsssssssyyyyyyss',
-    'sssssssssssssssssyyyysss',
-    'ssspppksssssssssssssssss',
-    'sskkkkkksssssssmssssssss',
-    'sksksksk' + 'ssssss' + 'c' + 'm' + 'ssssssss',
-    'ksksksksk' + 'ssss' + 'cc' + 'm' + 'ssssssss',
-    'ksksksksk' + 'sss' + 'ccc' + 'm' + 'cc' + 'ssssss',
-    'kkkkkkkkk' + 'ss' + 'cccc' + 'm' + 'ccc' + 'sssss',
-    'ksksksksk' + 's' + 'ccccc' + 'm' + 'cccc' + 'ssss',
-    'ksksksksk' + 's' + 'ccccc' + 'm' + 'ccccc' + 'sss',
-    'ksksksksk' + 'b' + 'ccccc' + 'm' + 'ccccc' + 'bbb',
-    'tttttttttbhhhhhhhhhhhbbb',
-    'ttttttttbbbhhhhhhhhhbbbb',
-    'tttttttbbbBBBBbbbbBBBbbb',
-    'ttttttbbbbbbBBBbbbbbBBBb',
-    'tttttbbbbnnnnbbbbbbnnnbb',
-    'ttttbbBBBbbbbbBBBbbbbbbb',
-    'tttbbbbbnnnnnnbbbbnnnnnn',
-    'ttBBBbbbbbbbbBBBbbbbbbbb',
-    'gttttttttttttttttttttttg',
-    'gggggggggggggggggggggggg',
-  ],
-  {
-    s: '#8fd9fb',
-    y: '#ffcd3c',
-    c: '#ffffff',
-    p: '#ff5d8f',
-    k: '#c47a3d',
-    m: '#3b2f2f',
-    h: '#e8473b',
-    t: '#f5d79a',
-    b: '#2f86de',
-    B: '#1fb5c9',
-    n: '#1b4f9c',
-    g: '#6cc24a',
-  },
-  { subject: 'chmkp', background: 'sbBnty', char: 'O', color: '#3a2340' },
+  lakeOkoboji.rows,
+  lakeOkoboji.legend,
+  { subject: lakeOkoboji.subject, background: lakeOkoboji.background, char: 'O', color: '#3a2340' },
   { char: 'F', color: '#b388ff' },
 );
 
 const GOLDFINCH = fromArt(
-  [
-    'ssssssssssssssssssssssss',
-    'sssCCCCsssssssssssssssss',
-    'ssCCCCCCssssssssssssssss',
-    'ssssssssssskkkksssssssss',
-    'sssssssssskkkkkyysssssss',
-    'ssssssssskkkkyykyyssssss',
-    'sssssssssyyyyyyyoossssss',
-    'ssssssssyyyyyyyyosssssss',
-    'ssssssyyyyyyyyyyssssssss',
-    'sssskkkyyyyyyyyyssssssss',
-    'ssskkCkkkyyyyyyyysssssss',
-    'sskkkCkkkyyyyyyyysssssss',
-    'skkkCCkkkyyyyyyyysssssss',
-    'kkkkCkkkyyyyyyyyysssssss',
-    'kkksskkkkyyyyyyyysssssss',
-    'sssssskkkyyyyyysssssssss',
-    'sssssssssossossssggsssss',
-    'ssssbbbbbbbbbbbbbbgggsss',
-    'sgccgssgccgssgccgssgccgs',
-    'gGccGggGccGggGccGggGccGg',
-    'GgccgGGgccgGGgccgGGgccgG',
-    'gGccGggGccGggGccGggGccGg',
-    'GGggGGGGggGGGGggGGGGggGG',
-    'bbbbbbbbbbbbbbbbbbbbbbbb',
-  ],
-  {
-    s: '#9fe3ff',
-    C: '#ffffff',
-    k: '#23262f',
-    y: '#ffe11f',
-    o: '#ff6a1f',
-    b: '#a8693a',
-    g: '#6fcf4a',
-    G: '#2f9a4a',
-    c: '#f5a623',
-  },
-  { subject: 'kyoC', background: 's', char: 'O', color: '#5b3a8c' },
+  goldfinchPrairie.rows,
+  goldfinchPrairie.legend,
+  { subject: goldfinchPrairie.subject, background: goldfinchPrairie.background, char: 'O', color: '#5b3a8c' },
   { char: 'F', color: '#ff7eb6' },
 );
 
-
 /* ---------- difficulty presets (tune per level with the seed / trap count) ---------- */
+
+function crateRangeForSize(size: number, tier: Tier, tutorial = false): { minBlock: number; maxBlock: number } {
+  if (tutorial) return { minBlock: 14, maxBlock: 44 };
+  if (size >= 30) {
+    // 32x32 (1,024 pieces): generous crate sizes keep total taps brisk (~28-40 crates) instead of tedious.
+    return tier === 'Easy'
+      ? { minBlock: 18, maxBlock: 68 }
+      : tier === 'Normal'
+        ? { minBlock: 14, maxBlock: 62 }
+        : { minBlock: 12, maxBlock: 56 };
+  }
+  if (size >= 26) {
+    // 28x28 (784 pieces): ~26-38 crates per board.
+    return tier === 'Easy'
+      ? { minBlock: 15, maxBlock: 56 }
+      : tier === 'Normal'
+        ? { minBlock: 12, maxBlock: 50 }
+        : { minBlock: 10, maxBlock: 46 };
+  }
+  if (size >= 23) {
+    // 24x24 (576 pieces)
+    return tier === 'Easy'
+      ? { minBlock: 12, maxBlock: 42 }
+      : tier === 'Normal'
+        ? { minBlock: 9, maxBlock: 36 }
+        : { minBlock: 8, maxBlock: 34 };
+  }
+  return tier === 'Easy'
+    ? { minBlock: 11, maxBlock: 38 }
+    : tier === 'Normal'
+      ? { minBlock: 8, maxBlock: 32 }
+      : { minBlock: 7, maxBlock: 30 };
+}
 
 // Easy still deals a few boxes out of order, so every tap is a (gentle) decision. Untuned defaults; the
 // tuner picks the real values per level (see TUNING below).
-const easy = (seed: number): Difficulty => ({
-  tier: 'Easy', scramble: 2, scrambleRate: 0.3, traps: 2, layerSpan: 1, minBlock: 12, maxBlock: 36, mysteryRate: 0, columns: 4, seed,
+const easy = (seed: number, size = 20): Difficulty => ({
+  tier: 'Easy', scramble: 2, scrambleRate: 0.3, traps: 2, layerSpan: 1, ...crateRangeForSize(size, 'Easy'), mysteryRate: 0, columns: 4, seed,
 });
-const normal = (seed: number, traps = 10): Difficulty => ({
-  tier: 'Normal', scramble: 5, scrambleRate: 0.55, traps, layerSpan: 2, minBlock: 9, maxBlock: 32, mysteryRate: 0.12, columns: 5, seed,
+const normal = (seed: number, traps = 10, size = 20): Difficulty => ({
+  tier: 'Normal', scramble: 5, scrambleRate: 0.55, traps, layerSpan: 2, ...crateRangeForSize(size, 'Normal'), mysteryRate: 0.12, columns: 5, seed,
 });
-const hard = (seed: number, traps = 18): Difficulty => ({
-  tier: 'Hard', scramble: 7, scrambleRate: 0.72, traps, layerSpan: 3, minBlock: 8, maxBlock: 32, mysteryRate: 0.22, columns: 5, seed,
+const hard = (seed: number, traps = 18, size = 28): Difficulty => ({
+  tier: 'Hard', scramble: 7, scrambleRate: 0.72, traps, layerSpan: 3, ...crateRangeForSize(size, 'Hard'), mysteryRate: 0.22, columns: 5, seed,
 });
-const superHard = (seed: number, traps = 24): Difficulty => ({
-  tier: 'Super Hard', scramble: 9, scrambleRate: 0.85, traps, layerSpan: 3, minBlock: 7, maxBlock: 28, mysteryRate: 0.28, columns: 5, seed,
+const superHard = (seed: number, traps = 24, size = 32): Difficulty => ({
+  tier: 'Super Hard', scramble: 9, scrambleRate: 0.85, traps, layerSpan: 3, ...crateRangeForSize(size, 'Super Hard'), mysteryRate: 0.28, columns: 5, seed,
 });
 
 export interface ArtFile {
@@ -440,7 +366,7 @@ interface PictureFile {
 }
 const PICTURES = pictureLibrary as Record<string, PictureFile>;
 type PictureId = keyof typeof pictureLibrary;
-type BoardSize = 12 | 14 | 16 | 20;
+type BoardSize = 12 | 14 | 16 | 20 | 24 | 28 | 32;
 
 // Difficulty knobs chosen by `npm run levels:tune`, keyed by level key. The tuner measures a careful player
 // and a random tapper, so a level can't be won by tapping without thinking (except the tutorial).
@@ -496,11 +422,11 @@ function tunedKnobs(tuned: Tuning | undefined): Partial<Difficulty> {
   return knobs;
 }
 
-function preset(tier: Tier, seed: number, traps?: number): Difficulty {
-  if (tier === 'Easy') return easy(seed);
-  if (tier === 'Normal') return normal(seed, traps ?? 8);
-  if (tier === 'Super Hard') return superHard(seed, traps ?? 24);
-  return hard(seed, traps ?? 16);
+function preset(tier: Tier, seed: number, traps?: number, size = 20): Difficulty {
+  if (tier === 'Easy') return easy(seed, size);
+  if (tier === 'Normal') return normal(seed, traps ?? 8, size);
+  if (tier === 'Super Hard') return superHard(seed, traps ?? 24, size);
+  return hard(seed, traps ?? 16, size);
 }
 
 function hashKey(key: string): number {
@@ -1263,14 +1189,15 @@ function mechanicSchedule(levelNumber: number, stepNumber: number, tier: Tier, b
 function countySceneLevel(def: ChapterDef, step: CountyStopStep, key: string, levelNumber: number, stepNumber: number) {
   const scene = COUNTY_SCENES[step.scene];
   if (!scene) throw new Error(`Missing county scene "${step.scene}".`);
+  const sceneSize = scene.rows.length;
   const tuned = TUNING[key];
-  const difficulty = preset(step.tier, tuned?.seed ?? hashKey(key), tuned?.traps);
+  const difficulty = preset(step.tier, tuned?.seed ?? hashKey(key), tuned?.traps, sceneSize);
   const effectiveTier = tuned?.tier ?? step.tier;
 
-  // Full-canvas difficulty design (no empty ground cells):
+  // Full-canvas progressive difficulty & detail design (no empty ground cells):
   //  - Easy (20x20 = 400 tiles): open multi-color perimeter (no frame, no contour), generous crate sizes, zero gimmicks.
-  //  - Normal (20x20 = 400 tiles): dark contour wraps the landmark subject so sky/hills peel first.
-  //  - Hard (22x22 = 484 tiles): outer postcard frame + inner landmark contour create a two-stage color seal.
+  //  - Normal (20x20-24x24 = 400-576 tiles): dark contour wraps the landmark subject so sky/hills peel first.
+  //  - Hard (22x22-28x28 = 484-784 tiles): outer postcard frame + inner landmark contour create a two-stage color seal.
   const outline: OutlineSpec | undefined =
     step.tier === 'Easy' || levelNumber <= TUTORIAL_LEVELS
       ? undefined
@@ -1279,8 +1206,7 @@ function countySceneLevel(def: ChapterDef, step: CountyStopStep, key: string, le
     step.tier === 'Hard' || step.tier === 'Super Hard' ? { char: 'Z', color: FRAME_COLOR } : undefined;
 
   const columns = step.tier === 'Easy' ? 4 : 5;
-  const minBlock = levelNumber <= TUTORIAL_LEVELS ? 14 : step.tier === 'Easy' ? 11 : step.tier === 'Normal' ? 8 : 7;
-  const maxBlock = levelNumber <= TUTORIAL_LEVELS ? 44 : step.tier === 'Easy' ? 38 : 32;
+  const { minBlock, maxBlock } = crateRangeForSize(sceneSize, step.tier, levelNumber <= TUTORIAL_LEVELS);
   const mechanics = mechanicSchedule(levelNumber, stepNumber, step.tier, difficulty.mysteryRate);
 
   return {
@@ -1350,11 +1276,12 @@ export function presetForBoard(tier: Tier, seed: number, size: number): Difficul
     tier,
     seed,
     tier === 'Super Hard' ? 18 : tier === 'Hard' ? 10 : tier === 'Normal' ? 6 : undefined,
+    size,
   );
   return {
     ...base,
-    minBlock: tier === 'Easy' ? 6 : 5,
-    maxBlock: size <= 16 ? 16 : size <= 20 ? 20 : 30,
+    minBlock: size >= 30 ? 12 : size >= 26 ? 9 : tier === 'Easy' ? 6 : 5,
+    maxBlock: size <= 16 ? 16 : size <= 20 ? 20 : size <= 24 ? 30 : size <= 28 ? 44 : 56,
     columns: size <= 16 ? 4 : 5,
     lockedCount: tier === 'Super Hard' ? 2 : tier === 'Hard' ? 1 : 0,
     hitchPairs: tier === 'Super Hard' ? 2 : tier === 'Hard' ? 1 : 0,

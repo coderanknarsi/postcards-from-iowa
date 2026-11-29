@@ -196,7 +196,11 @@ export function PrizesPanel({ onToast }: { onToast: (msg: string) => void }) {
                 <div className="adm-standing-who">
                   <b>{row.handle}</b>
                   <small>
-                    {row.homeCounty} · {row.threeStarClears}× 3★ · {row.playDays}d played
+                    {row.homeCounty} · {row.threeStarClears}× 3★
+                    {row.totalClearSeconds > 0
+                      ? ` · ${Math.floor(row.totalClearSeconds / 60)}m ${String(row.totalClearSeconds % 60).padStart(2, '0')}s (${row.levelsCleared} lvls)`
+                      : ''}{' '}
+                    · {row.playDays}d played
                   </small>
                 </div>
                 <span className="adm-standing-xp">

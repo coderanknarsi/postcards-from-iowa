@@ -11,7 +11,7 @@ Competitor research and development history are kept in `docs/internal/` (intern
 
 ## 1. Core loop
 
-- **Board:** a 12×12 to 24×24 pixel picture. Tractors enter strictly from the **bottom edge** (carving upward into the
+- **Board:** a 12×12 to 32×32 pixel picture (up to 1,024 3D cubes on county finales). Tractors enter strictly from the **bottom edge** (carving upward into the
   picture as tiles clear); tray boxes whose color has reachable tiles right now get a glowing white ring.
 - **Tray:** 3–5 vertical columns of numbered boxes; only the top unlocked box of each column can be tapped, and empty
   columns compact left-and-up near the end of a level. Sending a box fills one of **5 holding slots** (expandable up to
@@ -29,9 +29,9 @@ Competitor research and development history are kept in `docs/internal/` (intern
 
 ## 2. Content
 
-- **71 levels in 10 county chapters** (Madison → Dubuque), shown on a 99-county map built from US Census outlines.
+- **100 levels in 10 county chapters** (Madison → Dubuque), scaling progressively from 20×20 (400 pieces) up to 28×28 (784 pieces) and 32×32 (1,024 pieces), shown on a 99-county map built from US Census outlines.
 - **Everyday pictures:** 40 cut-out silhouettes of Iowa life (`scripts/build-pictures.mjs`), each with a licensed real photo.
-- **Landmarks:** 24×24 paintings with a postcard frame; photos from Wikimedia Commons, commercial-use licenses only
+- **Landmarks:** native 28×28 and 32×32 paintings (`scripts/build-landmarks.mjs`) with a postcard frame; photos from Wikimedia Commons, commercial-use licenses only
   (`scripts/commons.mjs`, credits in `src/photo-credits.json` and Settings → Photo Credits).
 - **Daily Puzzle:** one puzzle per day, the same for everyone, +35 coins and a day streak. On scheduled days
   (Sundays to start) it's a **featured player photo**; other days use the built-in picture puzzles. Past featured
@@ -83,7 +83,7 @@ How to add counties and levels: `LEVELS.md`. Making new art: `ART_GUIDE.md`.
 
 **Principles:**
 - Ads and real-money purchases **never** award Pop Cans (XP) or competitive leaderboard items while real-world Monthly/Yearly prizes run.
-- Automatic post-level interstitials follow Google AdMob's official gaming guidance (`answer/6201350`): pre-loaded during gameplay, preceded by a ~0.95 s `"Level Passed!"` buffer so rapid tapping stops, and shown **before** the Victory / Postcard screen.
+- Automatic post-level interstitials are pre-loaded during gameplay and preceded by a ~0.95 s `"Level Passed!"` buffer. After dismissal, return Home automatically for the coin / Pop Can tally and harvest summary; postcards and detailed results remain available from that summary. Clear rewards are saved once at completion, independently of ad availability.
 
 | Placement | Format | Rule |
 |---|---|---|
@@ -91,7 +91,7 @@ How to add counties and levels: `LEVELS.md`. Making new art: `ART_GUIDE.md`.
 | Booster top-up | Rewarded | +1 booster. Optional opt-in; 0 Pop Cans. |
 | Fuel Stop | Rewarded | +1 diesel can (when tank isn't full). Optional opt-in; 0 Pop Cans. |
 | 2x Speed top-up | Rewarded | +8 minutes of 2x tractor speed. Optional opt-in; 0 Pop Cans. |
-| Post-level break | Interstitial | Automatic after every 2nd passed level (`INTERSTITIAL_EVERY_N_LEVELS = 2`, starting at Level 2), before the Victory screen. 45 s cooldown between interstitials; 40 s grace after any rewarded ad. |
+| Post-level break | Interstitial | Every passed level is eligible (`INTERSTITIAL_EVERY_N_LEVELS = 1`, starting at Level 1), followed automatically by Home and the harvest tally. Ad-free passes bypass the ad; unavailable ads still return Home with rewards saved. 45 s cooldown between interstitials; 40 s grace after any rewarded ad. |
 | Gameplay footer | Adaptive Banner | Dedicated reserved slot below `.booster-bar` during active puzzle play only (hidden on Home, overlays, Rescue, and Victory). |
 | App open / exit | — | Never. |
 

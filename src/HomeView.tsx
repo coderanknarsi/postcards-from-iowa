@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MutableRefObject,
+  type ReactNode,
+} from 'react';
 import {
   Check,
   ChevronLeft,
@@ -56,11 +65,12 @@ import {
 } from './billing';
 import { Logo } from './Logo';
 import { formatDay, type FeaturedPuzzle } from './featured';
-import { DieselPill, useNow } from './diesel';
+import { DieselCan, DieselPill, useNow } from './diesel';
 import { BOOSTER_ICONS, BOOSTERS, type BoosterId } from './boosters';
 import { DailyRewardsButton, DailyRewardsModal } from './DailyRewardsModal';
 import { OffersModal, OurIowaSponsorsPanel } from './OffersModal';
 import { PopCan } from './PopCan';
+import { sfx } from './sfx';
 import { NeighborInviteCard } from './NeighborInviteCard';
 import { LEADERBOARD_UNLOCK, OfficialRulesModal, RanksTab, SupporterWaterDropBadge } from './RanksTab';
 import {
@@ -101,6 +111,29 @@ export type Tab = 'shop' | 'ranks' | 'home' | 'postcards';
 
 export const WELCOME_INTRO_FEATURE = 'welcome-intro';
 
+const HARVEST_COIN_IMPACT_MS = 480;
+const HARVEST_POPCAN_IMPACT_MS = 740;
+const HARVEST_EXTRA_IMPACT_MS = 960;
+const HARVEST_POSTCARD_OPEN_MS = 1950;
+const HARVEST_COMPLETE_MS = 2550;
+
+export interface HomeHarvestDrop {
+  id: number;
+  levelTitle: string;
+  stars: 2 | 3;
+  coinsBefore: number;
+  coinsEarned: number;
+  popCansBefore: number;
+  popCansEarned: number;
+  postcardsBefore: number;
+  postcardsEarned: number;
+  dieselBefore: number;
+  dieselEarned: number;
+  bonusBooster?: BoosterId | null;
+  unlockedPostcardLevel?: Level | null;
+  milestone?: boolean;
+}
+
 /* ---------- shared bits ---------- */
 
 function Coin({ size = 26 }: { size?: number }) {
@@ -114,17 +147,344 @@ function Coin({ size = 26 }: { size?: number }) {
   );
 }
 
-function CoinPill({ coins, onAdd }: { coins: number; onAdd?: () => void }) {
+function CoinPill({
+  coins,
+  initialFromCoins,
+  rollupDelayMs = 0,
+  onAdd,
+}: {
+  coins: number;
+  initialFromCoins?: number;
+  rollupDelayMs?: number;
+  onAdd?: () => void;
+}) {
+  const startFrom =
+    initialFromCoins !== undefined && initialFromCoins < coins ? initialFromCoins : coins;
+  const [displayed, setDisplayed] = useState(startFrom);
+  const [rolling, setRolling] = useState(false);
+  const [gainPop, setGainPop] = useState<number | null>(null);
+  const displayedRef = useRef(startFrom);
+  displayedRef.current = displayed;
+  const delayRef = useRef(rollupDelayMs);
+  delayRef.current = rollupDelayMs;
+
+  useEffect(() => {
+    const from = displayedRef.current;
+    if (coins === from) return undefined;
+    if (coins < from) {
+      setDisplayed(coins);
+      setRolling(false);
+      setGainPop(null);
+      return undefined;
+    }
+
+    const delta = coins - from;
+    const waitMs = Math.max(0, delayRef.current);
+    let raf = 0;
+    let fadeTimer = 0;
+
+    const beginRollup = () => {
+      const duration = sfx.playCoinCascade(delta);
+      setRolling(true);
+      setGainPop(delta);
+      const startTime = performance.now();
+
+      const step = (now: number) => {
+        const t = Math.min(1, (now - startTime) / duration);
+        // Cubic ease-out so the counter ticks briskly and lands cleanly on the jackpot bell chord.
+        const eased = 1 - Math.pow(1 - t, 3);
+        const next = Math.round(from + delta * eased);
+        setDisplayed(next);
+        if (t < 1) {
+          raf = window.requestAnimationFrame(step);
+        } else {
+          setDisplayed(coins);
+          setRolling(false);
+          fadeTimer = window.setTimeout(() => setGainPop(null), 700);
+        }
+      };
+      raf = window.requestAnimationFrame(step);
+    };
+
+    const startTimer = window.setTimeout(beginRollup, waitMs);
+
+    return () => {
+      window.clearTimeout(startTimer);
+      window.clearTimeout(fadeTimer);
+      window.cancelAnimationFrame(raf);
+    };
+  }, [coins]);
+
   return (
-    <button className="coin-pill" onClick={onAdd} aria-label={`${coins} coins. Open shop.`}>
+    <button
+      data-reward-target="coins"
+      className={`coin-pill ${rolling ? 'is-rolling' : ''}`}
+      onClick={onAdd}
+      aria-label={`${coins} coins. Open shop.`}
+    >
       <Coin />
-      <b>{coins.toLocaleString()}</b>
+      <b>{displayed.toLocaleString()}</b>
       {onAdd && (
         <span className="coin-plus">
           <Plus size={11} strokeWidth={4} />
         </span>
       )}
+      {gainPop !== null && gainPop > 0 && (
+        <span className="hud-gain-pop hud-gain-coins" aria-hidden="true">
+          +{gainPop}
+        </span>
+      )}
     </button>
+  );
+}
+
+interface FlightTargetCoords {
+  originX: number;
+  originY: number;
+  coins?: { x: number; y: number };
+  popcans?: { x: number; y: number };
+  postcards?: { x: number; y: number };
+  diesel?: { x: number; y: number };
+  shop?: { x: number; y: number };
+}
+
+function HomeHarvestFlight({
+  drop,
+  onDone,
+}: {
+  drop: HomeHarvestDrop;
+  onDone?: () => void;
+}) {
+  const layerRef = useRef<HTMLDivElement | null>(null);
+  const originRef = useRef<HTMLDivElement | null>(null);
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+  const [coords, setCoords] = useState<FlightTargetCoords | null>(null);
+
+  useLayoutEffect(() => {
+    const layerEl = layerRef.current;
+    const originEl = originRef.current;
+    const root = layerEl?.parentElement;
+    if (!root || !originEl) return undefined;
+
+    const measure = () => {
+      const rootRect = root.getBoundingClientRect();
+      const originRect = originEl.getBoundingClientRect();
+      const originX = originRect.left - rootRect.left + originRect.width / 2;
+      const originY = originRect.top - rootRect.top + originRect.height / 2;
+
+      const centerOf = (targetName: string): { x: number; y: number } | undefined => {
+        const el = root.querySelector<HTMLElement>(`[data-reward-target="${targetName}"]`);
+        if (!el) return undefined;
+        const rect = el.getBoundingClientRect();
+        return {
+          x: rect.left - rootRect.left + rect.width / 2,
+          y: rect.top - rootRect.top + rect.height / 2,
+        };
+      };
+
+      setCoords({
+        originX,
+        originY,
+        coins: centerOf('coins'),
+        popcans: centerOf('popcans'),
+        postcards: centerOf('postcards'),
+        diesel: centerOf('diesel'),
+        shop: centerOf('shop'),
+      });
+    };
+
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [drop.id]);
+
+  useEffect(() => {
+    const doneTimer = window.setTimeout(() => {
+      onDoneRef.current?.();
+    }, HARVEST_COMPLETE_MS);
+    return () => window.clearTimeout(doneTimer);
+  }, [drop.id]);
+
+  const coinTokenCount = drop.coinsEarned > 0 ? Math.min(8, Math.max(5, Math.ceil(drop.coinsEarned / 6))) : 0;
+  const popCanTokenCount = drop.popCansEarned > 0 ? Math.min(7, Math.max(5, Math.ceil(drop.popCansEarned / 30))) : 0;
+  const dieselTokenCount = drop.dieselEarned > 0 ? Math.min(4, drop.dieselEarned) : 0;
+  const BoosterIcon = drop.bonusBooster ? BOOSTER_ICONS[drop.bonusBooster] : null;
+
+  return (
+    <div ref={layerRef} className="home-harvest-layer" aria-live="polite">
+      <div ref={originRef} className="harvest-origin-card">
+        <span className="harvest-origin-stars" aria-hidden="true">
+          {[1, 2, 3].map((starIdx) => (
+            <Star
+              key={starIdx}
+              size={16}
+              className={starIdx <= drop.stars ? 'is-lit' : 'is-dim'}
+              fill={starIdx <= drop.stars ? '#ffd23f' : 'rgba(255, 255, 255, 0.22)'}
+            />
+          ))}
+        </span>
+        <strong className="harvest-origin-title">{drop.levelTitle}</strong>
+        {(drop.coinsEarned > 0 ||
+          drop.popCansEarned > 0 ||
+          drop.dieselEarned > 0 ||
+          drop.postcardsEarned > 0 ||
+          Boolean(drop.bonusBooster)) && (
+          <div className="harvest-origin-chips">
+            {drop.coinsEarned > 0 && (
+              <span className="harvest-chip harvest-chip-coins">
+                <Coin size={16} /> +{drop.coinsEarned}
+              </span>
+            )}
+            {drop.popCansEarned > 0 && (
+              <span className="harvest-chip harvest-chip-popcans">
+                <PopCan size={14} /> +{drop.popCansEarned}
+              </span>
+            )}
+            {drop.dieselEarned > 0 && (
+              <span className="harvest-chip harvest-chip-diesel">
+                <DieselCan size={15} /> +{drop.dieselEarned}
+              </span>
+            )}
+            {drop.postcardsEarned > 0 && (
+              <span className="harvest-chip harvest-chip-postcard">
+                <Mail size={14} /> +{drop.postcardsEarned}
+              </span>
+            )}
+            {BoosterIcon && (
+              <span className="harvest-chip harvest-chip-booster">
+                <span className="harvest-chip-booster-icon">
+                  <BoosterIcon />
+                </span>
+                +1
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {coords && coords.coins &&
+        Array.from({ length: coinTokenCount }, (_, idx) => {
+          const spread = (idx - (coinTokenCount - 1) / 2) * 15;
+          const arcLift = -18 - (idx % 3) * 10;
+          return (
+            <span
+              key={`coin-${idx}`}
+              className="harvest-fly-token"
+              style={
+                {
+                  left: `${coords.originX}px`,
+                  top: `${coords.originY}px`,
+                  '--burst-x': `${spread}px`,
+                  '--burst-y': `${arcLift}px`,
+                  '--end-x': `${coords.coins!.x - coords.originX}px`,
+                  '--end-y': `${coords.coins!.y - coords.originY}px`,
+                  '--fly-delay': `${60 + idx * 46}ms`,
+                  '--fly-dur': '500ms',
+                } as CSSProperties
+              }
+              aria-hidden="true"
+            >
+              <Coin size={24} />
+            </span>
+          );
+        })}
+
+      {coords && coords.popcans &&
+        Array.from({ length: popCanTokenCount }, (_, idx) => {
+          const spread = (idx - (popCanTokenCount - 1) / 2) * 16;
+          const arcLift = -14 - (idx % 2) * 12;
+          return (
+            <span
+              key={`popcan-${idx}`}
+              className="harvest-fly-token"
+              style={
+                {
+                  left: `${coords.originX}px`,
+                  top: `${coords.originY}px`,
+                  '--burst-x': `${spread}px`,
+                  '--burst-y': `${arcLift}px`,
+                  '--end-x': `${coords.popcans!.x - coords.originX}px`,
+                  '--end-y': `${coords.popcans!.y - coords.originY}px`,
+                  '--fly-delay': `${300 + idx * 50}ms`,
+                  '--fly-dur': '520ms',
+                } as CSSProperties
+              }
+              aria-hidden="true"
+            >
+              <PopCan size={20} />
+            </span>
+          );
+        })}
+
+      {coords && coords.diesel &&
+        Array.from({ length: dieselTokenCount }, (_, idx) => {
+          const spread = (idx - (dieselTokenCount - 1) / 2) * 18;
+          return (
+            <span
+              key={`diesel-${idx}`}
+              className="harvest-fly-token"
+              style={
+                {
+                  left: `${coords.originX}px`,
+                  top: `${coords.originY}px`,
+                  '--burst-x': `${20 + spread}px`,
+                  '--burst-y': '-20px',
+                  '--end-x': `${coords.diesel!.x - coords.originX}px`,
+                  '--end-y': `${coords.diesel!.y - coords.originY}px`,
+                  '--fly-delay': `${520 + idx * 65}ms`,
+                  '--fly-dur': '520ms',
+                } as CSSProperties
+              }
+              aria-hidden="true"
+            >
+              <DieselCan size={24} />
+            </span>
+          );
+        })}
+
+      {coords && coords.postcards && drop.postcardsEarned > 0 && (
+        <span
+          className="harvest-fly-token harvest-fly-postcard"
+          style={
+            {
+              left: `${coords.originX}px`,
+              top: `${coords.originY}px`,
+              '--burst-x': '0px',
+              '--burst-y': '-26px',
+              '--end-x': `${coords.postcards.x - coords.originX}px`,
+              '--end-y': `${coords.postcards.y - coords.originY}px`,
+              '--fly-delay': '520ms',
+              '--fly-dur': '540ms',
+            } as CSSProperties
+          }
+          aria-hidden="true"
+        >
+          <Mail size={20} />
+        </span>
+      )}
+
+      {coords && coords.shop && BoosterIcon && (
+        <span
+          className="harvest-fly-token harvest-fly-booster"
+          style={
+            {
+              left: `${coords.originX}px`,
+              top: `${coords.originY}px`,
+              '--burst-x': '-24px',
+              '--burst-y': '18px',
+              '--end-x': `${coords.shop.x - coords.originX}px`,
+              '--end-y': `${coords.shop.y - coords.originY}px`,
+              '--fly-delay': '540ms',
+              '--fly-dur': '560ms',
+            } as CSSProperties
+          }
+          aria-hidden="true"
+        >
+          <BoosterIcon />
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -225,35 +585,47 @@ function DailyRibbonBadge({ done, featured }: { done: boolean; featured: boolean
 
 function MascotTractor() {
   return (
-    <svg className="mascot" viewBox="0 0 220 170" role="img" aria-label="Tilly the tractor">
-      <ellipse cx="110" cy="160" rx="92" ry="9" fill="rgba(60,30,10,.25)" />
-      <rect x="128" y="34" width="9" height="40" rx="3" fill="#3d3d3d" />
-      <rect x="125" y="28" width="15" height="8" rx="3" fill="#2a2a2a" />
-      <rect x="40" y="70" width="140" height="50" rx="14" fill="#2e8b3e" />
-      <rect x="96" y="76" width="92" height="40" rx="12" fill="#43a94f" />
-      <rect x="100" y="98" width="84" height="6" rx="3" fill="#ffd23f" />
-      <rect x="36" y="18" width="62" height="64" rx="10" fill="#2e8b3e" />
-      <rect x="30" y="10" width="74" height="13" rx="6" fill="#ffd23f" />
-      <rect x="46" y="28" width="42" height="34" rx="6" fill="#bfe8ff" />
-      <path d="M50 32h12l-14 22v-14z" fill="#fff" opacity=".6" />
-      {/* friendly face on the grille */}
-      <circle cx="160" cy="87" r="8" fill="#fff" />
-      <circle cx="184" cy="87" r="8" fill="#fff" />
-      <circle cx="162" cy="88" r="4" fill="#26323a" />
-      <circle cx="185" cy="88" r="4" fill="#26323a" />
-      <circle cx="163.5" cy="86.5" r="1.4" fill="#fff" />
-      <circle cx="186.5" cy="86.5" r="1.4" fill="#fff" />
-      <path d="M163 108q10 8 20 0" stroke="#1e5e28" strokeWidth="3.5" fill="none" strokeLinecap="round" />
-      <circle cx="154" cy="102" r="4" fill="#ff8aa0" opacity=".6" />
-      <circle cx="191" cy="102" r="4" fill="#ff8aa0" opacity=".6" />
-      {/* wheels */}
-      <circle cx="70" cy="125" r="36" fill="#26282c" />
-      <circle cx="70" cy="125" r="31" fill="none" stroke="#3c3f45" strokeWidth="5" strokeDasharray="6 5" />
-      <circle cx="70" cy="125" r="17" fill="#ffd23f" />
-      <circle cx="70" cy="125" r="6" fill="#d99c12" />
-      <circle cx="170" cy="138" r="21" fill="#26282c" />
-      <circle cx="170" cy="138" r="10" fill="#ffd23f" />
-      <circle cx="170" cy="138" r="4" fill="#d99c12" />
+    <svg className="mascot" viewBox="0 0 220 170" role="img" aria-label="Sunny the prairie honeybee">
+      <ellipse cx="110" cy="159" rx="88" ry="9" fill="rgba(60,30,10,.22)" />
+      {/* cozy painted wooden prairie beehive + clover */}
+      <g transform="translate(26 62)">
+        <rect x="10" y="72" width="58" height="14" rx="4" fill="#7c4a1d" />
+        <rect x="14" y="54" width="50" height="20" rx="5" fill="#fffbeb" stroke="#92400e" strokeWidth="2.5" />
+        <rect x="14" y="34" width="50" height="20" rx="5" fill="#fef3c7" stroke="#92400e" strokeWidth="2.5" />
+        <path d="M8 36 L39 14 L70 36 Z" fill="#d97706" stroke="#78350f" strokeWidth="2.6" strokeLinejoin="round" />
+        <ellipse cx="39" cy="66" rx="8" ry="5" fill="#451a03" />
+        <rect x="30" y="71" width="18" height="3.5" rx="1.7" fill="#b45309" />
+      </g>
+      {/* prairie wildflowers */}
+      <g transform="translate(170 112)">
+        <path d="M12 42 Q14 24 10 10" stroke="#3f8f38" strokeWidth="3.8" strokeLinecap="round" fill="none" />
+        <circle cx="10" cy="10" r="8.5" fill="#f472b6" />
+        <circle cx="10" cy="10" r="3.5" fill="#fde047" />
+      </g>
+      {/* cheerful hovering Prairie Honeybee */}
+      <g transform="translate(88 22) rotate(-5 52 54)">
+        <ellipse cx="36" cy="24" rx="28" ry="14" transform="rotate(-22 36 24)" fill="rgba(255,255,255,.9)" stroke="#93c5fd" strokeWidth="2.2" />
+        <ellipse cx="62" cy="20" rx="26" ry="13" transform="rotate(18 62 20)" fill="rgba(255,255,255,.86)" stroke="#93c5fd" strokeWidth="2.2" />
+        <ellipse cx="44" cy="58" rx="38" ry="26" fill="#fbbf24" stroke="#3b200c" strokeWidth="3" />
+        <path d="M24 35 Q20 58 24 81" stroke="#3b200c" strokeWidth="8.2" strokeLinecap="round" fill="none" />
+        <path d="M46 32 Q42 58 46 84" stroke="#3b200c" strokeWidth="8.6" strokeLinecap="round" fill="none" />
+        <path d="M6 58 L-4 60 L6 63 Z" fill="#3b200c" />
+        <ellipse cx="36" cy="46" rx="18" ry="6" fill="#fef08a" opacity=".6" />
+        <circle cx="80" cy="54" r="21" fill="#6b3d17" stroke="#3b200c" strokeWidth="2.8" />
+        <path d="M74 34 Q82 16 95 14" stroke="#3b200c" strokeWidth="2.8" strokeLinecap="round" fill="none" />
+        <path d="M86 36 Q96 20 108 20" stroke="#3b200c" strokeWidth="2.8" strokeLinecap="round" fill="none" />
+        <circle cx="95" cy="14" r="3.4" fill="#fbbf24" />
+        <circle cx="108" cy="20" r="3.4" fill="#fbbf24" />
+        <circle cx="79" cy="50" r="6.2" fill="#fff" />
+        <circle cx="94" cy="50" r="6.2" fill="#fff" />
+        <circle cx="81" cy="50.5" r="3.1" fill="#26323a" />
+        <circle cx="96" cy="50.5" r="3.1" fill="#26323a" />
+        <circle cx="82" cy="49" r="1.2" fill="#fff" />
+        <circle cx="97" cy="49" r="1.2" fill="#fff" />
+        <circle cx="73" cy="60" r="3.6" fill="#ff8aa0" opacity=".62" />
+        <circle cx="100" cy="60" r="3.6" fill="#ff8aa0" opacity=".62" />
+        <path d="M80 63 q7 6 14 0" stroke="#fde68a" strokeWidth="2.8" fill="none" strokeLinecap="round" />
+      </g>
     </svg>
   );
 }
@@ -313,18 +685,19 @@ function FarmScene() {
 /* ---------- tabs ---------- */
 
 const TILLY_QUIPS = [
-  'Ope! Ready to roll, neighbor?',
-  'Knee-high by the Fourth of July!',
+  'Ope! Ready to buzz, neighbor?',
+  'Clover honey’s sweet after a summer rain!',
   'Save room for gas-station breakfast pizza!',
   'Found any spring morels in the timber?',
   'Pork tenderloin bigger than the plate!',
   'Two-finger wave on every gravel road!',
   'Meet ya by the Butter Cow at the Fair!',
-  'Watch for deer along Highway 30!',
+  'Prairie wildflowers are blooming along Hwy 30!',
 ];
 
 function HomeTab({
   progress,
+  harvestDrop,
   onPlay,
   onPlayDaily,
   onOpenDailyRewards,
@@ -336,6 +709,7 @@ function HomeTab({
   onOpenNeighborPhoto,
 }: {
   progress: Progress;
+  harvestDrop?: HomeHarvestDrop | null;
   onPlay: () => void;
   onPlayDaily: () => void;
   onOpenDailyRewards: () => void;
@@ -363,7 +737,90 @@ function HomeTab({
   const chapter = chapterOf(levelId);
   const nextPostcard = LEVELS.find((item) => chapter.postcardIds.includes(item.id) && !progress.cleared.includes(item.id));
   const nextPhoto = nextPostcard ? photoUrl(nextPostcard) : null;
-  const standing = rankForPopCans(progress.popCans);
+
+  const [displayedPopCans, setDisplayedPopCans] = useState(() =>
+    harvestDrop && harvestDrop.popCansEarned > 0 ? harvestDrop.popCansBefore : progress.popCans,
+  );
+  const [popCanRolling, setPopCanRolling] = useState(false);
+  const [popCanGain, setPopCanGain] = useState<number | null>(null);
+
+  const [displayedPostcards, setDisplayedPostcards] = useState(() =>
+    harvestDrop && harvestDrop.postcardsEarned > 0 ? harvestDrop.postcardsBefore : collected,
+  );
+  const [postcardRolling, setPostcardRolling] = useState(false);
+  const [postcardGain, setPostcardGain] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!harvestDrop || harvestDrop.popCansEarned <= 0) {
+      setDisplayedPopCans(progress.popCans);
+      return undefined;
+    }
+    const from = harvestDrop.popCansBefore;
+    const to = progress.popCans;
+    const delta = Math.max(0, to - from);
+    if (delta <= 0) {
+      setDisplayedPopCans(to);
+      return undefined;
+    }
+    setDisplayedPopCans(from);
+    let raf = 0;
+    let fadeTimer = 0;
+    const impactTimer = window.setTimeout(() => {
+      sfx.playPopCanBank(delta, progress.settings);
+      if (rankForPopCans(to).index > rankForPopCans(from).index) {
+        sfx.playMilestonePop(progress.settings);
+      }
+      setPopCanRolling(true);
+      setPopCanGain(delta);
+      const start = performance.now();
+      const duration = 660;
+      const step = (nowTs: number) => {
+        const t = Math.min(1, (nowTs - start) / duration);
+        const eased = 1 - Math.pow(1 - t, 3);
+        setDisplayedPopCans(Math.round(from + delta * eased));
+        if (t < 1) {
+          raf = window.requestAnimationFrame(step);
+        } else {
+          setDisplayedPopCans(to);
+          setPopCanRolling(false);
+          fadeTimer = window.setTimeout(() => setPopCanGain(null), 700);
+        }
+      };
+      raf = window.requestAnimationFrame(step);
+    }, HARVEST_POPCAN_IMPACT_MS);
+
+    return () => {
+      window.clearTimeout(impactTimer);
+      window.clearTimeout(fadeTimer);
+      window.cancelAnimationFrame(raf);
+    };
+  }, [harvestDrop?.id, progress.popCans]);
+
+  useEffect(() => {
+    if (!harvestDrop || harvestDrop.postcardsEarned <= 0) {
+      setDisplayedPostcards(collected);
+      return undefined;
+    }
+    setDisplayedPostcards(harvestDrop.postcardsBefore);
+    let fadeTimer = 0;
+    const impactTimer = window.setTimeout(() => {
+      sfx.playMilestonePop(progress.settings);
+      setDisplayedPostcards(collected);
+      setPostcardRolling(true);
+      setPostcardGain(harvestDrop.postcardsEarned);
+      fadeTimer = window.setTimeout(() => {
+        setPostcardRolling(false);
+        setPostcardGain(null);
+      }, 950);
+    }, HARVEST_EXTRA_IMPACT_MS);
+
+    return () => {
+      window.clearTimeout(impactTimer);
+      window.clearTimeout(fadeTimer);
+    };
+  }, [harvestDrop?.id, collected]);
+
+  const standing = rankForPopCans(displayedPopCans);
 
   const today = todayDateKey();
   const dailyDone = progress.lastDailyDate === today;
@@ -390,32 +847,48 @@ function HomeTab({
   return (
     <div className="home-tab">
       <FarmScene />
-      <button className="collection-banner" onClick={onOpenPostcards} aria-label={`Postcards ${collected} of ${POSTCARD_LEVELS.length}. Open the Iowa map.`}>
+      <button
+        data-reward-target="postcards"
+        className={`collection-banner ${postcardRolling ? 'is-rolling' : ''}`}
+        onClick={onOpenPostcards}
+        aria-label={`Postcards ${collected} of ${POSTCARD_LEVELS.length}. Open the Iowa map.`}
+      >
         <span className="banner-icon">
           <Mail size={16} />
         </span>
         <span className="banner-track">
-          <span className="banner-fill" style={{ width: `${(collected / POSTCARD_LEVELS.length) * 100}%` }} />
+          <span className="banner-fill" style={{ width: `${(displayedPostcards / POSTCARD_LEVELS.length) * 100}%` }} />
           <span className="banner-text">
-            Postcards {collected} / {POSTCARD_LEVELS.length}
+            Postcards {displayedPostcards} / {POSTCARD_LEVELS.length}
           </span>
         </span>
+        {postcardGain !== null && postcardGain > 0 && (
+          <span className="hud-gain-pop hud-gain-postcard" aria-hidden="true">
+            +{postcardGain} Postcard!
+          </span>
+        )}
       </button>
 
       <button
         type="button"
-        className="home-rank-chip"
+        data-reward-target="popcans"
+        className={`home-rank-chip ${popCanRolling ? 'is-rolling' : ''}`}
         onClick={onOpenRanks}
         aria-label={`Rank: ${standing.title}, ${progress.popCans} Pop Cans. Open Leaderboard.`}
       >
         <span className="home-rank-row">
           <PopCan size={13} />
           <span>{standing.title}</span>
-          <span className="home-rank-count">{progress.popCans.toLocaleString()}</span>
+          <span className="home-rank-count">{displayedPopCans.toLocaleString()}</span>
         </span>
         <span className="home-rank-bar" aria-hidden="true">
           <span className="home-rank-fill" style={{ width: `${Math.round(standing.progressFraction * 100)}%` }} />
         </span>
+        {popCanGain !== null && popCanGain > 0 && (
+          <span className="hud-gain-pop hud-gain-popcans" aria-hidden="true">
+            +{popCanGain}
+          </span>
+        )}
       </button>
 
       {!allDone && (
@@ -523,7 +996,7 @@ function HomeTab({
           if (quipVisible) setQuipIndex((index) => (index + 1) % TILLY_QUIPS.length);
           setQuipVisible(true);
         }}
-        aria-label="Tap Tilly the tractor for an Iowa saying"
+        aria-label="Tap Sunny the honeybee for an Iowa saying"
       >
         {quipVisible && (
           <span className="tilly-quip" key={quipIndex} role="status">
@@ -663,7 +1136,13 @@ export function CleanWaterPassCard({
         <li>
           <Check size={14} strokeWidth={3} />
           <span>
-            <b>100% Fair Play</b> — zero Pop Cans, coins, boosters, diesel, or speed advantages
+            <b>Clean Water Bee Flair</b> — shimmering sky-blue honeybee wings &amp; aqua-gold pollen trail in puzzles
+          </span>
+        </li>
+        <li>
+          <Check size={14} strokeWidth={3} />
+          <span>
+            <b>100% Fair Play</b> — zero Pop Cans, coins, boosters, Honey Jars, or speed advantages
           </span>
         </li>
       </ul>
@@ -852,13 +1331,12 @@ function ShopTab({
 function TractorBadge() {
   return (
     <svg viewBox="0 0 40 40" aria-hidden="true">
-      <rect x="6" y="18" width="26" height="10" rx="3" fill="#43a94f" />
-      <rect x="8" y="8" width="12" height="13" rx="2" fill="#2e8b3e" />
-      <rect x="10" y="11" width="8" height="6" rx="1" fill="#bfe8ff" />
-      <circle cx="13" cy="29" r="7" fill="#26282c" />
-      <circle cx="13" cy="29" r="3" fill="#ffd23f" />
-      <circle cx="29" cy="31" r="4.5" fill="#26282c" />
-      <circle cx="29" cy="31" r="2" fill="#ffd23f" />
+      <ellipse cx="13" cy="18" rx="8.5" ry="5" transform="rotate(-24 13 18)" fill="rgba(255,255,255,0.9)" stroke="#93c5fd" strokeWidth="1.4" />
+      <ellipse cx="27" cy="18" rx="8.5" ry="5" transform="rotate(24 27 18)" fill="rgba(255,255,255,0.9)" stroke="#93c5fd" strokeWidth="1.4" />
+      <ellipse cx="20" cy="24" rx="7.6" ry="9.4" fill="#fbbf24" stroke="#3b200c" strokeWidth="2" />
+      <path d="M13.4 22 Q20 23.6 26.6 22 M13.8 26.8 Q20 28.4 26.2 26.8" stroke="#3b200c" strokeWidth="2.6" strokeLinecap="round" fill="none" />
+      <circle cx="20" cy="13.5" r="5" fill="#6b3d17" stroke="#3b200c" strokeWidth="1.6" />
+      <path d="M17.5 9.2 Q15.5 5.6 13.2 5.4 M22.5 9.2 Q24.5 5.6 26.8 5.4" stroke="#3b200c" strokeWidth="1.8" strokeLinecap="round" fill="none" />
     </svg>
   );
 }
@@ -1335,7 +1813,7 @@ function MidwestRackModal({
         </div>
 
         <div className="midwest-vote-head">
-          <h3>Where Should Tilly Roll Next?</h3>
+          <h3>Where Should Our Honeybees Buzz Next?</h3>
           <span>Tap a state to cast a vote for Chapter Two+</span>
         </div>
 
@@ -1732,6 +2210,9 @@ const NAV: { tab: Tab; label: string; icon: ReactNode }[] = [
 
 export function HomeScreen({
   progress,
+  coinRollupFrom,
+  harvestDrop,
+  onHarvestComplete,
   onPlay,
   onPlayLevel,
   onPlayDaily,
@@ -1759,6 +2240,11 @@ export function HomeScreen({
   backActionRef,
 }: {
   progress: Progress;
+  /** Previous coin balance before entering a puzzle so CoinPill smoothly rolls up on return. */
+  coinRollupFrom?: number;
+  /** Post-level harvest drop that flies earned Coins, Pop Cans, Postcards, and Diesel into the Home HUD. */
+  harvestDrop?: HomeHarvestDrop | null;
+  onHarvestComplete?: () => void;
   onPlay: () => void;
   onPlayLevel: (levelId: number) => void;
   onPlayDaily: () => void;
@@ -1808,6 +2294,11 @@ export function HomeScreen({
   const [offersOpen, setOffersOpen] = useState(false);
   const [viewing, setViewing] = useState<Level | null>(null);
   const [neighborModal, setNeighborModal] = useState<{ list: CommunityPhoto[]; index: number } | null>(null);
+  const [dieselOverride, setDieselOverride] = useState<number | undefined>(() =>
+    harvestDrop && harvestDrop.dieselEarned > 0 ? harvestDrop.dieselBefore : undefined,
+  );
+  const [dieselRolling, setDieselRolling] = useState(false);
+  const [dieselGain, setDieselGain] = useState<number | undefined>(undefined);
   const sponsorBundle = useLiveSponsors();
   const homePhotos = useMemo(
     () => homeCommunityPhotos(communityPhotos, progress.seenCommunityPhotos),
@@ -1820,15 +2311,62 @@ export function HomeScreen({
     setTab(next);
   };
 
+  useEffect(() => {
+    if (!harvestDrop) {
+      setDieselOverride(undefined);
+      setDieselRolling(false);
+      setDieselGain(undefined);
+      return undefined;
+    }
+    let dieselImpactTimer = 0;
+    let dieselFadeTimer = 0;
+    let boosterChimeTimer = 0;
+    let postcardOpenTimer = 0;
+
+    if (harvestDrop.dieselEarned > 0) {
+      setDieselOverride(harvestDrop.dieselBefore);
+      dieselImpactTimer = window.setTimeout(() => {
+        sfx.playMilestonePop(progress.settings);
+        setDieselOverride(undefined);
+        setDieselRolling(true);
+        setDieselGain(harvestDrop.dieselEarned);
+        dieselFadeTimer = window.setTimeout(() => {
+          setDieselRolling(false);
+          setDieselGain(undefined);
+        }, 900);
+      }, HARVEST_EXTRA_IMPACT_MS);
+    }
+
+    if (harvestDrop.bonusBooster && harvestDrop.dieselEarned <= 0 && harvestDrop.postcardsEarned <= 0) {
+      boosterChimeTimer = window.setTimeout(() => {
+        sfx.playMilestonePop(progress.settings);
+      }, HARVEST_EXTRA_IMPACT_MS);
+    }
+
+    if (harvestDrop.unlockedPostcardLevel) {
+      const unlocked = harvestDrop.unlockedPostcardLevel;
+      postcardOpenTimer = window.setTimeout(() => {
+        setViewing(unlocked);
+      }, HARVEST_POSTCARD_OPEN_MS);
+    }
+
+    return () => {
+      window.clearTimeout(dieselImpactTimer);
+      window.clearTimeout(dieselFadeTimer);
+      window.clearTimeout(boosterChimeTimer);
+      window.clearTimeout(postcardOpenTimer);
+    };
+  }, [harvestDrop?.id]);
+
   // Auto-open Daily Rewards once per Central Time day for returning players who already saw the Welcome Intro.
   useEffect(() => {
-    if (tab !== 'home' || welcomeOpen || !hadSeenWelcomeOnMount.current) return;
+    if (tab !== 'home' || welcomeOpen || harvestDrop || viewing !== null || !hadSeenWelcomeOnMount.current) return;
     const today = todayDateKey();
     if (progress.dailyRewardsAutoShownDay === today) return;
     if (!hasUnclaimedDailyReward(progress)) return;
     setDailyRewardsOpen(true);
     onDailyRewardsShown?.();
-  }, [tab, welcomeOpen, progress, onDailyRewardsShown]);
+  }, [tab, welcomeOpen, harvestDrop, viewing, progress, onDailyRewardsShown]);
 
   useEffect(() => {
     if (!backActionRef) return undefined;
@@ -1903,8 +2441,19 @@ export function HomeScreen({
           >
             <TractorBadge />
           </button>
-          <CoinPill coins={progress.coins} onAdd={() => go('shop')} />
-          <DieselPill progress={progress} onClick={onOpenDiesel} />
+          <CoinPill
+            coins={progress.coins}
+            initialFromCoins={coinRollupFrom}
+            rollupDelayMs={harvestDrop && harvestDrop.coinsEarned > 0 ? HARVEST_COIN_IMPACT_MS : 0}
+            onAdd={() => go('shop')}
+          />
+          <DieselPill
+            progress={progress}
+            overrideCans={dieselOverride}
+            rolling={dieselRolling}
+            gainBadge={dieselGain}
+            onClick={onOpenDiesel}
+          />
           <button
             className="gear-button"
             onClick={() => {
@@ -1923,6 +2472,7 @@ export function HomeScreen({
         {tab === 'home' && (
           <HomeTab
             progress={progress}
+            harvestDrop={harvestDrop}
             onPlay={onPlay}
             onPlayDaily={onPlayDaily}
             onOpenDailyRewards={() => {
@@ -1974,10 +2524,15 @@ export function HomeScreen({
         )}
       </div>
 
+      {tab === 'home' && harvestDrop && (
+        <HomeHarvestFlight key={harvestDrop.id} drop={harvestDrop} onDone={onHarvestComplete} />
+      )}
+
       <nav className="bottom-nav" aria-label="Main menu">
         {NAV.map((item) => (
           <button
             key={item.tab}
+            data-reward-target={item.tab === 'shop' ? 'shop' : undefined}
             className={`nav-item ${tab === item.tab ? 'active' : ''}`}
             onClick={() => go(item.tab)}
             aria-current={tab === item.tab ? 'page' : undefined}

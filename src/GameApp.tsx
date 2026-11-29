@@ -21,7 +21,6 @@ import {
   Sparkles,
   Star,
   Timer,
-  Tractor,
   Tv,
   Wrench,
   X,
@@ -44,9 +43,9 @@ import {
   type Level,
   type ScoreBreakdown,
 } from './game';
-import { Cube, cubeVars, GameBoard, HitchLinks, type Sprite } from './BoardRenderer';
+import { Cube, cubeVars, GameBoard, HitchLinks, SlotTornadoLayer, type Sprite } from './BoardRenderer';
 import { NeighborPostcardCard, PixelPostcard, PostcardPhoto, PostmarkStamp, photoUrl } from './Postcard';
-import { CleanWaterPassCard, HomeScreen, WELCOME_INTRO_FEATURE } from './HomeView';
+import { CleanWaterPassCard, HomeScreen, WELCOME_INTRO_FEATURE, type HomeHarvestDrop } from './HomeView';
 import { DieselCan, DieselSheet, dieselStatus } from './diesel';
 import { cachedFeatured, featuredKey, featuredLevel, loadFeatured, type FeaturedPuzzle } from './featured';
 import {
@@ -74,6 +73,7 @@ import { PopCan, PopCanRewardPill } from './PopCan';
 import { OfficialRulesModal } from './RanksTab';
 import { buildReplayProof } from './replayProof';
 import { submissionService } from './submissions';
+import { rankForPopCans } from './xp';
 import {
   activeInviteCode,
   applyNeighborInviteCode,
@@ -152,10 +152,8 @@ import {
   APP_NAME,
   ENABLE_GAMEPLAY_BANNER,
   ENABLE_SPONSORS,
-  ENABLE_SUPPORTER_PASS,
   INTERSTITIAL_EVERY_N_LEVELS,
   INTERSTITIAL_PREP_DELAY_MS,
-  STORAGE_PREFIX,
 } from './brand';
 import { consumeUrlInviteCode, syncNeighborReferrals } from './referrals';
 import {
@@ -177,33 +175,54 @@ import {
 // Dev Tools (level picker, overlays) only exist in `npm run dev`; release builds play strictly in order.
 const DEV_TOOLS = import.meta.env.DEV;
 
-function SadTillyTractor() {
+function HoneybeeIcon({ size = 16 }: { size?: number }) {
   return (
-    <svg className="sad-tilly" viewBox="0 0 220 155" role="img" aria-label="Tilly the tractor stalled out">
-      <ellipse cx="110" cy="144" rx="86" ry="8" fill="rgba(0,0,0,.35)" />
-      {/* puffs of steam from exhaust */}
-      <circle cx="136" cy="20" r="8" fill="#dfe6ee" opacity=".75" />
-      <circle cx="148" cy="11" r="11" fill="#dfe6ee" opacity=".55" />
-      <rect x="128" y="30" width="8" height="36" rx="3" fill="#4a4e54" />
-      <g transform="rotate(3 110 105)">
-        <rect x="42" y="66" width="132" height="46" rx="13" fill="#2e8b3e" />
-        <rect x="94" y="72" width="84" height="36" rx="11" fill="#3fa34a" />
-        <rect x="98" y="92" width="76" height="5" rx="2.5" fill="#ffd23f" />
-        <rect x="38" y="20" width="58" height="58" rx="9" fill="#287a33" />
-        <rect x="33" y="13" width="68" height="11" rx="5" fill="#ffd23f" />
-        <rect x="47" y="29" width="40" height="30" rx="5" fill="#9fcbe8" />
-        {/* sad eyes + frown */}
-        <circle cx="154" cy="83" r="7.5" fill="#fff" />
-        <circle cx="175" cy="83" r="7.5" fill="#fff" />
-        <circle cx="154" cy="85" r="3.8" fill="#26323a" />
-        <circle cx="175" cy="85" r="3.8" fill="#26323a" />
-        <path d="M146 75 l12 4 M183 75 l-12 4" stroke="#1e5e28" strokeWidth="3" strokeLinecap="round" />
-        <path d="M156 103 q9 -7 18 0" stroke="#1e5e28" strokeWidth="3.2" fill="none" strokeLinecap="round" />
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{ flex: '0 0 auto' }}>
+      <ellipse cx="7.2" cy="11.2" rx="5.2" ry="3.1" transform="rotate(-24 7.2 11.2)" fill="rgba(255,255,255,0.88)" stroke="#7c98ad" strokeWidth="1" />
+      <ellipse cx="16.8" cy="11.2" rx="5.2" ry="3.1" transform="rotate(24 16.8 11.2)" fill="rgba(255,255,255,0.88)" stroke="#7c98ad" strokeWidth="1" />
+      <ellipse cx="12" cy="14.5" rx="4.6" ry="5.6" fill="#fbbf24" stroke="#3b200c" strokeWidth="1.4" />
+      <path d="M8.1 13.2 Q12 14.2 15.9 13.2 M8.2 16.1 Q12 17.1 15.8 16.1" stroke="#3b200c" strokeWidth="1.8" strokeLinecap="round" fill="none" />
+      <circle cx="12" cy="8.2" r="3.1" fill="#5c3415" />
+      <path d="M10.4 5.6 Q9.2 3.4 7.8 3.2 M13.6 5.6 Q14.8 3.4 16.2 3.2" stroke="#3b200c" strokeWidth="1.3" strokeLinecap="round" fill="none" />
+    </svg>
+  );
+}
+
+function SadHoneybee() {
+  return (
+    <svg className="sad-tilly" viewBox="0 0 220 155" role="img" aria-label="Sleepy prairie honeybee">
+      <ellipse cx="110" cy="143" rx="74" ry="8" fill="rgba(0,0,0,.32)" />
+      {/* cozy prairie clover */}
+      <g transform="translate(46 92)">
+        <path d="M12 44 Q14 24 10 10" stroke="#3f8f38" strokeWidth="4" strokeLinecap="round" fill="none" />
+        <circle cx="10" cy="10" r="9" fill="#f472b6" />
+        <circle cx="5" cy="6" r="5" fill="#fbcfe8" opacity=".7" />
       </g>
-      <circle cx="70" cy="116" r="32" fill="#26282c" />
-      <circle cx="70" cy="116" r="15" fill="#ffd23f" />
-      <ellipse cx="166" cy="131" rx="21" ry="15" fill="#26282c" />
-      <ellipse cx="166" cy="131" rx="10" ry="7" fill="#ffd23f" />
+      {/* sleepy zzz */}
+      <g fill="#dbeafe" fontWeight="900" fontFamily="system-ui, sans-serif" opacity=".82">
+        <text x="150" y="36" fontSize="14">z</text>
+        <text x="164" y="24" fontSize="18">z</text>
+      </g>
+      {/* drooping translucent wings */}
+      <ellipse cx="86" cy="66" rx="34" ry="18" transform="rotate(-18 86 66)" fill="rgba(244,250,255,.84)" stroke="#93b4cc" strokeWidth="2.2" />
+      <ellipse cx="136" cy="68" rx="34" ry="18" transform="rotate(20 136 68)" fill="rgba(244,250,255,.84)" stroke="#93b4cc" strokeWidth="2.2" />
+      {/* plump striped honeybee body */}
+      <g transform="rotate(4 112 96)">
+        <ellipse cx="98" cy="100" rx="44" ry="30" fill="#fbbf24" stroke="#3b200c" strokeWidth="3.2" />
+        <path d="M74 74 Q70 100 74 126" stroke="#3b200c" strokeWidth="9" strokeLinecap="round" fill="none" />
+        <path d="M98 70 Q94 100 98 130" stroke="#3b200c" strokeWidth="9.5" strokeLinecap="round" fill="none" />
+        <path d="M54 100 L42 103 L54 107 Z" fill="#3b200c" />
+        {/* fuzzy head + sleepy face */}
+        <circle cx="138" cy="96" r="24" fill="#6b3d17" stroke="#3b200c" strokeWidth="3" />
+        <path d="M132 74 Q138 56 150 54" stroke="#3b200c" strokeWidth="3" strokeLinecap="round" fill="none" />
+        <path d="M144 76 Q154 60 166 60" stroke="#3b200c" strokeWidth="3" strokeLinecap="round" fill="none" />
+        <circle cx="150" cy="54" r="3.4" fill="#fbbf24" />
+        <circle cx="166" cy="60" r="3.4" fill="#fbbf24" />
+        <path d="M128 93 q6 5 12 0 M145 93 q6 5 12 0" stroke="#fff7ed" strokeWidth="2.8" fill="none" strokeLinecap="round" />
+        <circle cx="127" cy="104" r="4" fill="#fda4af" opacity=".65" />
+        <circle cx="155" cy="104" r="4" fill="#fda4af" opacity=".65" />
+        <path d="M136 109 q6 -4 12 0" stroke="#fde68a" strokeWidth="2.8" fill="none" strokeLinecap="round" />
+      </g>
     </svg>
   );
 }
@@ -268,7 +287,7 @@ function TestInterstitialAd({
           <span className="test-ad-count">Close available in {left}s…</span>
         ) : (
           <button className="chunky chunky-green" onClick={() => onDone('shown')}>
-            Continue to Results
+            Return Home
           </button>
         )}
       </div>
@@ -302,8 +321,6 @@ interface WinSummary {
   dailyWasReplay?: boolean;
 }
 
-const SUPPORTER_PROMPT_KEY = `${STORAGE_PREFIX}:supporter_prompt_at`;
-const SUPPORTER_PROMPT_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 function formatDailyClearMs(ms: number): string {
   const totalSec = Math.max(0.1, ms / 1000);
@@ -484,39 +501,38 @@ function SpeedUpModal({
             <path d="M0 0 H112 Q84 26 0 42 Z" fill="url(#speedGrass)" opacity="0.85" />
             <path d="M210 0 H300 V34 Q250 24 210 0 Z" fill="#e8b878" opacity="0.55" />
 
-            <g opacity="0.9">
-              <circle cx="58" cy="116" r="11" fill="#fff7e6" opacity="0.7" />
-              <circle cx="42" cy="121" r="8" fill="#fff7e6" opacity="0.55" />
-              <line x1="26" y1="68" x2="88" y2="68" stroke="#eb4d3d" strokeWidth="4" strokeLinecap="round" opacity="0.85" />
-              <line x1="16" y1="88" x2="72" y2="88" stroke="#eb4d3d" strokeWidth="3.5" strokeLinecap="round" opacity="0.7" />
-              <line x1="34" y1="106" x2="78" y2="106" stroke="#eb4d3d" strokeWidth="3.5" strokeLinecap="round" opacity="0.75" />
+            <g opacity="0.92">
+              <circle cx="54" cy="96" r="5" fill="#fde047" opacity="0.85" />
+              <circle cx="38" cy="84" r="3.5" fill="#fef08a" opacity="0.75" />
+              <circle cx="68" cy="112" r="4" fill="#fbbf24" opacity="0.7" />
+              <line x1="22" y1="72" x2="86" y2="72" stroke="#f59e0b" strokeWidth="4" strokeLinecap="round" opacity="0.85" />
+              <line x1="14" y1="92" x2="74" y2="92" stroke="#fbbf24" strokeWidth="3.5" strokeLinecap="round" opacity="0.72" />
+              <line x1="30" y1="110" x2="80" y2="110" stroke="#f59e0b" strokeWidth="3.5" strokeLinecap="round" opacity="0.75" />
             </g>
 
-            <ellipse cx="156" cy="131" rx="76" ry="13" fill="rgba(92, 52, 18, 0.22)" />
+            <ellipse cx="150" cy="133" rx="68" ry="11" fill="rgba(92, 52, 18, 0.2)" />
 
-            <g transform="translate(68 24) rotate(-4 90 70)">
-              <circle cx="72" cy="8" r="6" fill="#ffffff" opacity="0.75" />
-              <circle cx="58" cy="4" r="8" fill="#ffffff" opacity="0.5" />
-              <rect x="82" y="14" width="7" height="28" rx="3" fill="#464b53" />
-              <rect x="20" y="12" width="52" height="50" rx="9" fill="#2d8a3e" stroke="#1b5827" strokeWidth="2" />
-              <rect x="15" y="6" width="62" height="10" rx="5" fill="#ffd23f" stroke="#9e6b08" strokeWidth="1.8" />
-              <rect x="28" y="21" width="35" height="25" rx="5" fill="#bfe8ff" />
-              <path d="M31 24h10L29 42V28z" fill="#ffffff" opacity="0.65" />
-              <rect x="24" y="52" width="108" height="40" rx="12" fill="#2e8b3e" stroke="#1b5827" strokeWidth="2" />
-              <rect x="66" y="56" width="68" height="32" rx="10" fill="#45ad52" />
-              <rect x="70" y="74" width="60" height="5" rx="2.5" fill="#ffd23f" />
-              <circle cx="114" cy="66" r="6.8" fill="#ffffff" />
-              <circle cx="130" cy="66" r="6.8" fill="#ffffff" />
-              <circle cx="116" cy="66.5" r="3.4" fill="#1e2a32" />
-              <circle cx="132" cy="66.5" r="3.4" fill="#1e2a32" />
-              <path d="M108 58 L120 61 M136 58 L125 61" stroke="#1b5827" strokeWidth="2.6" strokeLinecap="round" />
-              <path d="M130 74 H152 M130 86 H152" stroke="#5b3818" strokeWidth="5" strokeLinecap="round" />
-              <circle cx="44" cy="96" r="26" fill="#26282c" stroke="#15171a" strokeWidth="2" />
-              <circle cx="44" cy="96" r="21" fill="none" stroke="#42464f" strokeWidth="4" strokeDasharray="5 4" />
-              <circle cx="44" cy="96" r="12" fill="#ffd23f" />
-              <circle cx="44" cy="96" r="4.5" fill="#c7880e" />
-              <circle cx="118" cy="103" r="16.5" fill="#26282c" stroke="#15171a" strokeWidth="2" />
-              <circle cx="118" cy="103" r="8" fill="#ffd23f" />
+            <g transform="translate(68 24) rotate(-5 90 70)">
+              {/* fluttering double wings */}
+              <ellipse cx="58" cy="36" rx="30" ry="15" transform="rotate(-24 58 36)" fill="rgba(255,255,255,0.9)" stroke="#93c5fd" strokeWidth="2" />
+              <ellipse cx="82" cy="32" rx="28" ry="14" transform="rotate(16 82 32)" fill="rgba(255,255,255,0.85)" stroke="#93c5fd" strokeWidth="2" />
+              {/* plump golden honeybee body */}
+              <ellipse cx="66" cy="70" rx="38" ry="25" fill="#fbbf24" stroke="#3b200c" strokeWidth="2.8" />
+              <path d="M46 48 Q42 70 46 92" stroke="#3b200c" strokeWidth="8" strokeLinecap="round" fill="none" />
+              <path d="M68 45 Q64 70 68 95" stroke="#3b200c" strokeWidth="8.5" strokeLinecap="round" fill="none" />
+              <path d="M28 70 L18 72 L28 75 Z" fill="#3b200c" />
+              <ellipse cx="58" cy="60" rx="18" ry="6" fill="#fef08a" opacity="0.55" />
+              {/* cheerful head & antennae */}
+              <circle cx="102" cy="66" r="20" fill="#6b3d17" stroke="#3b200c" strokeWidth="2.6" />
+              <path d="M98 48 Q106 32 118 30" stroke="#3b200c" strokeWidth="2.6" strokeLinecap="round" fill="none" />
+              <path d="M108 50 Q118 36 130 36" stroke="#3b200c" strokeWidth="2.6" strokeLinecap="round" fill="none" />
+              <circle cx="118" cy="30" r="3" fill="#fbbf24" />
+              <circle cx="130" cy="36" r="3" fill="#fbbf24" />
+              <circle cx="103" cy="63" r="5.6" fill="#ffffff" />
+              <circle cx="116" cy="63" r="5.6" fill="#ffffff" />
+              <circle cx="105" cy="63.5" r="2.8" fill="#1e2a32" />
+              <circle cx="118" cy="63.5" r="2.8" fill="#1e2a32" />
+              <path d="M103 75 q7 6 14 0" stroke="#fde68a" strokeWidth="2.6" fill="none" strokeLinecap="round" />
 
               <g transform="translate(142 44)">
                 <path d="M28 4 L56 17 L56 49 L28 63 L0 49 L0 17 Z" fill="#2a6fdb" stroke="#163f87" strokeWidth="2.2" strokeLinejoin="round" />
@@ -626,13 +642,56 @@ function ClearStars({
   );
 }
 
+function RollingNumber({ value, delayMs = 220 }: { value: number; delayMs?: number }) {
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    if (value <= 0) {
+      setShown(0);
+      return undefined;
+    }
+    setShown(0);
+    const duration = sfx.coinCascadeDurationMs(value);
+    let raf = 0;
+    const timer = window.setTimeout(() => {
+      const start = performance.now();
+      const tick = (now: number) => {
+        const t = Math.min(1, (now - start) / duration);
+        const eased = 1 - Math.pow(1 - t, 3);
+        setShown(Math.round(value * eased));
+        if (t < 1) {
+          raf = window.requestAnimationFrame(tick);
+        } else {
+          setShown(value);
+        }
+      };
+      raf = window.requestAnimationFrame(tick);
+    }, delayMs);
+    return () => {
+      window.clearTimeout(timer);
+      window.cancelAnimationFrame(raf);
+    };
+  }, [value, delayMs]);
+  return <>{shown}</>;
+}
+
 /* ---------- app ---------- */
 
 function App() {
   const [progress, setProgress] = useState<Progress>(loadProgress);
   const progressRef = useRef(progress);
   progressRef.current = progress;
+  const lastHomeCoinsRef = useRef(progress.coins);
   const [screen, setScreen] = useState<'home' | 'game'>('home');
+
+  useEffect(() => {
+    sfx.setSettings(progress.settings);
+  }, [progress.settings]);
+
+  useEffect(() => {
+    if (screen === 'home') {
+      lastHomeCoinsRef.current = progress.coins;
+    }
+  }, [screen, progress.coins]);
   // Featured Daily Puzzles (player photos), newest first. Cached copies show instantly; the network refreshes them.
   const [featured, setFeatured] = useState<FeaturedPuzzle[]>(() => cachedFeatured(todayDateKey()));
   // Neighbor Gallery snapshots (real full-resolution approved photos for Home Polaroid & Roadside Snapshots).
@@ -648,6 +707,13 @@ function App() {
   const [attempt, setAttempt] = useState(0);
   const [reward, setReward] = useState(0);
   const [winSummary, setWinSummary] = useState<WinSummary | null>(null);
+  const [homeHarvest, setHomeHarvest] = useState<HomeHarvestDrop | null>(null);
+
+  useEffect(() => {
+    if (screen === 'game' && homeHarvest !== null) {
+      setHomeHarvest(null);
+    }
+  }, [screen, homeHarvest]);
   const rewardedAttempt = useRef(-1);
   // Diesel (lives): the attempt that already burned a can, so it's never charged twice.
   const dieselChargedAttempt = useRef(-1);
@@ -668,7 +734,7 @@ function App() {
   const activeAttemptRef = useRef(0);
   const [paused, setPaused] = useState(false);
   const [showAccessible, setShowAccessible] = useState(false);
-  const [sprite, setSprite] = useState<Sprite>('tractor');
+  const [sprite, setSprite] = useState<Sprite>('bee');
   const [toolsOpen, setToolsOpen] = useState(false);
   const [dismissedPostcard, setDismissedPostcard] = useState(false);
   // Boosters: an armed booster waits for the player to tap a box; the offer sheet sells more.
@@ -981,6 +1047,7 @@ function App() {
   };
 
   const restart = (levelId = game.levelId, customLevel?: Level) => {
+    setHomeHarvest(null);
     setArmed(null);
     setBoosterOffer(null);
     setSpeedOfferOpen(false);
@@ -1024,6 +1091,7 @@ function App() {
   const updateProgress = (updater: (current: Progress) => Progress) => {
     setProgress((current) => {
       const updated = updater(current);
+      progressRef.current = updated;
       saveProgress(updated);
       return updated;
     });
@@ -1058,9 +1126,25 @@ function App() {
       hasSupporterPass: progress.hasSupporterPass,
       levelsSinceInterstitial: progress.levelsSinceInterstitial,
     });
+    const coinsBefore = progress.coins;
+    const popCansBefore = progress.popCans;
+    const postcardsBefore = postcardsCollected(progress);
+    const dieselBefore = dieselStatus(progress, Date.now()).cans;
+    const wasClearedBefore = progress.cleared.includes(game.levelId);
+    let earnedPopCansForAudio = 0;
+    let hasMilestoneForAudio = Boolean(level.postcard);
+    let earnedBonusBooster: BoosterId | null = null;
+    let countyCompletedNow = false;
+    let settledAfterWin: Progress = progress;
+    const prevRankIdx = rankForPopCans(progress.popCans).index;
+
     if (isAlbum) {
       const day = level.key.replace(/^featured-/, '');
       const xpSummary = devFinished ? undefined : previewNeighborWinXp(progress, day);
+      earnedPopCansForAudio = xpSummary?.rawTotal ?? 0;
+      if (rankForPopCans(progress.popCans + earnedPopCansForAudio).index > prevRankIdx) {
+        hasMilestoneForAudio = true;
+      }
       const prevBestSeconds = progress.bestTimes[level.key];
       const isNewBestTime = !devFinished && (prevBestSeconds === undefined || breakdown.clearSeconds < prevBestSeconds);
       const bestTimeSeconds = devFinished
@@ -1084,13 +1168,19 @@ function App() {
           proof,
           devFinished,
         });
-        return dueForInterstitial ? next : advanceInterstitialCadence(next, false);
+        const finalNext = dueForInterstitial ? next : advanceInterstitialCadence(next, false);
+        settledAfterWin = finalNext;
+        return finalNext;
       });
     } else if (isDaily) {
       const today = todayDateKey();
       const alreadyDoneToday = progress.lastDailyDate === today;
       const dailyCoins = alreadyDoneToday ? 0 : DAILY_BONUS_COINS;
       const xpSummary = devFinished ? undefined : previewDailyWinXp(progress, today);
+      earnedPopCansForAudio = xpSummary?.rawTotal ?? 0;
+      if (rankForPopCans(progress.popCans + earnedPopCansForAudio).index > prevRankIdx) {
+        hasMilestoneForAudio = true;
+      }
       const boardTileCount = level.board.reduce(
         (sum, row) => sum + row.filter((colorId) => colorId !== 0).length,
         0,
@@ -1126,13 +1216,19 @@ function App() {
           devFinished,
         });
         resultingStreak = next.dailyStreak;
-        return dueForInterstitial ? next : advanceInterstitialCadence(next, false);
+        const finalNext = dueForInterstitial ? next : advanceInterstitialCadence(next, false);
+        settledAfterWin = finalNext;
+        return finalNext;
       });
       if (!devFinished) {
+        const finalStreak = alreadyDoneToday ? progress.dailyStreak : Math.max(1, resultingStreak);
+        if (!alreadyDoneToday && (finalStreak === 3 || finalStreak === 7 || finalStreak === 14 || finalStreak % 10 === 0)) {
+          hasMilestoneForAudio = true;
+        }
         trackDailyPuzzleCompleted({
           date_ct: today,
           stars: breakdown.stars,
-          streak: alreadyDoneToday ? progress.dailyStreak : Math.max(1, resultingStreak),
+          streak: finalStreak,
           elapsed_ms: activeWallMs,
           is_replay: alreadyDoneToday,
         });
@@ -1144,9 +1240,15 @@ function App() {
       const earnedCoins = !alreadyCleared ? breakdown.totalCoins : prevStars === 2 && breakdown.stars === 3 ? 8 : 0;
       const countyJustCompleted = willCompleteChapter(progress, game.levelId);
       const bonusBooster = rollCleanBoosterDrop(progress, game.levelId, usedBooster || usedRescue);
+      countyCompletedNow = countyJustCompleted;
+      earnedBonusBooster = bonusBooster ?? null;
       const xpSummary = devFinished
         ? undefined
         : previewCampaignWinXp(progress, level, breakdown.stars, usedBooster || usedRescue);
+      earnedPopCansForAudio = xpSummary?.rawTotal ?? 0;
+      if (countyJustCompleted || rankForPopCans(progress.popCans + earnedPopCansForAudio).index > prevRankIdx) {
+        hasMilestoneForAudio = true;
+      }
       const prevBestSeconds = progress.bestTimes[level.key];
       const isNewBestTime = !devFinished && (prevBestSeconds === undefined || breakdown.clearSeconds < prevBestSeconds);
       const bestTimeSeconds = devFinished
@@ -1183,6 +1285,7 @@ function App() {
         }
         const finalNext = dueForInterstitial ? next : advanceInterstitialCadence(next, false);
         latestAfterWin = finalNext;
+        settledAfterWin = finalNext;
         return finalNext;
       });
       if (unlockedReferralNow) {
@@ -1193,56 +1296,74 @@ function App() {
       }
     }
 
-    const playVictoryChime = () => {
-      if (level.postcard) {
-        sfx.celebrate(progress.settings);
-      } else {
-        sfx.win(progress.settings);
-      }
+    const currentAttempt = attempt;
+    const returnHomeWithHarvest = () => {
+      if (activeAttemptRef.current !== currentAttempt) return;
+      setClearedAdHandledAttempt(currentAttempt);
+      setPostLevelAdPrep(false);
+      setPaused(false);
+      setRoadsideSnapshot(null);
+      const latest = progressRef.current.coins >= settledAfterWin.coins ? progressRef.current : settledAfterWin;
+      const unlockedPostcardLevel = !isCustom && level.postcard && !wasClearedBefore ? level : null;
+      const levelTitle = isDaily
+        ? 'Daily Puzzle Clear!'
+        : isAlbum
+          ? 'Snapshot Clear!'
+          : countyCompletedNow
+            ? `${chapter.county.replace(/ County$/, '')} County Clear!`
+            : unlockedPostcardLevel
+              ? 'Postcard Unlocked!'
+              : `Level ${level.id} Clear!`;
+      setHomeHarvest({
+        id: currentAttempt + 1,
+        levelTitle,
+        stars: breakdown.stars === 2 ? 2 : 3,
+        coinsBefore,
+        coinsEarned: Math.max(0, latest.coins - coinsBefore),
+        popCansBefore,
+        popCansEarned: Math.max(0, latest.popCans - popCansBefore),
+        postcardsBefore,
+        postcardsEarned: Math.max(0, postcardsCollected(latest) - postcardsBefore),
+        dieselBefore,
+        dieselEarned: Math.max(0, dieselStatus(latest, Date.now()).cans - dieselBefore),
+        bonusBooster: earnedBonusBooster,
+        unlockedPostcardLevel,
+        milestone: hasMilestoneForAudio,
+      });
+      setScreen('home');
     };
 
+    sfx.playVictoryFanfare(progress.settings);
     if (!dueForInterstitial) {
-      setClearedAdHandledAttempt(attempt);
-      playVictoryChime();
+      returnHomeWithHarvest();
       return;
     }
 
-    const currentAttempt = attempt;
     const supporterPass = progress.hasSupporterPass;
-    sfx.win(progress.settings);
     setPostLevelAdPrep(true);
     void (async () => {
       await new Promise<void>((resolve) => {
         window.setTimeout(resolve, INTERSTITIAL_PREP_DELAY_MS);
       });
       if (activeAttemptRef.current !== currentAttempt) return;
-      setPostLevelAdPrep(false);
-      const adOutcome = await showInterstitial('post-level', { hasSupporterPass: supporterPass });
-      if (adOutcome === 'shown') {
-        updateProgress((current) => advanceInterstitialCadence(current, true));
-        if (
-          ENABLE_SUPPORTER_PASS &&
-          !progressRef.current.hasSupporterPass &&
-          !isCustom &&
-          level.id >= 7
-        ) {
-          try {
-            const lastPromptRaw = localStorage.getItem(SUPPORTER_PROMPT_KEY);
-            const lastPromptAt = lastPromptRaw ? Number(lastPromptRaw) : 0;
-            if (!Number.isFinite(lastPromptAt) || Date.now() - lastPromptAt >= SUPPORTER_PROMPT_COOLDOWN_MS) {
-              localStorage.setItem(SUPPORTER_PROMPT_KEY, String(Date.now()));
-              setSupporterPromptOpen(true);
-            }
-          } catch {
-            setSupporterPromptOpen(true);
-          }
-        }
+      let adOutcome: InterstitialResult;
+      try {
+        adOutcome = await showInterstitial('post-level', { hasSupporterPass: supporterPass });
+      } catch (error) {
+        console.error('Post-level interstitial failed', error);
+        if (activeAttemptRef.current !== currentAttempt) return;
+        flashToast('Ad could not open. Your harvest is saved!');
+        returnHomeWithHarvest();
+        return;
       }
       if (activeAttemptRef.current !== currentAttempt) return;
-      setClearedAdHandledAttempt(currentAttempt);
-      if (level.postcard) {
-        sfx.celebrate(progress.settings);
+      if (adOutcome === 'shown') {
+        updateProgress((current) => advanceInterstitialCadence(current, true));
       }
+      if (adOutcome === 'unavailable') {
+        flashToast('Ad unavailable. Your harvest is saved!');
+      }
+      returnHomeWithHarvest();
     })();
   }, [complete, attempt, screen, isCustom, isDaily, isAlbum, isFeatured, currentMode, level, game.levelId, game.elapsedSeconds, progress, usedBooster, usedRescue]);
 
@@ -1428,7 +1549,8 @@ function App() {
   }, [gameOver, failStep, screen, attempt]);
 
   const goHome = () => {
-    sfx.tap(progress.settings);
+    sfx.playUiPop(progress.settings);
+    sfx.playTransitionWhoosh(progress.settings);
     setPaused(false);
     setPostLevelAdPrep(false);
     setRoadsideSnapshot(null);
@@ -1566,6 +1688,7 @@ function App() {
   const dieselNow = dieselStatus(progress, Date.now());
 
   const startNext = () => {
+    sfx.playUiPop(progress.settings);
     if (isCustom) {
       goHome();
       return;
@@ -1579,35 +1702,39 @@ function App() {
       const targetCounty = nextChapter ? nextChapter.county : chapter.county;
       const match = pickRoadsideSnapshot(communityPhotos, targetCounty, progress.seenRoadsidePhotos);
       if (match) {
-        sfx.celebrate(progress.settings);
+        sfx.playMilestonePop(progress.settings);
         setRoadsideSnapshot({ match, nextLevelId: targetLevelId });
         updateProgress((current) => markRoadsideSnapshotShown(current, match.photo.id));
         return;
       }
     }
+    sfx.playTransitionWhoosh(progress.settings);
     restart(targetLevelId);
   };
 
   const continueFromRoadside = () => {
     if (!roadsideSnapshot) return;
-    sfx.tap(progress.settings);
+    sfx.playUiPop(progress.settings);
     if (!ensureDiesel()) return;
     const target = roadsideSnapshot.nextLevelId;
     setRoadsideSnapshot(null);
+    sfx.playTransitionWhoosh(progress.settings);
     restart(target);
   };
 
   const play = () => {
-    sfx.tap(progress.settings);
+    sfx.playUiPop(progress.settings);
     if (!ensureDiesel()) return;
+    sfx.playTransitionWhoosh(progress.settings);
     restart(currentLevelId(progress));
     setScreen('game');
   };
 
   const playCampaignLevel = (levelId: number) => {
-    sfx.tap(progress.settings);
+    sfx.playUiPop(progress.settings);
     if (levelId > progress.unlockedLevel && !progress.cleared.includes(levelId)) return;
     if (!ensureDiesel()) return;
+    sfx.playTransitionWhoosh(progress.settings);
     restart(levelId);
     setScreen('game');
   };
@@ -1616,14 +1743,16 @@ function App() {
 
   // Today's Daily Puzzle: the featured player photo when one is scheduled, otherwise a picture puzzle.
   const playDaily = () => {
-    sfx.tap(progress.settings);
+    sfx.playUiPop(progress.settings);
+    sfx.playTransitionWhoosh(progress.settings);
     const daily = featuredToday ? featuredLevel(featuredToday) : dailyChallengeLevel(todayKey);
     restart(daily.id, daily);
     setScreen('game');
   };
 
   const playNeighbor = (puzzle: FeaturedPuzzle) => {
-    sfx.tap(progress.settings);
+    sfx.playUiPop(progress.settings);
+    sfx.playTransitionWhoosh(progress.settings);
     const custom = featuredLevel(puzzle);
     restart(custom.id, custom);
     setScreen('game');
@@ -1634,7 +1763,6 @@ function App() {
     const today = todayDateKey();
     const coins = photoSubmissionReward(progress, today);
     updateProgress((current) => recordPhotoSubmission(current, today));
-    if (coins > 0) sfx.win(progress.settings);
     return coins;
   };
 
@@ -1783,8 +1911,9 @@ function App() {
   };
 
   const changeSettings = (settings: Settings) => {
+    sfx.setSettings(settings);
     updateProgress((current) => ({ ...current, settings }));
-    sfx.tap(settings);
+    sfx.playUiPop(settings);
   };
 
   const resetProgress = () => {
@@ -1871,7 +2000,10 @@ function App() {
       });
       if (claimedTier) {
         if (wonBooster) setLastDailyBooster(wonBooster);
-        sfx.win(progressRef.current.settings);
+        // Coin tiers trigger CoinPill's synchronized roll-up + playCoinCascade; non-coin tiers play milestone pop.
+        if (claimedTier.kind !== 'coins') {
+          sfx.playMilestonePop(progressRef.current.settings);
+        }
         trackDailyRewardClaimed({
           step: claimedTier.step,
           kind: claimedTier.kind,
@@ -1879,7 +2011,7 @@ function App() {
           via_ad: claimedTier.requiresAd,
         });
         if (claimedTier.kind === 'unlimited_diesel') {
-          flashToast(`Daily Free Gift: ${claimedTier.amount}m Unlimited Diesel!`);
+          flashToast(`Daily Free Gift: ${claimedTier.amount}m Unlimited Honey!`);
         } else if (claimedTier.kind === 'booster' && wonBooster) {
           flashToast(`Daily Reward: +1 ${boosterById(wonBooster).name}!`);
         } else {
@@ -1994,6 +2126,9 @@ function App() {
         <main className="phone phone-home">
           <HomeScreen
             progress={progress}
+            coinRollupFrom={homeHarvest?.coinsBefore ?? lastHomeCoinsRef.current}
+            harvestDrop={homeHarvest}
+            onHarvestComplete={() => setHomeHarvest(null)}
             onPlay={play}
             onPlayLevel={playCampaignLevel}
             onPlayDaily={playDaily}
@@ -2050,7 +2185,14 @@ function App() {
     <div className="stage">
       <main className="phone phone-game">
         <header className="hud">
-          <button className="hud-button hud-pause" onClick={() => setPaused(true)} aria-label="Pause">
+          <button
+            className="hud-button hud-pause"
+            onClick={() => {
+              sfx.playUiPop(progress.settings);
+              setPaused(true);
+            }}
+            aria-label="Pause"
+          >
             <Pause size={20} fill="currentColor" />
           </button>
           <div className="hud-title">
@@ -2123,6 +2265,7 @@ function App() {
             game={game}
             showAccessible={showAccessible}
             sprite={sprite}
+            hasSupporterPass={progress.hasSupporterPass}
             speed={speed}
             paused={frozen}
             dispatch={dispatch}
@@ -2136,6 +2279,7 @@ function App() {
           style={{ '--slots': game.slotCapacity } as CSSProperties}
           aria-label="Holding slots"
         >
+          <SlotTornadoLayer game={game} palette={level.palette} />
           <HitchLinks rootRef={slotsRef} watch={game.slots} palette={level.palette} />
           {Array.from({ length: game.slotCapacity }, (_, index) => {
             const slot = game.slots.find((item) => item.boxIndex === index);
@@ -2325,8 +2469,8 @@ function App() {
                 <div className="dev-row">
                   <span>Collector</span>
                   <div className="segmented">
-                    <button className={sprite === 'tractor' ? 'on' : ''} onClick={() => setSprite('tractor')}>
-                      <Tractor size={13} /> Tractor
+                    <button className={sprite === 'bee' || sprite === 'tractor' ? 'on' : ''} onClick={() => setSprite('bee')}>
+                      <HoneybeeIcon size={13} /> Honeybee
                     </button>
                     <button className={sprite === 'goldfinch' ? 'on' : ''} onClick={() => setSprite('goldfinch')}>
                       <Bird size={13} /> Goldfinch
@@ -2392,7 +2536,7 @@ function App() {
                   </button>
                 </div>
                 <div className="dev-row">
-                  <span>Diesel: {dieselNow.cans}/{MAX_DIESEL}</span>
+                  <span>Honey Jars: {dieselNow.cans}/{MAX_DIESEL}</span>
                   <span className="segmented">
                     <button onClick={() => updateProgress((current) => ({ ...current, diesel: 0, dieselRefillAt: Date.now() + 60_000 }))}>Empty</button>
                     <button onClick={() => updateProgress((current) => spendDiesel(current))}>−1</button>
@@ -2565,14 +2709,14 @@ function App() {
                 <>
                   <div className="feature-art">
                     <span className="dual-barns-demo" aria-hidden="true">
-                      <Tractor size={40} />
-                      <Tractor size={40} />
+                      <HoneybeeIcon size={38} />
+                      <HoneybeeIcon size={38} />
                     </span>
-                    <b>Twin Barn Doors</b>
+                    <b>Twin Honey Barns</b>
                   </div>
                   <p className="feature-text">
-                    Bigger pastures get two red barns along the bottom! Tractors roll out from whichever barn door is
-                    closer to their tiles.
+                    Bigger pastures get two red apiary barns along the bottom! Honeybees glide out from whichever barn
+                    door is closer to their tiles.
                   </p>
                 </>
               )}
@@ -2613,7 +2757,7 @@ function App() {
               <p className="sheet-sub leave-sub">
                 <DieselCan count={dieselNow.cans} size={30} />
                 <span>
-                  This uses 1 diesel. You have {dieselNow.cans} of {MAX_DIESEL}.
+                  This uses 1 Honey Jar. You have {dieselNow.cans} of {MAX_DIESEL}.
                 </span>
               </p>
               <div className="sheet-actions">
@@ -2630,7 +2774,7 @@ function App() {
                   }}
                 >
                   {leaveIntent === 'home' ? <HomeIcon size={18} /> : <RotateCcw size={18} />}{' '}
-                  {leaveIntent === 'home' ? 'Leave' : 'Restart'} · −1 diesel
+                  {leaveIntent === 'home' ? 'Leave' : 'Restart'} · −1 Honey Jar
                 </button>
               </div>
             </div>
@@ -2680,7 +2824,7 @@ function App() {
                 <Coins size={16} /> <b>{progress.coins.toLocaleString()}</b>
               </span>
               {!isCustom && (
-                <span className="rescue-coins rescue-diesel" aria-label={`${dieselNow.cans} diesel. Giving up uses 1.`}>
+                <span className="rescue-coins rescue-diesel" aria-label={`${dieselNow.cans} Honey Jars. Giving up uses 1.`}>
                   <DieselCan count={dieselNow.unlimited ? '∞' : dieselNow.cans} size={20} />
                   <b>{dieselNow.unlimited ? 'Unlimited' : dieselNow.full ? 'FULL' : `${dieselNow.cans}/${MAX_DIESEL}`}</b>
                 </span>
@@ -2749,16 +2893,16 @@ function App() {
               <h2 id="failed-title" className="failed-title">
                 Level Failed
               </h2>
-              <SadTillyTractor />
-              <p className="failed-sub">Tilly got boxed in — give it another spin!</p>
+              <SadHoneybee />
+              <p className="failed-sub">Honeybees got boxed in — give it another spin!</p>
               {!isCustom && (
                 <p className={`failed-diesel ${dieselNow.cans === 0 && !dieselNow.unlimited ? 'is-empty' : ''}`}>
                   <DieselCan count={dieselNow.unlimited ? '∞' : dieselNow.cans} size={26} />
                   {dieselNow.unlimited
-                    ? 'Unlimited diesel: none used'
+                    ? 'Unlimited Honey: none used'
                     : dieselNow.cans === 0
-                      ? `Out of diesel · next refill in ${formatCountdown(dieselNow.nextMs)}`
-                      : `−1 diesel · ${dieselNow.cans} left`}
+                      ? `Out of Honey · next jar in ${formatCountdown(dieselNow.nextMs)}`
+                      : `−1 Honey Jar · ${dieselNow.cans} left`}
                 </p>
               )}
               <div className="failed-actions">
@@ -2905,7 +3049,13 @@ function App() {
               )}
               <button className="victory-coins chunky chunky-green" onClick={startNext}>
                 {reward > 0 && <span className="coin-dot" />}
-                {reward > 0 ? `+${reward} · ` : ''}
+                {reward > 0 ? (
+                  <>
+                    +<RollingNumber value={reward} /> ·{' '}
+                  </>
+                ) : (
+                  ''
+                )}
                 {isDaily ? 'Back to the farm' : upcomingIsPostcard ? 'Play Postcard Level' : 'Next'} <ArrowRight size={18} />
               </button>
               {!isDaily && (
@@ -3018,7 +3168,7 @@ function App() {
                           {reward > 0 ? ` (+${reward} level)` : ''}
                         </span>
                         <span className="county-bonus-pill county-bonus-diesel">
-                          <DieselCan count={`+${COUNTY_BONUS_DIESEL}`} size={18} /> +{COUNTY_BONUS_DIESEL} Diesel
+                          <DieselCan count={`+${COUNTY_BONUS_DIESEL}`} size={18} /> +{COUNTY_BONUS_DIESEL} Honey Jars
                         </span>
                         <span className="county-bonus-pill">
                           <PopCan size={15} /> +300 Pop Cans
@@ -3145,7 +3295,7 @@ function App() {
                     </button>
                   ) : enteringNewCounty && nextChapter ? (
                     <button className="chunky chunky-green celebrate-drive-btn" onClick={startNext}>
-                      <Tractor size={19} /> Drive to {nextChapter.county} <ArrowRight size={18} />
+                      <HoneybeeIcon size={19} /> Buzz to {nextChapter.county} <ArrowRight size={18} />
                     </button>
                   ) : upcomingLevel ? (
                     <button className="chunky chunky-green" onClick={startNext}>

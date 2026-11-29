@@ -189,6 +189,27 @@ export type GameAction =
 export const SLOT_COUNT = 5;
 export const COLLECTOR_SPEED = 5.4;
 
+/**
+ * Deterministic board-size tractor speed (in cells/second).
+ * Keeps <=24x24 identical for existing replay proofs and Daily Challenge anti-cheat bounds,
+ * while matching the crisp ~90 px/s physical screen speed on 28x28 and 32x32 showcase boards.
+ */
+export function collectorSpeedForSize(size: number): number {
+  if (size >= 30) return 8.8;
+  if (size >= 26) return 7.4;
+  return COLLECTOR_SPEED;
+}
+
+/**
+ * Deterministic 50 Hz steps per tractor dispatch from holding slots.
+ * Keeps <=24x24 at 10 steps (0.20s) while dispatching briskly on 28x28 (0.16s) and 32x32 (0.14s).
+ */
+export function spawnStepsForSize(size: number): number {
+  if (size >= 30) return 7;
+  if (size >= 26) return 8;
+  return SIM_STEPS_PER_SPAWN;
+}
+
 const DIRECTIONS = [
   [0, 1],
   [1, 0],
@@ -1229,13 +1250,14 @@ function advanceCollectors(state: GameState, deltaSeconds: number): GameState {
     return clockActive ? { ...state, elapsedSeconds } : state;
   }
   const dual = levelHasDualBarns(activeLevel(state));
+  const collectorSpeed = collectorSpeedForSize(state.board.length);
   let board = state.board;
   let pickedUp = false;
   const deliveredBySlot = new Map<string, number>();
   const collectors: Collector[] = [];
 
   for (const collector of state.collectors) {
-    let progress = collector.progress + deltaSeconds * COLLECTOR_SPEED;
+    let progress = collector.progress + deltaSeconds * collectorSpeed;
     const pathLength = collector.path.length - 1;
     if (progress < pathLength) {
       collectors.push({ ...collector, progress });
@@ -1292,10 +1314,11 @@ function advanceCollectors(state: GameState, deltaSeconds: number): GameState {
 function stepSimulation(state: GameState, steps = 1): GameState {
   const count = Math.min(25, Math.max(1, Math.floor(steps)));
   let curr = state;
+  const spawnSteps = spawnStepsForSize(curr.board.length);
   for (let i = 0; i < count; i += 1) {
     if (!curr.clockStarted && curr.slots.length === 0 && curr.collectors.length === 0) break;
     if (isComplete(curr) || isJam(curr)) break;
-    if (curr.simSteps % SIM_STEPS_PER_SPAWN === 0) {
+    if (curr.simSteps % spawnSteps === 0) {
       curr = spawnTick(curr);
     }
     curr = advanceCollectors(curr, SIM_STEP_SECONDS);
@@ -1375,11 +1398,13 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
 
 /** Cozy target time (in simulation seconds, rounded to 5s) kept for Level Studio heuristics. */
 export function parSeconds(level: Level): number {
+  const size = level.board.length;
   const tiles = level.board.reduce((sum, row) => sum + row.filter((colorId) => colorId > 0).length, 0);
   const blocks = buildReversePeelQueue(level).reduce((sum, column) => sum + column.length, 0);
   const tierAllowance =
     level.difficulty.tier === 'Easy' ? 0 : level.difficulty.tier === 'Normal' ? 10 : level.difficulty.tier === 'Hard' ? 20 : 25;
-  const raw = tiles * 0.22 + blocks * 1.2 + tierAllowance;
+  const perTileSec = size >= 30 ? 0.145 : size >= 26 ? 0.175 : 0.22;
+  const raw = tiles * perTileSec + blocks * 1.2 + tierAllowance;
   return Math.max(35, Math.round(raw / 5) * 5);
 }
 

@@ -1,7 +1,7 @@
-// Level builder: turns a postcard image into 24x24 board pixel art + an optimized postcard photo.
+// Level builder: turns a postcard image into 8x8..32x32 board pixel art + an optimized postcard photo.
 //
 // Usage:
-//   node scripts/image-to-level.mjs <image> <name> [--colors 8] [--focus 0.5] [--postcard painting.png] [--merge 14] [--preview out.png]
+//   node scripts/image-to-level.mjs <image> <name> [--size 28] [--colors 8] [--focus 0.5] [--postcard painting.png] [--merge 14] [--preview out.png]
 //
 // <image> is converted to board art. Best results come from simple, flat pixel-art images.
 // --postcard lets the reveal use a different (detailed) image; by default <image> is used.
@@ -13,17 +13,17 @@ import sharp from 'sharp';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-const SIZE = 24;
 const args = process.argv.slice(2);
 const [input, name] = args;
 if (!input || !name) {
-  console.error('Usage: node scripts/image-to-level.mjs <image> <name> [--colors 8] [--focus 0.5] [--preview out.png]');
+  console.error('Usage: node scripts/image-to-level.mjs <image> <name> [--size 28] [--colors 8] [--focus 0.5] [--preview out.png]');
   process.exit(1);
 }
 const option = (flag, fallback) => {
   const index = args.indexOf(flag);
   return index >= 0 ? args[index + 1] : fallback;
 };
+const SIZE = Math.max(8, Math.min(32, Math.round(Number(option('--size', '28')))));
 const colorCount = Number(option('--colors', '8'));
 const focus = Number(option('--focus', '0.5'));
 const previewPath = option('--preview', null);

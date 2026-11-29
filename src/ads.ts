@@ -1,10 +1,10 @@
 // Centralized AdMob service. Game code only talks to this module—never to an ad SDK directly.
 //
 // Formats supported:
-// 1. Optional Rewarded Ads (`showRewarded`) — player-initiated for 1 booster, 2 rescue slots, 1 diesel, or +8m 2x speed.
+// 1. Optional Rewarded Ads (`showRewarded`) — player-initiated for 1 booster, 2 rescue slots, 1 Honey Jar (`diesel` key), or +8m 2x speed.
 //    Never awards Pop Cans or XP (Google Play Contest & AdMob policy).
 // 2. Automatic Post-Level Interstitials (`preloadInterstitial` / `showInterstitial`) — preloaded during gameplay and
-//    shown automatically at natural level-complete breaks BEFORE the Victory/Next screen (per AdMob answer/6201350).
+//    shown at natural level-complete breaks BEFORE returning Home for the reward tally (per AdMob answer/6201350).
 // 3. Gameplay Bottom Adaptive Banner (`syncGameplayBanner`) — anchored at bottom during active puzzle play only,
 //    with reserved non-overlapping UI space below the booster bar.
 //
@@ -126,7 +126,7 @@ export function shouldSuppressForcedAds(hasSupporterPass: boolean): boolean {
 
 /**
  * Evaluates whether a completed puzzle should automatically transition into a post-level interstitial
- * before displaying the Victory / Postcard screen.
+ * before returning Home for the reward tally.
  */
 export function shouldShowPostLevelInterstitial(opts: {
   levelId: number;
