@@ -44,14 +44,14 @@ export const STOP_CATEGORIES: Record<string, ShowcaseCategory> = {
   'madison-9': 'history', // Clark Tower, honoring pioneer settlers
   'madison-10': 'landmark', // Roseman Covered Bridge
   // Warren County
-  'warren-1': 'history', // Lake Ahquabi CCC Stone Lodge
-  'warren-2': 'nature', // Simpson College red maples
-  'warren-3': 'nature', // Buxton Park Arboretum
-  'warren-4': 'nature', // Summerset Rail-Trail
-  'warren-5': 'nature', // Annett Nature Center
-  'warren-6': 'food-farm', // Summerset Hills Vineyard
-  'warren-7': 'landmark', // Owens Covered Bridge
-  'warren-8': 'history', // Cumming Trailhead & St. Patrick's
+  'warren-1': 'nature', // Buxton Park gazebo
+  'warren-2': 'only-here', // National Balloon Museum
+  'warren-3': 'food-farm', // Summerset Winery
+  'warren-4': 'nature', // Summerset Trail
+  'warren-5': 'person', // George Washington Carver at Simpson
+  'warren-6': 'history', // Lake Ahquabi CCC lodge
+  'warren-7': 'main-street', // Warren County Courthouse
+  'warren-8': 'history', // Indianola Carnegie Library
   'warren-9': 'culture', // Des Moines Metro Opera
   'warren-10': 'festival', // National Balloon Classic
   // Marion County

@@ -128,10 +128,124 @@
   "story-10": {
     "variant": 1
   },
-  "warren-10": {
-    "seed": 11752,
+  "warren-1": {
+    "seed": 37312,
+    "tier": "Easy",
     "layerSpan": 1,
-    "minBlock": 8,
-    "maxBlock": 24
+    "scramble": 5,
+    "scrambleRate": 0.75,
+    "traps": 12,
+    "minBlock": 16,
+    "maxBlock": 36,
+    "columns": 5,
+    "variant": 0
+  },
+  "warren-2": {
+    "seed": 87101,
+    "tier": "Easy",
+    "layerSpan": 1,
+    "scramble": 1,
+    "scrambleRate": 0.25,
+    "traps": 4,
+    "minBlock": 16,
+    "maxBlock": 24,
+    "columns": 4,
+    "variant": 0
+  },
+  "warren-3": {
+    "seed": 86154,
+    "tier": "Normal",
+    "layerSpan": 2,
+    "scramble": 7,
+    "scrambleRate": 0.4,
+    "traps": 9,
+    "minBlock": 19,
+    "maxBlock": 61,
+    "columns": 4,
+    "variant": 0
+  },
+  "warren-4": {
+    "seed": 83595,
+    "tier": "Normal",
+    "layerSpan": 3,
+    "scramble": 7,
+    "scrambleRate": 0.65,
+    "traps": 10,
+    "minBlock": 17,
+    "maxBlock": 37,
+    "columns": 4,
+    "variant": 0
+  },
+  "warren-5": {
+    "seed": 32234,
+    "tier": "Normal",
+    "layerSpan": 2,
+    "scramble": 5,
+    "scrambleRate": 0.4,
+    "traps": 23,
+    "minBlock": 9,
+    "maxBlock": 61,
+    "columns": 5,
+    "variant": 0
+  },
+  "warren-6": {
+    "seed": 58601,
+    "tier": "Normal",
+    "layerSpan": 3,
+    "scramble": 7,
+    "scrambleRate": 0.4,
+    "traps": 23,
+    "minBlock": 19,
+    "maxBlock": 44,
+    "columns": 4,
+    "variant": 0
+  },
+  "warren-7": {
+    "seed": 89617,
+    "tier": "Hard",
+    "layerSpan": 2,
+    "scramble": 3,
+    "scrambleRate": 0.45,
+    "traps": 29,
+    "minBlock": 22,
+    "maxBlock": 63,
+    "columns": 5,
+    "variant": 0
+  },
+  "warren-8": {
+    "seed": 45155,
+    "tier": "Hard",
+    "layerSpan": 3,
+    "scramble": 3,
+    "scrambleRate": 0.68,
+    "traps": 29,
+    "minBlock": 17,
+    "maxBlock": 81,
+    "columns": 5,
+    "variant": 0
+  },
+  "warren-9": {
+    "seed": 59538,
+    "tier": "Super Hard",
+    "layerSpan": 3,
+    "scramble": 10,
+    "scrambleRate": 0.95,
+    "traps": 13,
+    "minBlock": 15,
+    "maxBlock": 74,
+    "columns": 5,
+    "variant": 0
+  },
+  "warren-10": {
+    "seed": 20558,
+    "tier": "Super Hard",
+    "layerSpan": 2,
+    "scramble": 8,
+    "scrambleRate": 0.95,
+    "traps": 13,
+    "minBlock": 11,
+    "maxBlock": 74,
+    "columns": 5,
+    "variant": 0
   }
 }

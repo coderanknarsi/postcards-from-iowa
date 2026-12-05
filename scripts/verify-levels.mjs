@@ -49,15 +49,15 @@ const tails = [];
 console.log('Level | Tier       | Blocks | Sizes  | ? | Solver | Real engine | Careful player loses | Casual player loses | Random tapper loses');
 console.log('------|------------|--------|--------|---|--------|-------------|----------------------|---------------------|--------------------');
 for (const level of levels) {
-  if (cutoutKeys.has(level.key)) {
-    assert.ok(level.board.some((row) => row.includes(0)), `Missing artwork cutout: ${level.key}`);
-    cutoutLevels += 1;
-  } else if (engine.ILLUSTRATED_LEVEL_KEYS.has(level.key)) {
+  if (engine.ILLUSTRATED_LEVEL_KEYS.has(level.key)) {
     const colors = new Set(level.board.flat().filter((cell) => cell > 0)).size;
-    // Easy 6-8, Normal 8-10, Hard 10-12, Super Hard 12-14 picture colors (+1 for an optional contour).
+    // Easy 6-8, Normal 8-10, Hard 10-12, Super Hard 12-14 picture colors (+1 for an optional contour or frame).
     const [minColors, maxColors] = { Easy: [5, 9], Normal: [7, 11], Hard: [9, 13], 'Super Hard': [10, 15] }[level.difficulty.tier];
     assert.ok(level.board.length <= 36, `Illustrated board exceeds 36x36: ${level.key}`);
     assert.ok(colors >= minColors && colors <= maxColors, `${level.difficulty.tier} board uses ${colors} colors: ${level.key}`);
+  } else if (cutoutKeys.has(level.key)) {
+    assert.ok(level.board.some((row) => row.includes(0)), `Missing artwork cutout: ${level.key}`);
+    cutoutLevels += 1;
   } else {
     const legacy = legacyLevels.get(level.key);
     assert.deepEqual(level.board, legacy.board, `Scenic board must retain its authored tiles: ${level.key}`);

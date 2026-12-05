@@ -1016,12 +1016,12 @@
     "credit": "Photo: Ken Lund from Reno, Nevada, USA / CC BY-SA 2.0, via Wikimedia Commons"
   },
   "warren-ahquabi-lodge": {
-    "title": "File:Kayak sunset Lake Ahquabi State Park.jpg",
-    "author": "Kvhuegel",
-    "license": "CC BY-SA 3.0",
-    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
-    "source": "https://commons.wikimedia.org/wiki/File:Kayak_sunset_Lake_Ahquabi_State_Park.jpg",
-    "credit": "Photo: Kvhuegel / CC BY-SA 3.0, via Wikimedia Commons"
+    "title": "File:LakeAhquabiRefectoryArea(AreaC).jpg",
+    "author": "CelticClicker",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:LakeAhquabiRefectoryArea(AreaC).jpg",
+    "credit": "Photo: CelticClicker / CC BY-SA 4.0, via Wikimedia Commons"
   },
   "warren-annett-prairie": {
     "title": "File:Neal Smith National Wildlife Refuge-Visitor Center.jpg",
@@ -1031,13 +1031,37 @@
     "source": "https://commons.wikimedia.org/wiki/File:Neal_Smith_National_Wildlife_Refuge-Visitor_Center.jpg",
     "credit": "Photo: Peterwchen / CC BY-SA 4.0, via Wikimedia Commons"
   },
+  "warren-balloon-museum": {
+    "title": "File:National Balloon Museum Indianola Iowa.jpg",
+    "author": "GrandpaDave",
+    "license": "Public domain",
+    "licenseUrl": "",
+    "source": "https://commons.wikimedia.org/wiki/File:National_Balloon_Museum_Indianola_Iowa.jpg",
+    "credit": "Photo: GrandpaDave (Public domain)"
+  },
   "warren-buxton-park": {
-    "title": "File:Warren County Iowa new courthouse.jpg",
-    "author": "Dave Anderson",
+    "title": "File:Buxton Park Gazebo Indianola Iowa.jpg",
+    "author": "GrandpaDave",
+    "license": "Public domain",
+    "licenseUrl": "",
+    "source": "https://commons.wikimedia.org/wiki/File:Buxton_Park_Gazebo_Indianola_Iowa.jpg",
+    "credit": "Photo: GrandpaDave (Public domain)"
+  },
+  "warren-carnegie-library": {
+    "title": "File:Indianola Carnegie Library Iowa 2019-2184.jpg",
+    "author": "Paul R. Burley",
     "license": "CC BY-SA 4.0",
     "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
-    "source": "https://commons.wikimedia.org/wiki/File:Warren_County_Iowa_new_courthouse.jpg",
-    "credit": "Photo: Dave Anderson / CC BY-SA 4.0, via Wikimedia Commons"
+    "source": "https://commons.wikimedia.org/wiki/File:Indianola_Carnegie_Library_Iowa_2019-2184.jpg",
+    "credit": "Photo: Paul R. Burley / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "warren-carver-simpson": {
+    "title": "File:College Hall, Simpson College.jpg",
+    "author": "Ser Amantio di Nicolao",
+    "license": "CC0",
+    "licenseUrl": "http://creativecommons.org/publicdomain/zero/1.0/deed.en",
+    "source": "https://commons.wikimedia.org/wiki/File:College_Hall,_Simpson_College.jpg",
+    "credit": "Photo: Ser Amantio di Nicolao (CC0)"
   },
   "warren-coal-creek": {
     "title": "File:Imes Covered Bridge.jpg",
@@ -1046,6 +1070,14 @@
     "licenseUrl": null,
     "source": "https://commons.wikimedia.org/wiki/File:Imes_Covered_Bridge.jpg",
     "credit": "Photo: Jet Lowe (Public domain)"
+  },
+  "warren-courthouse": {
+    "title": "File:Warren co ia courthouse.jpg",
+    "author": "David Anderson",
+    "license": "Public domain",
+    "licenseUrl": "",
+    "source": "https://commons.wikimedia.org/wiki/File:Warren_co_ia_courthouse.jpg",
+    "credit": "Photo: David Anderson (Public domain)"
   },
   "warren-cumming-trail": {
     "title": "File:St. Patrick's Catholic Church in Cumming, Iowa.jpg",
@@ -1056,12 +1088,12 @@
     "credit": "Photo: Teddi Yaeger / CC BY-SA 4.0, via Wikimedia Commons"
   },
   "warren-metro-opera": {
-    "title": "File:Indianola Carnegie Library Iowa 2019-2184.jpg",
-    "author": "Paul R. Burley",
-    "license": "CC BY-SA 4.0",
-    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
-    "source": "https://commons.wikimedia.org/wiki/File:Indianola_Carnegie_Library_Iowa_2019-2184.jpg",
-    "credit": "Photo: Paul R. Burley / CC BY-SA 4.0, via Wikimedia Commons"
+    "title": "File:Blank Center for the Performing Arts on the campus of Simpson College.jpg",
+    "author": "Ser Amantio di Nicolao",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Blank_Center_for_the_Performing_Arts_on_the_campus_of_Simpson_College.jpg",
+    "credit": "Photo: Ser Amantio di Nicolao / CC BY-SA 3.0, via Wikimedia Commons"
   },
   "warren-simpson-maples": {
     "title": "File:Simpson College Entrance Sign 2019-2224.jpg",

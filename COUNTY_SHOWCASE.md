@@ -50,7 +50,7 @@ The system lives in [`src/countyShowcase.ts`](src/countyShowcase.ts): every stop
 | County | Spread | Status |
 |---|---|---|
 | Madison | landmark ×3, food-farm, main-street, person, culture, festival, industry, history | ✓ rebuilt December 2026 |
-| Warren | nature ×4, history ×2, food-farm, landmark, culture, festival | ⚠ too much nature; no famous Iowan |
+| Warren | nature ×2, history ×2, only-here, food-farm, person, main-street, culture, festival | ✓ rebuilt December 2026 |
 | Marion | landmark ×4, culture ×2, festival ×2, food-farm, nature | ⚠ too many landmarks; only 5 categories |
 | Wapello | industry ×2, food-farm, main-street, landmark, nature, history, festival, only-here, culture | ✓ |
 | Polk | nature ×2, food-farm ×2, history ×2, culture, person, landmark, festival | ✓ |
@@ -68,7 +68,7 @@ Apply these when each county's boards are redrawn. Facts marked ✓ were checked
 |---|---|---|---|---|
 | ~~Madison~~ | ~~Holliwell Covered Bridge (7)~~ | **Covered Bridge Festival**, every October since 1970. Done | festival | ✓ exploremadisoncounty.com festival history |
 | ~~Madison~~ | ~~Stone Arch Bridge (8)~~ | **Winterset limestone builders**: courthouse, Clark Tower, North River Stone Schoolhouse (1874–1945). Done | industry | ✓ exploremadisoncounty.com courthouse page; Commons schoolhouse record |
-| Warren | Buxton Park Arboretum (3) | **George Washington Carver at Simpson College**: studied art and piano in 1890–91; his teacher Etta Budd steered him to botany | person | ✓ simpson.edu Carver Collection |
+| ~~Warren~~ | ~~Buxton Park Arboretum (3)~~ | **George Washington Carver at Simpson College**, plus National Balloon Museum, Courthouse, and Carnegie Library. Done; Owens Bridge (now in Polk) and St. Patrick's (in Madison) were removed | person | ✓ simpson.edu Carver Collection |
 | Marion | Cordova Park Tower (5) | **Wyatt Earp Boyhood Home**, Pella | person | needs source |
 | Marion | Horn's Ferry Bridge (8) | **Pella's windows and Vermeer machines**: local companies known nationwide | industry | needs source |
 | Story | South Skunk River Greenbelt (5) | **Atanasoff–Berry Computer**: early electronic digital computer built at Iowa State | industry | needs source |

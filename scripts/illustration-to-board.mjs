@@ -164,6 +164,12 @@ if (nativeGrid) {
     const used = (c) => grid.some((row) => row[c]);
     while (grid[0]?.length && !used(0)) grid = grid.map((row) => row.slice(1));
     while (grid[0]?.length && !used(grid[0].length - 1)) grid = grid.map((row) => row.slice(0, -1));
+  } else {
+    // Scenes fill the whole board: trim a stray partial row/column so the grid is square (no empty padding).
+    const side = Math.min(grid.length, grid[0].length);
+    const top = Math.floor((grid.length - side) / 2);
+    const left = Math.floor((grid[0].length - side) / 2);
+    grid = grid.slice(top, top + side).map((row) => row.slice(left, left + side));
   }
   // Cap oversized grids with a nearest-neighbor shrink (keeps flat color areas flat).
   const scale = Math.min(1, nativeMax / Math.max(grid.length, grid[0].length));
