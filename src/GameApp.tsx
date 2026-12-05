@@ -2962,6 +2962,7 @@ function App() {
             tier={level.difficulty.tier}
             chapterStep={chapterStep}
             chapterLength={chapter.levelIds.length}
+            photo={photoUrl(level) ?? undefined}
             onDone={dismissCountyIntro}
           />
         )}

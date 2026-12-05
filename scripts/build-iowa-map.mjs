@@ -1,4 +1,5 @@
-// Builds src/iowa-map.json: SVG outlines of Iowa's 99 counties (US Census data via us-atlas, public domain).
+// Builds src/iowa-map.json: SVG outlines of Iowa's 99 counties (US Census data via us-atlas, public domain),
+// plus projected county seats, towns, landmarks, and rivers from scripts/iowa-places.json.
 // Usage: node scripts/build-iowa-map.mjs
 import { readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -22,12 +23,44 @@ const projection = geoConicConformal().parallels([42.07, 43.27]).rotate([93.5, 0
 );
 const path = geoPath(projection).digits(1);
 
+// Labels for the county intro: county seats, other towns, landmarks, and border rivers (see scripts/iowa-places.json).
+const placesData = JSON.parse(await readFile(new URL('./iowa-places.json', import.meta.url), 'utf8'));
+const round1 = (value) => Math.round(value * 10) / 10;
+const project = ({ lat, lon }) => {
+  const [x, y] = projection([lon, lat]);
+  return { x: round1(x), y: round1(y) };
+};
+const major = new Set(placesData.major);
+const seats = placesData.seats.map((seat) => ({ ...seat, ...project(seat) }));
+
 const counties = iowa.features
   .map((f) => {
     const [cx, cy] = path.centroid(f);
-    return { fips: String(f.id), name: f.properties.name, d: path(f), cx: Math.round(cx), cy: Math.round(cy) };
+    const name = f.properties.name;
+    // Keep the county name clear of its seat's dot and label.
+    let labelY = cy;
+    for (const seat of seats.filter((s) => s.county === name)) {
+      if (Math.abs(seat.y - labelY) < 8 && Math.abs(seat.x - cx) < 24) labelY = seat.y >= cy ? seat.y - 6.5 : seat.y + 10;
+    }
+    return { fips: String(f.id), name, d: path(f), cx: Math.round(cx), cy: Math.round(cy), labelY: round1(labelY) };
   })
   .sort((a, b) => a.name.localeCompare(b.name));
+const countyNames = new Set(counties.map((c) => c.name));
+for (const seat of seats) if (!countyNames.has(seat.county)) throw new Error(`Unknown county for seat ${seat.name}`);
 
-await writeFile('src/iowa-map.json', `${JSON.stringify({ width: WIDTH, height: HEIGHT, counties })}\n`);
-console.log(`Wrote ${counties.length} counties to src/iowa-map.json`);
+const places = [
+  ...seats.map((s) => ({
+    name: s.name,
+    kind: s.name === placesData.capital ? 'capital' : 'seat',
+    county: s.county,
+    major: major.has(s.name),
+    x: s.x,
+    y: s.y,
+  })),
+  ...placesData.towns.map((t) => ({ name: t.name, kind: 'town', major: major.has(t.name), ...project(t) })),
+  ...placesData.landmarks.map((l) => ({ name: l.name, kind: 'landmark', major: false, ...project(l) })),
+];
+const rivers = placesData.rivers.map((r) => ({ name: r.name, angle: r.angle, ...project(r) }));
+
+await writeFile('src/iowa-map.json', `${JSON.stringify({ width: WIDTH, height: HEIGHT, counties, places, rivers })}\n`);
+console.log(`Wrote ${counties.length} counties and ${places.length} places to src/iowa-map.json`);

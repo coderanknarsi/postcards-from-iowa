@@ -1,0 +1,803 @@
+{
+ "sources": "County seats: Wikipedia \"List of counties in Iowa\". Town coordinates: US Census Bureau 2023 Gazetteer (public domain). Landmark coordinates are approximate.",
+ "major": [
+  "Des Moines",
+  "Cedar Rapids",
+  "Davenport",
+  "Sioux City",
+  "Iowa City",
+  "Waterloo",
+  "Ames",
+  "Council Bluffs",
+  "Dubuque",
+  "Mason City",
+  "Fort Dodge",
+  "Ottumwa"
+ ],
+ "capital": "Des Moines",
+ "seats": [
+  {
+   "county": "Adair",
+   "name": "Greenfield",
+   "lat": 41.3058,
+   "lon": -94.4593
+  },
+  {
+   "county": "Adams",
+   "name": "Corning",
+   "lat": 40.9924,
+   "lon": -94.7388
+  },
+  {
+   "county": "Allamakee",
+   "name": "Waukon",
+   "lat": 43.2685,
+   "lon": -91.4785
+  },
+  {
+   "county": "Appanoose",
+   "name": "Centerville",
+   "lat": 40.7298,
+   "lon": -92.872
+  },
+  {
+   "county": "Audubon",
+   "name": "Audubon",
+   "lat": 41.718,
+   "lon": -94.9284
+  },
+  {
+   "county": "Benton",
+   "name": "Vinton",
+   "lat": 42.1631,
+   "lon": -92.0262
+  },
+  {
+   "county": "Black Hawk",
+   "name": "Waterloo",
+   "lat": 42.4923,
+   "lon": -92.3519
+  },
+  {
+   "county": "Boone",
+   "name": "Boone",
+   "lat": 42.0493,
+   "lon": -93.8725
+  },
+  {
+   "county": "Bremer",
+   "name": "Waverly",
+   "lat": 42.722,
+   "lon": -92.4695
+  },
+  {
+   "county": "Buchanan",
+   "name": "Independence",
+   "lat": 42.4622,
+   "lon": -91.9032
+  },
+  {
+   "county": "Buena Vista",
+   "name": "Storm Lake",
+   "lat": 42.643,
+   "lon": -95.1965
+  },
+  {
+   "county": "Butler",
+   "name": "Allison",
+   "lat": 42.752,
+   "lon": -92.7957
+  },
+  {
+   "county": "Calhoun",
+   "name": "Rockwell City",
+   "lat": 42.3981,
+   "lon": -94.6289
+  },
+  {
+   "county": "Carroll",
+   "name": "Carroll",
+   "lat": 42.0703,
+   "lon": -94.8643
+  },
+  {
+   "county": "Cass",
+   "name": "Atlantic",
+   "lat": 41.393,
+   "lon": -95.0219
+  },
+  {
+   "county": "Cedar",
+   "name": "Tipton",
+   "lat": 41.7701,
+   "lon": -91.1283
+  },
+  {
+   "county": "Cerro Gordo",
+   "name": "Mason City",
+   "lat": 43.1486,
+   "lon": -93.1998
+  },
+  {
+   "county": "Cherokee",
+   "name": "Cherokee",
+   "lat": 42.7495,
+   "lon": -95.5522
+  },
+  {
+   "county": "Chickasaw",
+   "name": "New Hampton",
+   "lat": 43.0562,
+   "lon": -92.3147
+  },
+  {
+   "county": "Clarke",
+   "name": "Osceola",
+   "lat": 41.0297,
+   "lon": -93.7853
+  },
+  {
+   "county": "Clay",
+   "name": "Spencer",
+   "lat": 43.147,
+   "lon": -95.1527
+  },
+  {
+   "county": "Clayton",
+   "name": "Elkader",
+   "lat": 42.8574,
+   "lon": -91.4028
+  },
+  {
+   "county": "Clinton",
+   "name": "Clinton",
+   "lat": 41.8424,
+   "lon": -90.2428
+  },
+  {
+   "county": "Crawford",
+   "name": "Denison",
+   "lat": 42.0164,
+   "lon": -95.3529
+  },
+  {
+   "county": "Dallas",
+   "name": "Adel",
+   "lat": 41.6094,
+   "lon": -94.0127
+  },
+  {
+   "county": "Davis",
+   "name": "Bloomfield",
+   "lat": 40.7491,
+   "lon": -92.417
+  },
+  {
+   "county": "Decatur",
+   "name": "Leon",
+   "lat": 40.7413,
+   "lon": -93.7556
+  },
+  {
+   "county": "Delaware",
+   "name": "Manchester",
+   "lat": 42.4853,
+   "lon": -91.4561
+  },
+  {
+   "county": "Des Moines",
+   "name": "Burlington",
+   "lat": 40.8071,
+   "lon": -91.1237
+  },
+  {
+   "county": "Dickinson",
+   "name": "Spirit Lake",
+   "lat": 43.4167,
+   "lon": -95.1131
+  },
+  {
+   "county": "Dubuque",
+   "name": "Dubuque",
+   "lat": 42.4989,
+   "lon": -90.7073
+  },
+  {
+   "county": "Emmet",
+   "name": "Estherville",
+   "lat": 43.3997,
+   "lon": -94.8342
+  },
+  {
+   "county": "Fayette",
+   "name": "West Union",
+   "lat": 42.9589,
+   "lon": -91.813
+  },
+  {
+   "county": "Floyd",
+   "name": "Charles City",
+   "lat": 43.0648,
+   "lon": -92.6745
+  },
+  {
+   "county": "Franklin",
+   "name": "Hampton",
+   "lat": 42.742,
+   "lon": -93.205
+  },
+  {
+   "county": "Fremont",
+   "name": "Sidney",
+   "lat": 40.7459,
+   "lon": -95.6447
+  },
+  {
+   "county": "Greene",
+   "name": "Jefferson",
+   "lat": 42.0177,
+   "lon": -94.3794
+  },
+  {
+   "county": "Grundy",
+   "name": "Grundy Center",
+   "lat": 42.3637,
+   "lon": -92.774
+  },
+  {
+   "county": "Guthrie",
+   "name": "Guthrie Center",
+   "lat": 41.6779,
+   "lon": -94.4992
+  },
+  {
+   "county": "Hamilton",
+   "name": "Webster City",
+   "lat": 42.4624,
+   "lon": -93.8182
+  },
+  {
+   "county": "Hancock",
+   "name": "Garner",
+   "lat": 43.1,
+   "lon": -93.6031
+  },
+  {
+   "county": "Hardin",
+   "name": "Eldora",
+   "lat": 42.3605,
+   "lon": -93.1013
+  },
+  {
+   "county": "Harrison",
+   "name": "Logan",
+   "lat": 41.6454,
+   "lon": -95.7913
+  },
+  {
+   "county": "Henry",
+   "name": "Mount Pleasant",
+   "lat": 40.9622,
+   "lon": -91.5472
+  },
+  {
+   "county": "Howard",
+   "name": "Cresco",
+   "lat": 43.3717,
+   "lon": -92.1163
+  },
+  {
+   "county": "Humboldt",
+   "name": "Dakota City",
+   "lat": 42.7238,
+   "lon": -94.1971
+  },
+  {
+   "county": "Ida",
+   "name": "Ida Grove",
+   "lat": 42.3432,
+   "lon": -95.4734
+  },
+  {
+   "county": "Iowa",
+   "name": "Marengo",
+   "lat": 41.7962,
+   "lon": -92.0681
+  },
+  {
+   "county": "Jackson",
+   "name": "Maquoketa",
+   "lat": 42.0605,
+   "lon": -90.6639
+  },
+  {
+   "county": "Jasper",
+   "name": "Newton",
+   "lat": 41.6963,
+   "lon": -93.0405
+  },
+  {
+   "county": "Jefferson",
+   "name": "Fairfield",
+   "lat": 41.0064,
+   "lon": -91.9666
+  },
+  {
+   "county": "Johnson",
+   "name": "Iowa City",
+   "lat": 41.6557,
+   "lon": -91.5309
+  },
+  {
+   "county": "Jones",
+   "name": "Anamosa",
+   "lat": 42.1088,
+   "lon": -91.2752
+  },
+  {
+   "county": "Keokuk",
+   "name": "Sigourney",
+   "lat": 41.334,
+   "lon": -92.2044
+  },
+  {
+   "county": "Kossuth",
+   "name": "Algona",
+   "lat": 43.0763,
+   "lon": -94.2317
+  },
+  {
+   "county": "Lee",
+   "name": "Fort Madison",
+   "lat": 40.6208,
+   "lon": -91.3495
+  },
+  {
+   "county": "Lee",
+   "name": "Keokuk",
+   "lat": 40.4095,
+   "lon": -91.4025
+  },
+  {
+   "county": "Linn",
+   "name": "Cedar Rapids",
+   "lat": 41.9659,
+   "lon": -91.6789
+  },
+  {
+   "county": "Louisa",
+   "name": "Wapello",
+   "lat": 41.1772,
+   "lon": -91.189
+  },
+  {
+   "county": "Lucas",
+   "name": "Chariton",
+   "lat": 41.0174,
+   "lon": -93.3096
+  },
+  {
+   "county": "Lyon",
+   "name": "Rock Rapids",
+   "lat": 43.4267,
+   "lon": -96.1664
+  },
+  {
+   "county": "Madison",
+   "name": "Winterset",
+   "lat": 41.3499,
+   "lon": -94.0181
+  },
+  {
+   "county": "Mahaska",
+   "name": "Oskaloosa",
+   "lat": 41.2922,
+   "lon": -92.6409
+  },
+  {
+   "county": "Marion",
+   "name": "Knoxville",
+   "lat": 41.3185,
+   "lon": -93.1026
+  },
+  {
+   "county": "Marshall",
+   "name": "Marshalltown",
+   "lat": 42.0343,
+   "lon": -92.9063
+  },
+  {
+   "county": "Mills",
+   "name": "Glenwood",
+   "lat": 41.0447,
+   "lon": -95.7406
+  },
+  {
+   "county": "Mitchell",
+   "name": "Osage",
+   "lat": 43.2827,
+   "lon": -92.8113
+  },
+  {
+   "county": "Monona",
+   "name": "Onawa",
+   "lat": 42.0265,
+   "lon": -96.0909
+  },
+  {
+   "county": "Monroe",
+   "name": "Albia",
+   "lat": 41.0265,
+   "lon": -92.8038
+  },
+  {
+   "county": "Montgomery",
+   "name": "Red Oak",
+   "lat": 41.0141,
+   "lon": -95.2244
+  },
+  {
+   "county": "Muscatine",
+   "name": "Muscatine",
+   "lat": 41.4191,
+   "lon": -91.0679
+  },
+  {
+   "county": "O'Brien",
+   "name": "Primghar",
+   "lat": 43.0863,
+   "lon": -95.6206
+  },
+  {
+   "county": "Osceola",
+   "name": "Sibley",
+   "lat": 43.4015,
+   "lon": -95.743
+  },
+  {
+   "county": "Page",
+   "name": "Clarinda",
+   "lat": 40.7377,
+   "lon": -95.0337
+  },
+  {
+   "county": "Palo Alto",
+   "name": "Emmetsburg",
+   "lat": 43.1148,
+   "lon": -94.6796
+  },
+  {
+   "county": "Plymouth",
+   "name": "Le Mars",
+   "lat": 42.7815,
+   "lon": -96.1733
+  },
+  {
+   "county": "Pocahontas",
+   "name": "Pocahontas",
+   "lat": 42.737,
+   "lon": -94.666
+  },
+  {
+   "county": "Polk",
+   "name": "Des Moines",
+   "lat": 41.5726,
+   "lon": -93.6102
+  },
+  {
+   "county": "Pottawattamie",
+   "name": "Council Bluffs",
+   "lat": 41.236,
+   "lon": -95.8532
+  },
+  {
+   "county": "Poweshiek",
+   "name": "Montezuma",
+   "lat": 41.583,
+   "lon": -92.5278
+  },
+  {
+   "county": "Ringgold",
+   "name": "Mount Ayr",
+   "lat": 40.7141,
+   "lon": -94.2372
+  },
+  {
+   "county": "Sac",
+   "name": "Sac City",
+   "lat": 42.422,
+   "lon": -94.9974
+  },
+  {
+   "county": "Scott",
+   "name": "Davenport",
+   "lat": 41.5568,
+   "lon": -90.6039
+  },
+  {
+   "county": "Shelby",
+   "name": "Harlan",
+   "lat": 41.6495,
+   "lon": -95.3268
+  },
+  {
+   "county": "Sioux",
+   "name": "Orange City",
+   "lat": 43.0018,
+   "lon": -96.0553
+  },
+  {
+   "county": "Story",
+   "name": "Nevada",
+   "lat": 42.0175,
+   "lon": -93.4697
+  },
+  {
+   "county": "Tama",
+   "name": "Toledo",
+   "lat": 41.9902,
+   "lon": -92.5803
+  },
+  {
+   "county": "Taylor",
+   "name": "Bedford",
+   "lat": 40.6712,
+   "lon": -94.7243
+  },
+  {
+   "county": "Union",
+   "name": "Creston",
+   "lat": 41.0603,
+   "lon": -94.3647
+  },
+  {
+   "county": "Van Buren",
+   "name": "Keosauqua",
+   "lat": 40.7346,
+   "lon": -91.9603
+  },
+  {
+   "county": "Wapello",
+   "name": "Ottumwa",
+   "lat": 41.0223,
+   "lon": -92.4233
+  },
+  {
+   "county": "Warren",
+   "name": "Indianola",
+   "lat": 41.363,
+   "lon": -93.5655
+  },
+  {
+   "county": "Washington",
+   "name": "Washington",
+   "lat": 41.2979,
+   "lon": -91.6937
+  },
+  {
+   "county": "Wayne",
+   "name": "Corydon",
+   "lat": 40.7579,
+   "lon": -93.3176
+  },
+  {
+   "county": "Webster",
+   "name": "Fort Dodge",
+   "lat": 42.5099,
+   "lon": -94.1757
+  },
+  {
+   "county": "Winnebago",
+   "name": "Forest City",
+   "lat": 43.2571,
+   "lon": -93.6366
+  },
+  {
+   "county": "Winneshiek",
+   "name": "Decorah",
+   "lat": 43.3016,
+   "lon": -91.7847
+  },
+  {
+   "county": "Woodbury",
+   "name": "Sioux City",
+   "lat": 42.4953,
+   "lon": -96.3899
+  },
+  {
+   "county": "Worth",
+   "name": "Northwood",
+   "lat": 43.4441,
+   "lon": -93.216
+  },
+  {
+   "county": "Wright",
+   "name": "Clarion",
+   "lat": 42.732,
+   "lon": -93.7298
+  }
+ ],
+ "towns": [
+  {
+   "name": "Ames",
+   "lat": 42.0263,
+   "lon": -93.6213
+  },
+  {
+   "name": "West Des Moines",
+   "lat": 41.5499,
+   "lon": -93.7814
+  },
+  {
+   "name": "Ankeny",
+   "lat": 41.7302,
+   "lon": -93.6025
+  },
+  {
+   "name": "Urbandale",
+   "lat": 41.6368,
+   "lon": -93.7798
+  },
+  {
+   "name": "Bettendorf",
+   "lat": 41.5668,
+   "lon": -90.4769
+  },
+  {
+   "name": "Cedar Falls",
+   "lat": 42.5191,
+   "lon": -92.454
+  },
+  {
+   "name": "Pella",
+   "lat": 41.4047,
+   "lon": -92.9174
+  },
+  {
+   "name": "Okoboji",
+   "lat": 43.3881,
+   "lon": -95.1332
+  },
+  {
+   "name": "Dyersville",
+   "lat": 42.4815,
+   "lon": -91.1166
+  },
+  {
+   "name": "Coralville",
+   "lat": 41.6988,
+   "lon": -91.5968
+  },
+  {
+   "name": "Clear Lake",
+   "lat": 43.1351,
+   "lon": -93.3737
+  },
+  {
+   "name": "Spencer",
+   "lat": 43.147,
+   "lon": -95.1527
+  },
+  {
+   "name": "Lansing",
+   "lat": 43.3598,
+   "lon": -91.2229
+  },
+  {
+   "name": "Madrid",
+   "lat": 41.8757,
+   "lon": -93.8205
+  },
+  {
+   "name": "Eldon",
+   "lat": 40.918,
+   "lon": -92.2182
+  },
+  {
+   "name": "Amana",
+   "lat": 41.8036,
+   "lon": -91.8752
+  },
+  {
+   "name": "Arnolds Park",
+   "lat": 43.3604,
+   "lon": -95.1292
+  },
+  {
+   "name": "Harpers Ferry",
+   "lat": 43.2008,
+   "lon": -91.1522
+  }
+ ],
+ "landmarks": [
+  {
+   "name": "Bridges of Madison County",
+   "lat": 41.2867,
+   "lon": -94.1497
+  },
+  {
+   "name": "High Trestle Bridge",
+   "lat": 41.8836,
+   "lon": -93.8572
+  },
+  {
+   "name": "Ledges State Park",
+   "lat": 41.9917,
+   "lon": -93.88
+  },
+  {
+   "name": "Lake Red Rock",
+   "lat": 41.37,
+   "lon": -92.98
+  },
+  {
+   "name": "Saylorville Lake",
+   "lat": 41.72,
+   "lon": -93.7
+  },
+  {
+   "name": "American Gothic House",
+   "lat": 40.9172,
+   "lon": -92.2174
+  },
+  {
+   "name": "Amana Colonies",
+   "lat": 41.8,
+   "lon": -91.87
+  },
+  {
+   "name": "Field of Dreams",
+   "lat": 42.4983,
+   "lon": -91.0556
+  },
+  {
+   "name": "Effigy Mounds",
+   "lat": 43.0889,
+   "lon": -91.1854
+  },
+  {
+   "name": "Pikes Peak State Park",
+   "lat": 42.9928,
+   "lon": -91.17
+  },
+  {
+   "name": "Maquoketa Caves",
+   "lat": 42.118,
+   "lon": -90.775
+  },
+  {
+   "name": "Loess Hills",
+   "lat": 41.9,
+   "lon": -95.93
+  },
+  {
+   "name": "Grotto of the Redemption",
+   "lat": 42.958,
+   "lon": -94.447
+  },
+  {
+   "name": "Lake Okoboji",
+   "lat": 43.38,
+   "lon": -95.13
+  },
+  {
+   "name": "Iowa State Fairgrounds",
+   "lat": 41.596,
+   "lon": -93.555
+  }
+ ],
+ "rivers": [
+  {
+   "name": "Mississippi River",
+   "lat": 41.95,
+   "lon": -90.3,
+   "angle": -72
+  },
+  {
+   "name": "Missouri River",
+   "lat": 41.55,
+   "lon": -95.98,
+   "angle": 72
+  }
+ ]
+}
