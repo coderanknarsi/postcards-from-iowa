@@ -9,7 +9,8 @@ that ends with one or more **landmark** levels, which award a postcard with a re
 | Everyday picture library (34 Iowa pictures + facts) | `scripts/build-pictures.mjs` → `src/art/pictures.json` | `npm run build:pictures` |
 | Landmark boards (24×24) | `src/art/*.json` | `node scripts/image-to-level.mjs` (see `ART_GUIDE.md`) |
 | Postcard photos + credits | `public/postcards/`, `src/photo-credits.json` | `node scripts/commons.mjs` |
-| Difficulty tuning (seeds, traps, honest tier labels) | `src/level-tuning.json` | `npm run levels:tune` |
+| Campaign cutout art and regional objectives | `src/levels.ts`, `src/campaignLayout.ts` | edit by hand |
+| Campaign queue tuning | `src/campaign-tuning.json` | `npm run levels:tune` |
 | Win check | — | `npm run levels:verify` |
 | Iowa county map | `src/iowa-map.json` | `npm run build:map` (US Census data, already built) |
 
@@ -76,32 +77,30 @@ node scripts/import-submission.mjs path\to\<slug>.submission.json
 It writes the photo, the board art and the photo credit, and prints the `levels.ts` snippet to paste. Run
 `npm run levels:verify` afterwards. Full details: GAME_PLAN.md, section 7.
 
-## Difficulty notes
+## Campaign design and verification
 
-- **Cut-out silhouettes:** Everyday pictures render on open barnwood ground (`.` → `colorId = 0`). After the 3 tutorial
-  levels, every silhouette is wrapped in a 1-tile dark contour (`#3b243e`) that seals the inner colors until harvested.
-- **Background fill (last resort):** thin pictures (bicycle, wind turbine…) expose almost every tile at once. When the
-  tuner can't reach the band otherwise, it sets `fill: true` and the open ground becomes a soft background color layer
-  (`withBackground()` in `levels.ts`), so the picture stays sealed until its surroundings are cleared.
-- **Bottom-up reachability & Twin Barns:** Tractors enter strictly along the bottom edge (`y === size`) and carve upward
-  through cleared cells. From Level 18 onward, 16×16+ boards open two barn entrances (`25%` and `75%` along the bottom)
-  so tractors dispatch from whichever barn door is nearest their target tile.
-- **Padlocked Crates (Level 12+):** Normal/Hard levels place 1–2 locked crates in rows 1–3 (`lockedCount`). Once a
-  padlocked crate reaches `row 0`, playing any other column (or using Weather Vane / Shuffle) pops the padlock open.
-- **Hitched Box Pairs (Level 14+):** Normal and Hard levels tie 1–2 pairs of tray boxes together with baling twine
-  (`linkId`) — either horizontally across neighbor columns or vertically down the same column. Tapping stages both
-  boxes into 2 holding slots (keeping their twine connector bar visible while they count down on delivery).
-- **Tray columns** default to the board size (3 for 12–14, 4 for 16, 5 for 20+) and compact left-and-up as columns
-  empty near the end of a level.
-- **Mystery Boxes (`?`, Level 8+):** keep their color and count completely hidden **until tapped into a holding slot**.
-  Rates: Easy 0%, Normal 12%, Hard 22% of non-top non-hitched/non-locked blocks.
-- **Foggy `?` Board Pixels (Level 29+):** small interior clusters of pixels start hidden under `?` (`hiddenTileRate`:
-  Normal 12%, Hard 18% of buried interior pixels) and reveal their true color as soon as an adjacent tile clears.
-- Difficulty comes from the **board layout and tray order**, never timers: outlines and frames seal colors, scramble
-  deals some boxes ahead of their turn, and "trap" boxes from deep layers are dealt early (traps work on trays of any
-  size). A box sent before its color is reachable parks in a slot; five parked boxes is a loss.
-- 12×12 and 14×14 boards suit Easy. Use 16+ for Normal and 20 for Hard; very thin pictures may end up Easy.
-- Keep a **sawtooth**: a few easy wins, a spike, then a landmark finale.
+- **Footprints:** Keep full scenes intact when the surroundings tell the story, such as a covered bridge over a river.
+  Opt into a cutout in `campaignArtFor` only when the subject reads on its own. Use `.` for deliberate negative space
+  around the actual art, not a geometric mask applied to a finished picture. The bees can fly through those empty cells,
+  so replay-verify the supply queue after changing a silhouette. Update the verifier's cutout list for newly authored art.
+- **Prairie Pollination:** Clearing the marked flower tiles opens the wax-covered region. Selected later levels also
+  unlock a Field Cache in the supply queue. Cache contents are part of the original supply budget. Unlike ordinary
+  padlocks, a Field Cache can't be opened with a neighboring dispatch or Shuffle.
+- **Bundles and reveals:** Mystery crates reveal on dispatch; hidden board tiles reveal when exposed. Twine connects
+  pairs and later Barn-Quilt Bundles of three. A bundle needs one holding slot per member before it can move.
+- **Queue finale:** Once the remaining crates fit in two rows, the queue spreads them over the available columns,
+  keeping the current front choices first. It then fits in one row. Holding capacity does not shrink. When no
+  supplies remain, campaign bees speed up the last deliveries; the elapsed stopwatch still runs normally.
+- **Pacing:** Start chapters with a breather and save stacked mechanics for later levels. Use combined mechanics to
+  change decisions, not simply increase the tile count.
+
+Run `npm run levels:verify -- --quick` for exact fixed-step playthroughs, including supply counts, blockers,
+bundle capacity, the queue taper, and finale duration. Run `npm run levels:verify` for simulated difficulty bands too.
+To check just a few edited levels, append `--key=madison-10,warren-10` after the npm `--` separator.
+After a board edit, `npm run levels:verify -- --recipes` prints alternate queue variants found by fixed-step replay;
+merge the `variant` values into the existing campaign tuning without replacing other knobs. Don't edit
+`src/level-tuning.json` for the new campaign: it preserves old campaign proofs and the existing Showdown rotation.
+Daily Harvest and Showdown do not opt into the new campaign rules.
 
 ## Saved progress
 

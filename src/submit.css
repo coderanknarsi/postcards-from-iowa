@@ -122,14 +122,9 @@
   box-shadow: 0 2px 0 rgba(25, 86, 30, 0.4);
 }
 
-/* Tilly drifts slowly back and forth across the field. */
+/* Grounded prairie apiary & wildflower meadow (Sunny flies independently inside the SVG). */
 .mascot-button {
-  animation: tilly-drift 16s ease-in-out infinite alternate;
-}
-
-@keyframes tilly-drift {
-  from { transform: translateX(calc(-50% - 22px)); }
-  to { transform: translateX(calc(-50% + 22px)); }
+  animation: none;
 }
 
 .tilly-quip {
@@ -168,6 +163,7 @@
 @media (prefers-reduced-motion: reduce) {
   .mascot-button,
   .mascot-button .mascot,
+  .meadow-sway,
   .play-button {
     animation: none;
   }
@@ -1296,7 +1292,7 @@
 
 .neighbor-polaroid-pin {
   position: absolute;
-  top: calc(214px + var(--safe-top, 0px));
+  top: calc(304px + var(--safe-top, 0px));
   left: 14px;
   z-index: 4;
   width: 68px;
@@ -1317,7 +1313,16 @@
 }
 
 .neighbor-polaroid-pin.has-sponsor-above {
-  top: calc(268px + var(--safe-top, 0px));
+  top: calc(356px + var(--safe-top, 0px));
+}
+
+@media (max-height: 720px) {
+  .neighbor-polaroid-pin {
+    top: calc(292px + var(--safe-top, 0px));
+  }
+  .neighbor-polaroid-pin.has-sponsor-above {
+    top: calc(342px + var(--safe-top, 0px));
+  }
 }
 
 .neighbor-polaroid-pin:hover,

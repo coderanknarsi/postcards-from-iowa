@@ -29,7 +29,14 @@ import {
 import { trackAdCompleted, type TrackedAdPlacement } from './analytics';
 
 export type RewardedResult = 'rewarded' | 'dismissed' | 'unavailable';
-export type AdPlacement = 'speed-boost' | 'continue' | 'double-coins' | 'booster' | 'diesel' | 'daily-reward';
+export type AdPlacement =
+  | 'speed-boost'
+  | 'continue'
+  | 'double-coins'
+  | 'booster'
+  | 'diesel'
+  | 'daily-reward'
+  | 'showdown-ticket';
 
 export type InterstitialPlacement = 'post-level';
 export type InterstitialResult = 'shown' | 'skipped' | 'unavailable';
@@ -347,6 +354,8 @@ function toTrackedAdPlacement(placement: AdPlacement): TrackedAdPlacement {
       return 'booster';
     case 'daily-reward':
       return 'daily_reward';
+    case 'showdown-ticket':
+      return 'showdown_ticket';
   }
 }
 

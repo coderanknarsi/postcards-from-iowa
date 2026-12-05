@@ -24,7 +24,7 @@ export const analyticsConfigured = POSTHOG_KEY.length > 0;
 export type AnalyticsValue = string | number | boolean | null | undefined;
 export type AnalyticsProps = Record<string, AnalyticsValue>;
 
-export type TrackedLevelMode = 'campaign' | 'daily' | 'neighbor' | 'album' | 'custom';
+export type TrackedLevelMode = 'campaign' | 'daily' | 'neighbor' | 'album' | 'showdown' | 'custom';
 export type TrackedAdPlacement =
   | 'rescue'
   | 'diesel'
@@ -32,7 +32,8 @@ export type TrackedAdPlacement =
   | 'double_coins'
   | 'interstitial'
   | 'booster'
-  | 'daily_reward';
+  | 'daily_reward'
+  | 'showdown_ticket';
 export type TrackedPassPlan = 'monthly' | 'yearly';
 
 let initialized = false;
@@ -156,6 +157,24 @@ export function trackDailyPuzzleCompleted(params: {
   is_replay: boolean;
 }): void {
   trackEvent('daily_puzzle_completed', params);
+}
+
+export function trackShowdownStarted(params: {
+  board_seed: string;
+  current_streak: number;
+  is_fallback_ghost: boolean;
+}): void {
+  trackEvent('showdown_started', params);
+}
+
+export function trackShowdownCompleted(params: {
+  result: 'win' | 'loss';
+  cleared: boolean;
+  elapsed_ms: number;
+  opponent_elapsed_ms: number;
+  new_streak: number;
+}): void {
+  trackEvent('showdown_completed', params);
 }
 
 export function trackPhotoSubmitted(params: { state: string; county: string }): void {

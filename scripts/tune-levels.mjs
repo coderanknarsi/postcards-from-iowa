@@ -3,7 +3,7 @@
 //   - a random tapper (taps any available box without thinking).
 // A level must be winnable (solver + real-engine replay), not too punishing for careful players, and
 // impossible to breeze through by random tapping (except the first TUTORIAL levels).
-// Writes src/level-tuning.json.
+// Writes src/campaign-tuning.json without altering legacy campaign or Showdown boards.
 //
 // Usage: npm run levels:tune                          (all levels)
 //        npm run levels:tune -- polk                  (only keys starting with "polk")
@@ -11,7 +11,7 @@
 import { build } from 'esbuild';
 import { readFile, writeFile } from 'node:fs/promises';
 
-const SRC_TUNING = 'src/level-tuning.json';
+const SRC_TUNING = 'src/campaign-tuning.json';
 const OUT = process.argv.find((arg) => arg.startsWith('--out='))?.slice(6) || SRC_TUNING;
 const RUNS = 60;
 const TUTORIAL = 2;
@@ -38,8 +38,8 @@ const GRID = {
 function gridForSize(designTier, size) {
   const base = GRID[designTier];
   if (designTier === 'Tutorial' || size <= 24) return base;
-  const mult = size >= 30 ? 1.85 : 1.45;
-  const trapMult = size >= 30 ? 1.3 : 1.15;
+  const mult = size >= 36 ? 2.5 : size >= 30 ? 1.85 : 1.45;
+  const trapMult = size >= 36 ? 1.5 : size >= 30 ? 1.3 : 1.15;
   return {
     ...base,
     traps: [...new Set(base.traps.map((v) => Math.max(1, Math.round(v * trapMult))))],
@@ -58,7 +58,7 @@ async function loadEngine() {
   const cleanTuningPlugin = {
     name: 'clean-level-tuning',
     setup(b) {
-      b.onLoad({ filter: /level-tuning\.json$/ }, () => ({ contents: '{}', loader: 'json' }));
+      b.onLoad({ filter: /campaign-tuning\.json$/ }, () => ({ contents: '{}', loader: 'json' }));
     },
   };
   const bundle = await build({
@@ -96,29 +96,11 @@ const FINAL_RUNS = 200;
 const SLACK = 8;
 
 // Tune from a clean slate in-memory so old choices don't leak in and the live file stays intact until completion.
-const previous = JSON.parse(await readFile(SRC_TUNING, 'utf8').catch(() => '{}'));
+const previous = JSON.parse(await readFile(SRC_TUNING, 'utf8'));
 const engine = await loadEngine();
 const result = filters.length ? { ...previous } : {};
-
-function replayInRealEngine(level, picks) {
-  let state = engine.createGame(level);
-  const settle = () => {
-    for (let guard = 0; guard < 5000; guard += 1) {
-      const busy = state.collectors.length > 0 || state.slots.some((slot) => slot.status === 'SPAWNING');
-      if (!busy) return;
-      state = engine.gameReducer(state, { type: 'TICK' });
-      state = engine.gameReducer(state, { type: 'ADVANCE', deltaSeconds: 0.14 });
-    }
-  };
-  for (const column of picks) {
-    state = engine.gameReducer(state, { type: 'SELECT', column });
-    state = engine.gameReducer(state, { type: 'TICK' });
-    settle();
-    if (engine.isJam(state)) return false;
-  }
-  settle();
-  return engine.isComplete(state);
-}
+const levels = engine.LEVELS.filter((level) => wanted(level.key));
+if (!levels.length) throw new Error('No matching campaign levels');
 
 const lossRate = (level, columns, carefulness, salt) => {
   const random = engine.seededRandom(level.id * 7919 + salt);
@@ -132,57 +114,54 @@ const classify = (careful) =>
 
 let fakeId = 100000;
 const started = Date.now();
-for (const base of engine.LEVELS) {
-  if (!wanted(base.key)) continue;
+for (const base of levels) {
   const designTier = base.id <= TUTORIAL ? 'Tutorial' : base.difficulty.tier;
   const bands = BANDS[designTier];
-  const isCutout = base.board.some((row) => row.includes(0));
   let best = null;
   let fallback = null;
-  // Pass 1: the picture as drawn. Pass 2 (only if that can't reach the band): fill the silhouette's background.
-  const passes = isCutout && designTier !== 'Tutorial' ? [false, true] : [false];
-  for (const fill of passes) {
-  if (best?.penalty === 0) break;
-  const source = fill ? engine.withBackground(base) : base;
-  for (const config of combos(gridForSize(designTier, source.board.length))) {
+  for (const config of combos(gridForSize(designTier, base.board.length))) {
     for (let attempt = 0; attempt < SEEDS_PER_CONFIG; attempt += 1) {
       const seed = (base.difficulty.seed + attempt * 7777 + fakeId * 13 + (deep ? 50021 : 0)) % 100000;
-      const trial = fakeId++;
-      const knobs = { ...config, maxBlock: config.maxBlock || base.difficulty.maxBlock, ...(fill ? { fill: true } : {}) };
-      const level = { ...source, key: `${base.key}-try-${trial}`, difficulty: { ...base.difficulty, ...knobs, seed } };
-      const columns = engine.buildReversePeelQueue(level);
-      const picks = engine.solveQueue(level, columns, 20000);
-      if (!picks) continue;
+      fakeId += 1;
+      const knobs = { ...config, maxBlock: config.maxBlock || base.difficulty.maxBlock };
+      const level = { ...base, difficulty: { ...base.difficulty, ...knobs, seed } };
+      const generated = engine.findVerifiedCampaignQueue(level, 1);
+      if (!generated) continue;
+      const { columns } = generated;
       const random = lossRate(level, columns, 0, 31);
       // Cheap reject: far too easy for random tappers means careful players will also cruise.
       if (random + 25 < bands.random[0]) {
-        if (!fallback || random > fallback.random) fallback = { level, picks, knobs, seed, random };
+        if (!fallback || random > fallback.random) fallback = { level, columns, knobs, seed, random };
         continue;
       }
       const careful = lossRate(level, columns, 0.9, 17);
       const penalty = bandDistance(careful, inner(bands.careful)) + bandDistance(random, inner(bands.random)) * 1.5;
-      if (penalty < (best?.penalty ?? Infinity) && replayInRealEngine(level, picks)) {
-        best = { config: knobs, seed, random, careful, penalty };
+      if (penalty < (best?.penalty ?? Infinity)) {
+        best = { config: { ...knobs, variant: 0 }, seed, random, careful, penalty };
       }
       if (best?.penalty === 0) break;
     }
     if (best?.penalty === 0) break;
   }
-  }
   // Every config was far too easy: keep the hardest one we saw, measured properly.
-  if (!best && fallback && replayInRealEngine(fallback.level, fallback.picks)) {
-    const careful = lossRate(fallback.level, engine.buildReversePeelQueue(fallback.level), 0.9, 17);
+  if (!best && fallback) {
+    const careful = lossRate(fallback.level, fallback.columns, 0.9, 17);
     const penalty = bandDistance(careful, inner(bands.careful)) + bandDistance(fallback.random, inner(bands.random)) * 1.5;
-    best = { config: fallback.knobs, seed: fallback.seed, random: fallback.random, careful, penalty };
+    best = { config: { ...fallback.knobs, variant: 0 }, seed: fallback.seed, random: fallback.random, careful, penalty };
   }
   if (!best) {
-    console.error(`${base.key}: no winnable configuration near the ${designTier} bands (best random loss ${best?.random ?? '-'}%)`);
+    console.error(`${base.key}: no winnable configuration found for ${designTier}`);
     process.exitCode = 1;
     continue;
   }
   // Final measurement exactly as levels:verify does it (same seed, 200 games), so the label matches the report.
   const finalMeasure = (config, seed) => {
-    const finalLevel = { ...(config.fill ? engine.withBackground(base) : base), key: `${base.key}-final-${fakeId++}`, difficulty: { ...base.difficulty, ...config, seed } };
+    const { variant, ...knobs } = config;
+    const finalLevel = {
+      ...base,
+      campaignLayout: { ...base.campaignLayout, queueVariant: variant },
+      difficulty: { ...base.difficulty, ...knobs, seed: seed ?? base.difficulty.seed },
+    };
     const finalColumns = engine.buildReversePeelQueue(finalLevel);
     const measure = (carefulness) => {
       const random = engine.seededRandom(base.id * 7919);
@@ -222,13 +201,15 @@ for (const base of engine.LEVELS) {
     }
   }
   result[base.key] = { seed: best.seed, tier, ...best.config };
-  const mark = (best.config.fill ? '  [background filled]' : '') + (best.penalty === 0 ? '' : `  (closest fit: ${designTier} bands missed by ${best.penalty.toFixed(0)})`);
+  const mark = best.penalty === 0 ? '' : `  (closest fit: ${designTier} bands missed by ${best.penalty.toFixed(0)})`;
   const relabel = designTier !== 'Tutorial' && tier !== designTier ? `  [labelled ${tier}]` : '';
   console.log(
     `${base.key.padEnd(14)} ${String(base.board.length).padStart(2)}x ${designTier.padEnd(10)} careful ${String(best.careful).padStart(3)}%  random ${String(best.random).padStart(3)}%${relabel}${mark}`,
   );
 }
 
-const sorted = Object.fromEntries(Object.entries(result).sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true })));
-await writeFile(OUT, `${JSON.stringify(sorted, null, 2)}\n`);
-console.log(`\nWrote ${Object.keys(sorted).length} tuned levels to ${OUT} in ${Math.round((Date.now() - started) / 1000)}s`);
+if (!process.exitCode) {
+  const sorted = Object.fromEntries(Object.entries(result).sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true })));
+  await writeFile(OUT, `${JSON.stringify(sorted, null, 2)}\n`);
+  console.log(`\nWrote ${Object.keys(sorted).length} tuned levels to ${OUT} in ${Math.round((Date.now() - started) / 1000)}s`);
+}

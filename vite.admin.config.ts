@@ -20,5 +20,11 @@ export default defineConfig({
   build: {
     outDir: '../dist-admin',
     emptyOutDir: true,
+    rollupOptions: {
+      input: {
+        main: 'admin/index.html',
+        ops: 'admin/ops.html',
+      },
+    },
   },
 });

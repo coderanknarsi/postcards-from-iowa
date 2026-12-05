@@ -26,15 +26,71 @@
       ]
     },
     {
-      "source": "/(privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt)",
+      "source": "/site/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=86400" }
+      ]
+    },
+    {
+      "source": "/",
       "headers": [
         { "key": "X-Robots-Tag", "value": "all" }
       ]
+    },
+    {
+      "source": "/(index\\.html|privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt|robots\\.txt|sitemap\\.xml|site/.*)",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "all" }
+      ]
+    },
+    {
+      "source": "/(admin|admin/.*|ops|ops\\.html)",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }
+      ]
+    },
+    {
+      "source": "/(.*)",
+      "has": [
+        { "type": "host", "value": "postcards-from-iowa-admin.vercel.app" }
+      ],
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }
+      ]
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/",
+      "has": [
+        { "type": "host", "value": "postcards-from-iowa-admin.vercel.app" }
+      ],
+      "destination": "/ops.html",
+      "permanent": false
     }
   ],
   "rewrites": [
     {
-      "source": "/((?!assets/|favicon\\.svg|privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt).*)",
+      "source": "/((?!assets/|site/|favicon\\.svg|privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt|robots\\.txt|sitemap\\.xml).*)",
+      "has": [
+        { "type": "host", "value": "postcards-from-iowa-admin.vercel.app" }
+      ],
+      "destination": "/ops.html"
+    },
+    {
+      "source": "/admin",
+      "destination": "/ops.html"
+    },
+    {
+      "source": "/admin/(.*)",
+      "destination": "/ops.html"
+    },
+    {
+      "source": "/ops",
+      "destination": "/ops.html"
+    },
+    {
+      "source": "/((?!assets/|site/|favicon\\.svg|ops\\.html|privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt|robots\\.txt|sitemap\\.xml).*)",
       "destination": "/index.html"
     }
   ]

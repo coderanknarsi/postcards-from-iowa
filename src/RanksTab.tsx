@@ -23,7 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { APP_NAME, ENABLE_SPONSORS } from './brand';
-import { useNow } from './diesel';
+import { DieselCan, useNow } from './diesel';
 import { LEVELS } from './game';
 import {
   leaderboardService,
@@ -40,20 +40,26 @@ import { SponsorLockup, useLiveSponsors } from './SponsorLockup';
 import { resolvePrizePresenter, type SponsorshipFlight } from './sponsors';
 import {
   currentLevelId,
+  formatCountdown,
   iowaRankTitle,
   lifetimeClearStats,
+  MAX_SHOWDOWN_TICKETS,
   periodTally,
+  settleShowdown,
   settleXpPeriods,
+  SHOWDOWN_TICKET_COIN_COST,
   totalStars,
   type LeaderboardProfile,
   type Progress,
 } from './progress';
+import { SHOWDOWN_LEAGUES, SHOWDOWN_STREAK_LADDER } from './showdown';
 import { IOWA_COUNTIES } from './SubmitPhotoModal';
 import {
   DAILY_COUNTED_CAP,
   formatClearDuration,
   formatPeriodCountdown,
   MONTHLY_WINNER_COOLDOWN_DAYS,
+  periodResetInfo,
   RANK_TIERS,
   rankForPopCans,
   suggestIowaHandle,
@@ -62,6 +68,8 @@ import {
   type LeaderboardPeriod,
   type LeaderboardScope,
 } from './xp';
+
+export type RanksSubTab = 'showdown' | 'leaderboard';
 
 export function SupporterWaterDropBadge({ size = 13 }: { size?: number }) {
   return (
@@ -120,6 +128,7 @@ function shortCounty(county: string): string {
 const EARNING_GUIDE: ReadonlyArray<{ source: string; detail: string; amount: string; exempt?: boolean }> = [
   { source: 'First-time level clear', detail: 'Every new road-trip puzzle', amount: '+100' },
   { source: '3★ Clean Harvest bonus', detail: 'No boosters used (or upgrading 2★ → 3★)', amount: '+50' },
+  { source: 'Iowa Showdown (1v1)', detail: 'Win 3 (+75) & Win 5 Blue Ribbon (+150)', amount: '+75–150' },
   { source: 'Daily Puzzle', detail: '+10 per streak day (up to +70)', amount: '+150–220' },
   { source: "Neighbor's Postcard", detail: 'Featured community photo puzzle', amount: '+100' },
   { source: 'County Complete', detail: 'Finishing every stop in a county', amount: '+300', exempt: true },
@@ -643,6 +652,257 @@ function WinnersWallSection({ winners }: { winners: WinnersWallEntry[] }) {
   );
 }
 
+function Coin({ size = 26 }: { size?: number }) {
+  return (
+    <svg className="coin" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
+      <circle cx="16" cy="17" r="14" fill="#c98a12" />
+      <circle cx="16" cy="15" r="14" fill="#ffc83a" />
+      <circle cx="16" cy="15" r="10.5" fill="#ffdb6e" stroke="#e7a51b" strokeWidth="1.5" />
+      <path d="M16 8.5l2 4.3 4.6.5-3.4 3.1 1 4.6L16 18.6l-4.2 2.4 1-4.6-3.4-3.1 4.6-.5z" fill="#f2a516" />
+    </svg>
+  );
+}
+
+/* ---------- Iowa Showdown (1v1) Arena Panel ---------- */
+
+function ShowdownArenaPanel({
+  progress,
+  now,
+  matching,
+  onStartShowdown,
+  onWatchAdTicket,
+  onBuyCoinTicket,
+  onOpenGuide,
+}: {
+  progress: Progress;
+  now: number;
+  matching: boolean;
+  onStartShowdown: () => void;
+  onWatchAdTicket: () => void;
+  onBuyCoinTicket: () => void;
+  onOpenGuide: () => void;
+}) {
+  const settled = settleShowdown(progress, now);
+  const sd = settled.showdown;
+  const leagueIndex = Math.max(
+    0,
+    SHOWDOWN_LEAGUES.findIndex((item) => item.id === sd.league),
+  );
+  const currentLeague = SHOWDOWN_LEAGUES[leagueIndex] ?? SHOWDOWN_LEAGUES[0];
+  const nextLeague = SHOWDOWN_LEAGUES[leagueIndex + 1] ?? null;
+  const leagueSpan = nextLeague ? Math.max(1, nextLeague.minTrophies - currentLeague.minTrophies) : 1;
+  const leaguePct = nextLeague
+    ? Math.min(100, Math.max(0, Math.round(((sd.weeklyTrophies - currentLeague.minTrophies) / leagueSpan) * 100)))
+    : 100;
+  const nextTicketMs =
+    sd.tickets < MAX_SHOWDOWN_TICKETS && sd.ticketRefillAt ? Math.max(0, sd.ticketRefillAt - now) : 0;
+  const weekReset = periodResetInfo('week', now);
+  const weeklyResetMs = Math.max(0, weekReset.resetsAtMs - now);
+  const canAffordCoinTicket = settled.coins >= SHOWDOWN_TICKET_COIN_COST;
+  const nextWinStep = Math.min(5, sd.currentStreak + 1);
+
+  return (
+    <div className="showdown-panel">
+      <div className="ranks-header-row">
+        <h2 className="tab-title">Iowa Showdown</h2>
+        <button
+          type="button"
+          className="ranks-rules-icon-btn"
+          onClick={onOpenGuide}
+          aria-label="How Showdown and Pop Cans work"
+        >
+          <HelpCircle size={14} /> Rules &amp; Cans
+        </button>
+      </div>
+
+      {/* League Badge + Weekly Trophies Hero */}
+      <div className={`showdown-hero league-${currentLeague.id}`}>
+        <div className="showdown-hero-top">
+          <div className={`showdown-league-pill league-${currentLeague.id}`}>
+            <span className="showdown-league-icon" aria-hidden="true">
+              {currentLeague.badge}
+            </span>
+            <span>{currentLeague.label}</span>
+          </div>
+          <span className="showdown-reset-chip" title="Weekly Arena Trophies reset Mondays 12:00 AM CT">
+            <Clock size={12} /> {formatPeriodCountdown(weeklyResetMs)}
+          </span>
+        </div>
+
+        <div className="showdown-trophies-row">
+          <div className="showdown-trophies-main">
+            <span className="showdown-trophy-glyph" aria-hidden="true">
+              🏆
+            </span>
+            <div>
+              <div className="showdown-trophies-val">
+                <b>{sd.weeklyTrophies.toLocaleString()}</b> <span>Weekly Trophies</span>
+              </div>
+              <div className="showdown-record-sub">
+                {sd.wins}W – {sd.losses}L · Best Streak {sd.bestStreak}/5
+              </div>
+            </div>
+          </div>
+          <div className="showdown-coins-chip" aria-label={`${settled.coins} Coins available`}>
+            <Coin size={16} /> <b>{settled.coins.toLocaleString()}</b>
+          </div>
+        </div>
+
+        <div className="showdown-league-meter">
+          <div className="showdown-league-meter-track">
+            <div className="showdown-league-meter-fill" style={{ width: `${leaguePct}%` }} />
+          </div>
+          <div className="showdown-league-meter-caption">
+            {nextLeague ? (
+              <span>
+                <b>{Math.max(0, nextLeague.minTrophies - sd.weeklyTrophies)}</b> more trophies to reach{' '}
+                <b>
+                  {nextLeague.badge} {nextLeague.label}
+                </b>
+              </span>
+            ) : (
+              <span>Top tier reached · Defending Blue Ribbon League!</span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Ticket Counter + 3h Regen Timer + Refill Options */}
+      <div className={`showdown-ticket-card ${sd.tickets === 0 ? 'is-empty' : ''}`}>
+        <div className="showdown-ticket-row">
+          <div className="showdown-ticket-pips" aria-label={`${sd.tickets} of ${MAX_SHOWDOWN_TICKETS} Showdown tickets`}>
+            {Array.from({ length: MAX_SHOWDOWN_TICKETS }, (_, idx) => (
+              <span
+                key={idx}
+                className={`showdown-ticket-pip ${idx < sd.tickets ? 'is-filled' : 'is-spent'}`}
+                aria-hidden="true"
+              >
+                🎟️
+              </span>
+            ))}
+          </div>
+          <div className="showdown-ticket-copy">
+            <b>
+              {sd.tickets} / {MAX_SHOWDOWN_TICKETS} Showdown Tickets
+            </b>
+            <span>
+              {sd.tickets >= MAX_SHOWDOWN_TICKETS
+                ? 'Full · Refills to 3 at 12:00 AM CT'
+                : `Next free ticket in ${formatCountdown(nextTicketMs)}`}
+            </span>
+          </div>
+        </div>
+
+        {sd.tickets < MAX_SHOWDOWN_TICKETS && (
+          <div className="showdown-ticket-actions">
+            <button
+              type="button"
+              className="showdown-refill-btn is-ad"
+              onClick={onWatchAdTicket}
+              disabled={matching}
+            >
+              <span>Watch Ad</span>
+              <b>+1 Ticket</b>
+            </button>
+            <button
+              type="button"
+              className="showdown-refill-btn is-coins"
+              onClick={onBuyCoinTicket}
+              disabled={matching || !canAffordCoinTicket}
+              title={canAffordCoinTicket ? 'Spend 40 Coins for +1 Ticket' : `Need ${SHOWDOWN_TICKET_COIN_COST} Coins`}
+            >
+              <span>
+                <Coin size={14} /> {SHOWDOWN_TICKET_COIN_COST} Coins
+              </span>
+              <b>+1 Ticket</b>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* 5-Step Win Streak Ladder */}
+      <div className="showdown-ladder-card">
+        <div className="showdown-ladder-head">
+          <div>
+            <h3>5-Win Streak Ladder</h3>
+            <p>Beat your neighbor’s time · Loss resets streak to 0</p>
+          </div>
+          <span className="showdown-streak-pill">🔥 {sd.currentStreak}/5</span>
+        </div>
+
+        <ol className="showdown-ladder-steps">
+          {SHOWDOWN_STREAK_LADDER.map((tier) => {
+            const claimed = tier.step <= sd.currentStreak;
+            const isCurrentTarget = tier.step === nextWinStep;
+            return (
+              <li
+                key={tier.step}
+                className={[
+                  'showdown-step',
+                  claimed ? 'is-claimed' : '',
+                  isCurrentTarget ? 'is-next' : '',
+                  tier.isBlueRibbon ? 'is-blue-ribbon' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+              >
+                <div className="showdown-step-badge">
+                  {claimed ? <Check size={15} strokeWidth={3} /> : tier.isBlueRibbon ? '🏵️' : tier.step}
+                </div>
+                <div className="showdown-step-body">
+                  <div className="showdown-step-title">
+                    <b>{tier.title}</b>
+                    {isCurrentTarget && <span className="showdown-next-chip">Next Win</span>}
+                    <span className="showdown-step-trophy">+{tier.trophies} 🏆</span>
+                  </div>
+                  <div className="showdown-step-rewards">
+                    {tier.coins > 0 && (
+                      <span className="sd-reward-chip is-coins">
+                        <Coin size={13} /> +{tier.coins} Coins
+                      </span>
+                    )}
+                    {tier.boosters > 0 && <span className="sd-reward-chip is-booster">🧰 +{tier.boosters} Booster</span>}
+                    {tier.popCans > 0 && (
+                      <span className="sd-reward-chip is-cans">
+                        <PopCan size={13} /> +{tier.popCans} Pop Cans
+                      </span>
+                    )}
+                    {tier.honeyJars > 0 && (
+                      <span className="sd-reward-chip is-honey">
+                        <DieselCan size={13} /> +{tier.honeyJars} Honey Jar
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+
+      {/* Find Opponent CTA */}
+      <div className="showdown-cta-wrap">
+        <button
+          type="button"
+          className="chunky chunky-green showdown-find-btn"
+          disabled={matching || sd.tickets <= 0}
+          onClick={onStartShowdown}
+        >
+          {matching
+            ? 'Matching Iowa Neighbor…'
+            : sd.tickets > 0
+              ? '⚔️ Find Opponent (1 Ticket)'
+              : 'Out of Tickets — Refill Above'}
+        </button>
+        <p className="showdown-fairplay-note">
+          <ShieldCheck size={13} /> Pure-skill 1v1 · <b>0 Boosters</b> &amp; <b>0 Rescues</b> · Clear the board faster
+          than your neighbor to win
+        </p>
+      </div>
+    </div>
+  );
+}
+
 /* ---------- Main Ranks Tab ---------- */
 
 export function RanksTab({
@@ -650,15 +910,30 @@ export function RanksTab({
   onProfileSaved,
   onRedeemInviteCode,
   onTap,
+  initialSubTab,
+  subTabSignalNonce,
+  onStartShowdown,
+  showdownMatching = false,
+  onWatchAdShowdownTicket,
+  onBuyCoinShowdownTicket,
 }: {
   progress: Progress;
   onProfileSaved: (profile: LeaderboardProfile) => void;
   onRedeemInviteCode?: (rawCode: string) => { ok: boolean; error?: string; unlockedCoins: number };
   onTap: () => void;
+  initialSubTab?: RanksSubTab;
+  subTabSignalNonce?: number;
+  onStartShowdown: () => void;
+  showdownMatching?: boolean;
+  onWatchAdShowdownTicket: () => void;
+  onBuyCoinShowdownTicket: () => void;
 }) {
   const now = useNow(1000);
   const settled = settleXpPeriods(progress, now);
   const unlocked = settled.unlockedLevel >= LEADERBOARD_UNLOCK;
+  const [subTab, setSubTab] = useState<RanksSubTab>(
+    initialSubTab ?? (unlocked ? 'leaderboard' : 'showdown'),
+  );
   const sponsorBundle = useLiveSponsors();
   const [period, setPeriod] = useState<LeaderboardPeriod>('week');
   const [scope, setScope] = useState<LeaderboardScope>('prize');
@@ -670,6 +945,12 @@ export function RanksTab({
   const [guideTab, setGuideTab] = useState<'guide' | 'rules' | null>(null);
   const [claiming, setClaiming] = useState<PrizeAward | null>(null);
   const autoPrompted = useRef(false);
+
+  useEffect(() => {
+    if (initialSubTab) {
+      setSubTab(initialSubTab);
+    }
+  }, [initialSubTab, subTabSignalNonce]);
 
   useEffect(() => {
     let cancelled = false;
@@ -684,11 +965,11 @@ export function RanksTab({
   }, [awards.length]);
 
   useEffect(() => {
-    if (unlocked && !settled.leaderboardProfile && !autoPrompted.current) {
+    if (subTab === 'leaderboard' && unlocked && !settled.leaderboardProfile && !autoPrompted.current) {
       autoPrompted.current = true;
       setJoinOpen(true);
     }
-  }, [unlocked, settled.leaderboardProfile]);
+  }, [subTab, unlocked, settled.leaderboardProfile]);
 
   useEffect(() => {
     if (!unlocked) return undefined;
@@ -746,9 +1027,76 @@ export function RanksTab({
     setGuideTab(tab);
   };
 
+  const modeToggle = (
+    <div className="ranks-mode-toggle" role="tablist" aria-label="Ranks mode">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={subTab === 'showdown'}
+        className={`ranks-mode-btn ${subTab === 'showdown' ? 'is-active' : ''}`}
+        onClick={() => {
+          onTap();
+          setSubTab('showdown');
+        }}
+      >
+        <span>⚔️ Showdown (1v1)</span>
+        {settled.showdown.tickets > 0 && (
+          <span className="ranks-mode-badge">{settled.showdown.tickets}🎟️</span>
+        )}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={subTab === 'leaderboard'}
+        className={`ranks-mode-btn ${subTab === 'leaderboard' ? 'is-active' : ''}`}
+        onClick={() => {
+          onTap();
+          setSubTab('leaderboard');
+        }}
+      >
+        <span>🏆 Leaderboard</span>
+      </button>
+    </div>
+  );
+
+  if (subTab === 'showdown') {
+    return (
+      <div className="ranks-tab">
+        {modeToggle}
+        <ShowdownArenaPanel
+          progress={settled}
+          now={now}
+          matching={showdownMatching}
+          onStartShowdown={() => {
+            onTap();
+            onStartShowdown();
+          }}
+          onWatchAdTicket={() => {
+            onTap();
+            onWatchAdShowdownTicket();
+          }}
+          onBuyCoinTicket={() => {
+            onTap();
+            onBuyCoinShowdownTicket();
+          }}
+          onOpenGuide={() => openGuide('guide')}
+        />
+        {guideTab && (
+          <OfficialRulesModal
+            prize={snapshot?.prize}
+            currentPopCans={settled.popCans}
+            initialTab={guideTab}
+            onClose={() => setGuideTab(null)}
+          />
+        )}
+      </div>
+    );
+  }
+
   if (!unlocked) {
     return (
       <div className="ranks-tab">
+        {modeToggle}
         <div className="ranks-header-row">
           <h2 className="tab-title">Prize Board</h2>
           <button
@@ -992,6 +1340,7 @@ export function RanksTab({
 
   return (
     <div className="ranks-tab">
+      {modeToggle}
       <div className="ranks-header-row">
         <h2 className="tab-title">Leaderboard</h2>
         <div className="ranks-header-actions">

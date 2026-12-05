@@ -1,10 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
   <rect width="64" height="64" rx="14" fill="#2c2119"/>
   <rect x="4" y="4" width="56" height="56" rx="11" fill="none" stroke="#e2a84b" stroke-width="2.5"/>
-  <rect x="16" y="28" width="32" height="14" rx="5" fill="#2e8b3e"/>
-  <rect x="15" y="16" width="16" height="16" rx="3.5" fill="#43a94f"/>
-  <rect x="13" y="14" width="20" height="4" rx="2" fill="#ffd23f"/>
-  <rect x="38" y="19" width="3.5" height="10" rx="1.5" fill="#9a938c"/>
-  <circle cx="23" cy="43" r="9" fill="#181512" stroke="#ffd23f" stroke-width="3"/>
-  <circle cx="44" cy="45" r="6" fill="#181512" stroke="#ffd23f" stroke-width="2.5"/>
+  <!-- Translucent honeybee wings -->
+  <ellipse cx="26" cy="21" rx="10" ry="5.4" transform="rotate(-22 26 21)" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="1.4"/>
+  <ellipse cx="36" cy="19.5" rx="9.2" ry="5" transform="rotate(18 36 19.5)" fill="#f0f9ff" stroke="#7dd3fc" stroke-width="1.4"/>
+  <!-- Striped golden honeybee body -->
+  <ellipse cx="28" cy="35" rx="14" ry="10.2" fill="#fbbf24" stroke="#18120c" stroke-width="2.2"/>
+  <path d="M21 26.5 Q19 35 21 43.5" stroke="#18120c" stroke-width="3.6" stroke-linecap="round" fill="none"/>
+  <path d="M29.5 25.5 Q27.5 35 29.5 44.5" stroke="#18120c" stroke-width="3.8" stroke-linecap="round" fill="none"/>
+  <path d="M14 34 L9.5 35.2 L14 36.6 Z" fill="#fbbf24"/>
+  <!-- Cheerful fuzzy head & antennae -->
+  <circle cx="42" cy="33.5" r="8.6" fill="#7c4a1d" stroke="#18120c" stroke-width="2"/>
+  <path d="M39.5 25.5 Q42.5 18.5 47.5 17.5" stroke="#fbbf24" stroke-width="1.7" stroke-linecap="round" fill="none"/>
+  <circle cx="47.8" cy="17.5" r="2" fill="#fbbf24"/>
+  <circle cx="41.5" cy="31.8" r="2.6" fill="#fff"/>
+  <circle cx="47.2" cy="31.8" r="2.6" fill="#fff"/>
+  <circle cx="42.2" cy="32" r="1.3" fill="#18120c"/>
+  <circle cx="47.9" cy="32" r="1.3" fill="#18120c"/>
+  <path d="M42 37.2 q3 2.5 6 0" stroke="#fde68a" stroke-width="1.6" fill="none" stroke-linecap="round"/>
 </svg>

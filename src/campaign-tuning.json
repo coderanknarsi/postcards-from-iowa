@@ -1,0 +1,137 @@
+{
+  "madison-1": {
+    "seed": 3098,
+    "tier": "Easy",
+    "layerSpan": 1,
+    "scramble": 0,
+    "scrambleRate": 0,
+    "traps": 0,
+    "minBlock": 14,
+    "maxBlock": 40,
+    "columns": 4,
+    "variant": 0
+  },
+  "madison-2": {
+    "seed": 25518,
+    "tier": "Easy",
+    "layerSpan": 1,
+    "scramble": 0,
+    "scrambleRate": 0,
+    "traps": 0,
+    "minBlock": 14,
+    "maxBlock": 40,
+    "columns": 4,
+    "variant": 0
+  },
+  "madison-3": {
+    "seed": 57886,
+    "tier": "Normal",
+    "layerSpan": 3,
+    "scramble": 7,
+    "scrambleRate": 0.4,
+    "traps": 23,
+    "minBlock": 19,
+    "maxBlock": 44,
+    "columns": 4,
+    "variant": 0
+  },
+  "madison-4": {
+    "seed": 38208,
+    "tier": "Normal",
+    "layerSpan": 2,
+    "scramble": 3,
+    "scrambleRate": 0.4,
+    "traps": 9,
+    "minBlock": 19,
+    "maxBlock": 61,
+    "columns": 5,
+    "variant": 0
+  },
+  "madison-5": {
+    "seed": 6769,
+    "tier": "Normal",
+    "layerSpan": 2,
+    "scramble": 5,
+    "scrambleRate": 0.4,
+    "traps": 23,
+    "minBlock": 9,
+    "maxBlock": 61,
+    "columns": 5,
+    "variant": 0
+  },
+  "madison-6": {
+    "seed": 38552,
+    "tier": "Normal",
+    "layerSpan": 2,
+    "scramble": 5,
+    "scrambleRate": 0.65,
+    "traps": 16,
+    "minBlock": 19,
+    "maxBlock": 44,
+    "columns": 4,
+    "variant": 0
+  },
+  "madison-7": {
+    "seed": 13141,
+    "tier": "Hard",
+    "layerSpan": 3,
+    "scramble": 3,
+    "scrambleRate": 0.88,
+    "traps": 13,
+    "minBlock": 22,
+    "maxBlock": 63,
+    "columns": 5,
+    "variant": 0
+  },
+  "madison-8": {
+    "seed": 73769,
+    "tier": "Hard",
+    "layerSpan": 4,
+    "scramble": 7,
+    "scrambleRate": 0.88,
+    "traps": 5,
+    "minBlock": 17,
+    "maxBlock": 44,
+    "columns": 5,
+    "variant": 0
+  },
+  "madison-9": {
+    "seed": 46714,
+    "tier": "Hard",
+    "layerSpan": 2,
+    "scramble": 10,
+    "scrambleRate": 0.6,
+    "traps": 34,
+    "minBlock": 15,
+    "maxBlock": 56,
+    "columns": 5,
+    "variant": 0
+  },
+  "madison-10": {
+    "seed": 9162,
+    "tier": "Super Hard",
+    "layerSpan": 2,
+    "scramble": 10,
+    "scrambleRate": 0.95,
+    "traps": 23,
+    "minBlock": 20,
+    "maxBlock": 74,
+    "columns": 5,
+    "variant": 0
+  },
+  "polk-6": {
+    "variant": 1
+  },
+  "polk-9": {
+    "variant": 1
+  },
+  "story-10": {
+    "variant": 1
+  },
+  "warren-10": {
+    "seed": 11752,
+    "layerSpan": 1,
+    "minBlock": 8,
+    "maxBlock": 24
+  }
+}

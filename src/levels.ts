@@ -16,6 +16,8 @@
  *    when the license requires attribution.
  */
 import type { Chapter, Difficulty, Level, Tier } from './game';
+import { generateCampaignLayout } from './campaignLayout';
+import campaignTuning from './campaign-tuning.json';
 import americanGothic from './art/american-gothic.json';
 import balloonClassic from './art/balloon-classic.json';
 import blueRibbonPig from './art/blue-ribbon-pig.json';
@@ -29,6 +31,7 @@ import rosemanBridge from './art/roseman-bridge.json';
 import stateCapitol from './art/state-capitol.json';
 import stateFair from './art/state-fair.json';
 import countySceneLibrary from './art/county-scenes.json';
+import campaignArtLibrary from './art/campaign-art.json';
 import pictureLibrary from './art/pictures.json';
 import levelTuning from './level-tuning.json';
 
@@ -93,7 +96,7 @@ function fromArt(rows: string[], legend: Record<string, string>, outline?: Outli
     palette[index + 1] = legend[key];
   });
   const size = rows.length;
-  if (size < 8 || size > 32) throw new Error(`Pixel art must be 8-32 rows, got ${size}.`);
+  if (size < 8 || size > 40) throw new Error(`Pixel art must be 8-40 rows, got ${size}.`);
   const board = rows.map((row, r) => {
     if (row.length !== size) throw new Error(`Pixel art row ${r} has ${row.length} cells; the board must be square.`);
     return [...row].map((char) => {
@@ -131,6 +134,14 @@ const GOLDFINCH = fromArt(
 
 function crateRangeForSize(size: number, tier: Tier, tutorial = false): { minBlock: number; maxBlock: number } {
   if (tutorial) return { minBlock: 14, maxBlock: 44 };
+  if (size >= 36) {
+    // 33x33-36x36 Super Hard illustrated boards (~1,000-1,300 pieces): big crates keep it to ~30-45 taps.
+    return tier === 'Easy'
+      ? { minBlock: 22, maxBlock: 84 }
+      : tier === 'Normal'
+        ? { minBlock: 18, maxBlock: 76 }
+        : { minBlock: 15, maxBlock: 68 };
+  }
   if (size >= 30) {
     // 32x32 (1,024 pieces): generous crate sizes keep total taps brisk (~28-40 crates) instead of tedious.
     return tier === 'Easy'
@@ -192,8 +203,8 @@ type SceneId = keyof typeof countySceneLibrary;
 
 // Normal and Hard boards seal inner colors: cut-out silhouettes get a 1-tile dark contour,
 // while full-bleed 24x24 landmark paintings get a postcard border frame.
-const FRAME_COLOR = '#8e5bd6';
-const CONTOUR_COLOR = '#3b243e';
+export const FRAME_COLOR = '#8e5bd6';
+export const CONTOUR_COLOR = '#3b243e';
 function board(art: ArtFile, sealed: boolean) {
   const isCutout = art.rows.some((row) => row.includes('.'));
   if (isCutout) {
@@ -368,6 +379,17 @@ const PICTURES = pictureLibrary as Record<string, PictureFile>;
 type PictureId = keyof typeof pictureLibrary;
 type BoardSize = 12 | 14 | 16 | 20 | 24 | 28 | 32;
 
+/** Hand-made Iowa designs a neighbor photo can inspire; the photo itself stays the postcard reveal. */
+export const INSPIRATION_DESIGNS: { id: string; name: string }[] = Object.entries(PICTURES).map(([id, picture]) => ({
+  id,
+  name: picture.name,
+}));
+
+export function inspirationArt(designId: string, size: number): ArtFile {
+  const picture = PICTURES[designId] ?? PICTURES.barn;
+  return picture.sizes[String(size)] ?? picture.sizes['20'];
+}
+
 // Difficulty knobs chosen by `npm run levels:tune`, keyed by level key. The tuner measures a careful player
 // and a random tapper, so a level can't be won by tapping without thinking (except the tutorial).
 interface Tuning {
@@ -446,6 +468,27 @@ interface CountyStopStep {
 
 type Step = CountyStopStep | { landmark: keyof typeof LANDMARKS };
 
+const CAMPAIGN_CUTOUT_SCENES = new Set<SceneId>([
+  'madison-quilt-museum',
+  'marion-knoxville-sprint',
+  'polk-botanical-dome',
+]);
+
+function campaignArtFor(step: Step): ArtFile | undefined {
+  if ('landmark' in step) {
+    if (step.landmark !== 'balloon') return undefined;
+    const balloon = pictureLibrary.balloon.sizes[32];
+    // The white pixels belong to detached clouds, not the balloon.
+    return { ...balloon, rows: balloon.rows.map((row) => row.replace(/w/g, '.')) };
+  }
+  if (!CAMPAIGN_CUTOUT_SCENES.has(step.scene)) return undefined;
+  const scene = COUNTY_SCENES[step.scene];
+  return {
+    ...scene,
+    rows: scene.rows.map((row) => [...row].map((cell) => scene.background.includes(cell) ? '.' : cell).join('')),
+  };
+}
+
 const stop = (
   scene: SceneId,
   tier: Tier,
@@ -514,19 +557,22 @@ const CHAPTER_DEFS: ChapterDef[] = [
         'Winterset Square',
         'Housed in an 1890s department store on the courthouse square, the Iowa Quilt Museum celebrates American patchwork artistry and heartland quilting traditions.',
       ),
+      // Scene ids stay the same so Showdown ghosts and v1 replays keep their original boards.
       stop(
         'madison-holliwell-bridge',
         'Hard',
-        'Holliwell Covered Bridge',
-        'Middle River',
-        'At 122 feet, Holliwell is the longest of Madison County’s historic covered bridges, arching gracefully over the Middle River southeast of Winterset since 1880.',
+        'Covered Bridge Festival',
+        'Winterset Square',
+        'Every October since 1970, the Madison County Covered Bridge Festival fills the Winterset square with crafts, music, and pie, while bus tours roll out to the county’s historic covered bridges.',
+        'postcards/madison-covered-bridge-festival.jpg',
       ),
       stop(
         'madison-pammel-park',
         'Hard',
-        'Harmon Tunnel at Pammel Park',
+        'Winterset Limestone Builders',
         'Winterset',
-        'Dug by hand in 1858 to power a frontier sawmill and widened for automobiles in 1925, Pammel State Park’s limestone ridge tunnel is Iowa’s only highway tunnel.',
+        'Tan limestone quarried around Winterset built the county courthouse, Clark Tower, and pioneer landmarks like the North River Stone Schoolhouse, a one-room school that taught local children from 1874 to 1945.',
+        'postcards/madison-limestone.jpg',
       ),
       stop(
         'madison-clark-tower',
@@ -1228,12 +1274,61 @@ function countySceneLevel(def: ChapterDef, step: CountyStopStep, key: string, le
   };
 }
 
-const levels: Level[] = [];
+export const LEGACY_CAMPAIGN_LEVELS: Level[] = [];
+export const LEVELS: Level[] = [];
+const CAMPAIGN_TUNING = campaignTuning as Record<string, Partial<Omit<Tuning, 'fill'>> & { variant?: number }>;
+
+/*
+ * Illustrated boards: bold pixel-art "icon scenes" inspired by (not copied from) each stop's real postcard photo
+ * (art-src/campaign/*.png, converted by scripts/illustration-to-board.mjs into src/art/campaign-art.json).
+ * Size and colors grow with tier: Easy 20-24 (6-8 colors), Normal 24-28 (8-10), Hard 28-32 (10-12),
+ * Super Hard 32-36 (12-14). '.' cells give a board its subject's silhouette only where the picture calls for it.
+ * Only live LEVELS use them: LEGACY_CAMPAIGN_LEVELS keep the original boards for Showdown ghosts and v1 replay proofs.
+ */
+const CAMPAIGN_ART = campaignArtLibrary as Record<string, ArtFile>;
+const ILLUSTRATED: Record<string, { art: string; tier: Tier; contour?: boolean; frame?: boolean }> = {
+  'madison-1': { art: 'madison-cutler-bridge', tier: 'Easy' },
+  'madison-2': { art: 'madison-delicious-apple', tier: 'Easy' },
+  'madison-3': { art: 'madison-courthouse', tier: 'Normal' },
+  'madison-4': { art: 'madison-hogback-bridge', tier: 'Normal', frame: true },
+  'madison-5': { art: 'madison-john-wayne', tier: 'Normal' },
+  // Every quilt patch touches the diamond's edge, so a dark stitched contour seals them in.
+  'madison-6': { art: 'madison-quilt-museum', tier: 'Normal', contour: true },
+  // Open-sky scenes and silhouettes are sealed like the original Hard boards: a postcard frame or a dark contour.
+  'madison-7': { art: 'madison-covered-bridge-festival', tier: 'Hard', frame: true },
+  'madison-8': { art: 'madison-limestone', tier: 'Hard', frame: true },
+  'madison-9': { art: 'madison-clark-tower', tier: 'Super Hard', contour: true },
+  'madison-10': { art: 'roseman-bridge', tier: 'Super Hard' },
+};
+/** Campaign level keys whose live board comes from an illustration rather than the original scene art. */
+export const ILLUSTRATED_LEVEL_KEYS = new Set(Object.keys(ILLUSTRATED).filter((key) => CAMPAIGN_ART[ILLUSTRATED[key].art]));
+
+function illustratedLevel(legacy: Level, art: ArtFile, tier: Tier, stepNumber: number, contour = false, frame = false): Level {
+  const size = art.rows.length;
+  const base = preset(tier, legacy.difficulty.seed, undefined, size);
+  const { minBlock, maxBlock } = crateRangeForSize(size, tier, legacy.id <= TUTORIAL_LEVELS);
+  const outline: OutlineSpec | undefined = contour
+    ? { subject: Object.keys(art.legend).join(''), background: '.', char: 'O', color: CONTOUR_COLOR }
+    : undefined;
+  return {
+    ...legacy,
+    ...fromArt(art.rows, art.legend, outline, frame ? { char: 'Z', color: FRAME_COLOR } : undefined),
+    difficulty: {
+      ...base,
+      minBlock,
+      maxBlock,
+      columns: tier === 'Easy' ? 4 : 5,
+      ...mechanicSchedule(legacy.id, stepNumber, tier, base.mysteryRate),
+      tier,
+    },
+  };
+}
+
 export const CHAPTERS: Chapter[] = CHAPTER_DEFS.map((def, chapterIndex) => {
   const levelIds: number[] = [];
   const postcardIds: number[] = [];
   def.steps.forEach((step, stepIndex) => {
-    const id = levels.length + 1;
+    const id = LEGACY_CAMPAIGN_LEVELS.length + 1;
     const stepNumber = stepIndex + 1;
     const key = `${def.slug}-${stepNumber}`;
     const landmarkTuning = TUNING[key];
@@ -1256,14 +1351,27 @@ export const CHAPTERS: Chapter[] = CHAPTER_DEFS.map((def, chapterIndex) => {
           })()
         : countySceneLevel(def, step, key, id, stepNumber);
     const postcard = 'landmark' in step;
-    levels.push({ ...base, id, key, chapter: chapterIndex, chapterStep: stepNumber, postcard });
+    const legacy = { ...base, id, key, chapter: chapterIndex, chapterStep: stepNumber, postcard };
+    LEGACY_CAMPAIGN_LEVELS.push(legacy);
+    const illustration = ILLUSTRATED_LEVEL_KEYS.has(key) ? ILLUSTRATED[key] : undefined;
+    const art = illustration ? undefined : campaignArtFor(step);
+    const live = illustration
+      ? illustratedLevel(legacy, CAMPAIGN_ART[illustration.art], illustration.tier, stepNumber, illustration.contour, illustration.frame)
+      : art
+        ? { ...legacy, ...board(art, true) }
+        : legacy;
+    const next = generateCampaignLayout(live);
+    const { variant, tier, ...queueKnobs } = CAMPAIGN_TUNING[key] ?? {};
+    LEVELS.push({
+      ...next,
+      campaignLayout: { ...next.campaignLayout, queueVariant: variant },
+      difficulty: { ...next.difficulty, ...queueKnobs, tier: tier ?? next.difficulty.tier },
+    });
     levelIds.push(id);
     if (postcard) postcardIds.push(id);
   });
   return { index: chapterIndex, county: def.county, seat: def.seat, levelIds, postcardIds };
 });
-
-export const LEVELS: Level[] = levels;
 
 /** Turns square pixel art into a board/palette using the same frame and contour rules as campaign levels. */
 export function boardFromArt(art: ArtFile, sealed: boolean) {
@@ -1280,8 +1388,8 @@ export function presetForBoard(tier: Tier, seed: number, size: number): Difficul
   );
   return {
     ...base,
-    minBlock: size >= 30 ? 12 : size >= 26 ? 9 : tier === 'Easy' ? 6 : 5,
-    maxBlock: size <= 16 ? 16 : size <= 20 ? 20 : size <= 24 ? 30 : size <= 28 ? 44 : 56,
+    minBlock: size >= 36 ? 15 : size >= 30 ? 12 : size >= 26 ? 9 : tier === 'Easy' ? 6 : 5,
+    maxBlock: size <= 16 ? 16 : size <= 20 ? 20 : size <= 24 ? 30 : size <= 28 ? 44 : size <= 32 ? 56 : 68,
     columns: size <= 16 ? 4 : 5,
     lockedCount: tier === 'Super Hard' ? 2 : tier === 'Hard' ? 1 : 0,
     hitchPairs: tier === 'Super Hard' ? 2 : tier === 'Hard' ? 1 : 0,

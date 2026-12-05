@@ -6,7 +6,7 @@
  * look-alike colors are merged, tiny clusters absorbed and lone speckles smoothed away.
  */
 import type { Level, Tier } from './game';
-import { boardFromArt, hashLevelKey, presetForBoard, type ArtFile } from './levels';
+import { boardFromArt, CONTOUR_COLOR, FRAME_COLOR, hashLevelKey, inspirationArt, presetForBoard, type ArtFile } from './levels';
 import { APP_NAME } from './brand';
 
 export interface CropSettings {
@@ -30,6 +30,10 @@ export interface StudioSettings extends QuantizeSettings {
   tier: Tier;
   /** Wrap the picture in a postcard border that seals the inner colors (harder). */
   frame: boolean;
+  /** Hand-made design (src/art/pictures.json id) the photo inspires; unset = auto-suggest from the photo. */
+  design?: string;
+  /** Color the design with the photo's own palette (default on). */
+  photoColors?: boolean;
 }
 
 export const DEFAULT_CROP: CropSettings = { focusX: 0.5, focusY: 0.5, zoom: 1 };
@@ -307,6 +311,220 @@ export function slugify(text: string): string {
 
 export function countyLabel(county: string): string {
   return /County$/.test(county) ? county : `${county} County`;
+}
+
+// First matching theme wins, so specific words come before broad ones like "farm" or "lake".
+const DESIGN_KEYWORDS: [RegExp, string][] = [
+  [/corn ?dog|midway|carnival/, 'corn-dog'],
+  [/butter cow/, 'butter-cow'],
+  [/\bfair|fairground|4-h|ribbon|rodeo/, 'ribbon'],
+  [/covered bridge|\bbridge/, 'covered-bridge'],
+  [/quilt/, 'barn-quilt'],
+  [/\bbarn/, 'barn'],
+  [/tulip|pella|dutch/, 'tulip'],
+  [/windmill/, 'windmill'],
+  [/turbine|wind farm/, 'wind-turbine'],
+  [/water tower/, 'water-tower'],
+  [/balloon/, 'balloon'],
+  [/train|depot|rail|locomotive/, 'train'],
+  [/riverboat|paddle|mississippi|steamboat/, 'riverboat'],
+  [/eagle/, 'eagle'],
+  [/goldfinch|\bbird/, 'goldfinch'],
+  [/monarch|butterfl/, 'monarch'],
+  [/prairie|wildflower|\brose\b|garden|flower/, 'rose'],
+  [/baseball|ballfield|field of dreams|stadium/, 'baseball'],
+  [/bike|bicycle|ragbrai|trail/, 'bicycle'],
+  [/lake|fish|walleye|pond|okoboji/, 'walleye'],
+  [/orchard|apple/, 'apple'],
+  [/pumpkin|harvest|autumn|\bfall\b/, 'pumpkin'],
+  [/snow|winter|sled/, 'snowman'],
+  [/morel|mushroom|woods|forest/, 'morel'],
+  [/pioneer|wagon|homestead/, 'wagon'],
+  [/tractor/, 'tractor'],
+  [/pickup|truck/, 'pickup'],
+  [/dairy|\bcows?\b/, 'cow'],
+  [/\bpigs?\b|\bhogs?\b|pork/, 'pig'],
+  [/sheep|lamb/, 'sheep'],
+  [/chicken|\bhens?\b/, 'hen'],
+  [/hay|bale/, 'hay-bales'],
+  [/ice cream|creamery/, 'ice-cream'],
+  [/\bpie\b|bakery/, 'pie'],
+  [/strawberr/, 'strawberry'],
+  [/popcorn/, 'popcorn'],
+  [/\bcorn|farm|field/, 'corn'],
+];
+const FALLBACK_DESIGNS = ['barn', 'covered-bridge', 'goldfinch', 'barn-quilt', 'windmill', 'hay-bales', 'corn'];
+
+/* ---------- photo inspiration: the photo shapes a hand-made design instead of becoming the board ---------- */
+
+export interface PhotoSwatch {
+  hex: string;
+  /** Fraction of the photo covered by this color (0–1). */
+  share: number;
+}
+
+const hexToRgb = (hex: string): Rgb => {
+  const value = parseInt(hex.replace('#', '').slice(0, 6), 16);
+  return [(value >> 16) & 255, (value >> 8) & 255, value & 255];
+};
+const rgbToHex = (rgb: Rgb) =>
+  `#${rgb.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('')}`;
+
+function rgbToHsl([r, g, b]: Rgb) {
+  const [rn, gn, bn] = [r / 255, g / 255, b / 255];
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) / 2;
+  const d = max - min;
+  if (d === 0) return { h: 0, s: 0, l };
+  const s = d / (1 - Math.abs(2 * l - 1));
+  const h = max === rn ? ((gn - bn) / d + 6) % 6 : max === gn ? (bn - rn) / d + 2 : (rn - gn) / d + 4;
+  return { h: h * 60, s, l };
+}
+
+/** Reads the photo's dominant colors, most common first. The photo is only sampled, never used as the board. */
+export function photoSwatches(image: HTMLImageElement | HTMLCanvasElement): PhotoSwatch[] {
+  const sample = quantizePhoto(image, { ...DEFAULT_CROP, size: 24, colors: 8, saturation: 1.1, mergeDistance: 12 });
+  const counts = new Map<string, number>();
+  for (const row of sample.rows) for (const ch of row) counts.set(ch, (counts.get(ch) ?? 0) + 1);
+  const total = sample.rows.length * sample.rows[0].length;
+  return Object.entries(sample.legend)
+    .map(([ch, hex]) => ({ hex, share: (counts.get(ch) ?? 0) / total }))
+    .filter((swatch) => swatch.share > 0)
+    .sort((a, b) => b.share - a.share);
+}
+
+export type PhotoMood = 'water' | 'green' | 'gold' | 'red' | 'blossom' | 'snow' | 'stone';
+
+const MOOD_DESIGNS: Record<PhotoMood, string[]> = {
+  water: ['walleye', 'riverboat', 'covered-bridge', 'water-tower'],
+  green: ['corn', 'wind-turbine', 'sheep', 'tractor'],
+  gold: ['hay-bales', 'pumpkin', 'goldfinch', 'butter-cow'],
+  red: ['barn', 'apple', 'tulip', 'barn-quilt'],
+  blossom: ['rose', 'tulip', 'pig'],
+  snow: ['snowman'],
+  stone: ['train', 'water-tower', 'bicycle'],
+};
+
+/** Summarizes the photo's overall look (lake blues, field greens, harvest golds…); null when nothing stands out. */
+export function photoMood(swatches: PhotoSwatch[]): PhotoMood | null {
+  const tally: Record<PhotoMood, number> = { water: 0, green: 0, gold: 0, red: 0, blossom: 0, snow: 0, stone: 0 };
+  for (const { hex, share } of swatches) {
+    const { h, s, l } = rgbToHsl(hexToRgb(hex));
+    if (l > 0.82 && s < 0.3) tally.snow += share;
+    else if (s < 0.18 || l < 0.12 || l > 0.94) tally.stone += share;
+    else if (h < 15 || h >= 340) tally.red += share;
+    else if (h < 65) tally.gold += share;
+    else if (h < 170) tally.green += share;
+    else if (h < 260) tally.water += share;
+    else tally.blossom += share;
+  }
+  // Colorful areas say more about a scene than white paper or gray pavement, so they win at a lower share.
+  const chromatic = (['water', 'green', 'gold', 'red', 'blossom'] as const)
+    .map((mood) => [mood, tally[mood]] as const)
+    .sort((a, b) => b[1] - a[1])[0];
+  if (chromatic[1] >= 0.15) return chromatic[0];
+  if (tally.snow >= 0.45) return 'snow';
+  if (tally.stone >= 0.45) return 'stone';
+  return null;
+}
+
+export interface DesignSuggestion {
+  id: string;
+  /** Why it was picked: words in the title/story, the photo's colors, or a default. */
+  source: 'words' | 'photo' | 'default';
+  mood: PhotoMood | null;
+}
+
+/** Picks a hand-made design inspired by the photo: what it's about first, then what it looks like. */
+export function suggestInspirationDesign(
+  meta: Pick<PhotoLevelMeta, 'title' | 'town' | 'story'>,
+  swatches: PhotoSwatch[] = [],
+): DesignSuggestion {
+  const text = `${meta.title} ${meta.town} ${meta.story}`.toLowerCase();
+  const mood = photoMood(swatches);
+  const match = DESIGN_KEYWORDS.find(([pattern]) => pattern.test(text));
+  if (match) return { id: match[1], source: 'words', mood };
+  if (mood) {
+    const options = MOOD_DESIGNS[mood];
+    return { id: options[hashLevelKey(`${text.trim()}|${mood}`) % options.length], source: 'photo', mood };
+  }
+  return { id: FALLBACK_DESIGNS[hashLevelKey(text.trim() || 'iowa') % FALLBACK_DESIGNS.length], source: 'default', mood };
+}
+
+export interface TintResult {
+  art: ArtFile;
+  /** How many of the design's colors were drawn from the photo. */
+  matched: number;
+}
+
+// A design color only borrows a photo color that is already in the same family (e.g. grass → the photo's grass).
+const MAX_TINT_MATCH = 55;
+const MIN_TILE_GAP = 18;
+
+/**
+ * Recolors a hand-made design with the photo's own palette: each design color is paired with its closest
+ * photo color and shifted toward it. Tile colors must stay tellable-apart, so the shift backs off until every
+ * pair is at least as distinct as before (or MIN_TILE_GAP apart), including the frame/outline colors.
+ */
+export function tintArtWithPhoto(art: ArtFile, swatches: PhotoSwatch[]): TintResult {
+  const photo = swatches
+    .filter((swatch) => swatch.share >= 0.02)
+    .map((swatch) => ({ rgb: hexToRgb(swatch.hex), lab: rgbToLab(hexToRgb(swatch.hex)) }));
+  const keys = Object.keys(art.legend);
+  const design = keys.map((key) => ({ key, rgb: hexToRgb(art.legend[key]), lab: rgbToLab(hexToRgb(art.legend[key])) }));
+  if (photo.length === 0) return { art, matched: 0 };
+
+  const pairs: { d: number; i: number; j: number }[] = [];
+  design.forEach((color, i) =>
+    photo.forEach((swatch, j) => {
+      const d = distance(color.lab, swatch.lab);
+      if (d <= MAX_TINT_MATCH) pairs.push({ d, i, j });
+    }),
+  );
+  pairs.sort((a, b) => a.d - b.d);
+  const partner = new Map<number, number>();
+  const usedPhoto = new Set<number>();
+  for (const { i, j } of pairs) {
+    if (partner.has(i) || usedPhoto.has(j)) continue;
+    partner.set(i, j);
+    usedPhoto.add(j);
+  }
+  if (partner.size === 0) return { art, matched: 0 };
+
+  const reserved = [FRAME_COLOR, CONTOUR_COLOR].map((hex) => rgbToLab(hexToRgb(hex)));
+  for (const strength of [0.75, 0.55, 0.35]) {
+    const colors = design.map((color, i) => {
+      const j = partner.get(i);
+      if (j === undefined) return color.rgb;
+      const target = photo[j].rgb;
+      return color.rgb.map((v, k) => v + (target[k] - v) * strength) as Rgb;
+    });
+    const labs = colors.map(rgbToLab);
+    const keepsApart = (a: Lab, b: Lab, before: number) => distance(a, b) >= Math.min(MIN_TILE_GAP, before * 0.9);
+    const distinct = labs.every(
+      (lab, a) =>
+        labs.every((other, b) => b <= a || keepsApart(lab, other, distance(design[a].lab, design[b].lab))) &&
+        reserved.every((other) => keepsApart(lab, other, distance(design[a].lab, other))),
+    );
+    if (distinct) {
+      const legend: Record<string, string> = {};
+      design.forEach((color, i) => (legend[color.key] = rgbToHex(colors[i])));
+      return { art: { rows: art.rows, legend }, matched: partner.size };
+    }
+  }
+  return { art, matched: 0 };
+}
+
+export interface InspiredArt extends TintResult {
+  designId: string;
+}
+
+/** The board a photo inspires: a hand-made design (chosen or suggested), colored with the photo's palette. */
+export function inspiredArt(designId: string, size: number, swatches: PhotoSwatch[], usePhotoColors: boolean): InspiredArt {
+  const base = inspirationArt(designId, size);
+  if (!usePhotoColors) return { art: base, matched: 0, designId };
+  return { ...tintArtWithPhoto(base, swatches), designId };
 }
 
 export function creditLine(credit: string): string {

@@ -10,9 +10,6 @@ let noiseBuffer: AudioBuffer | null = null;
 let activeSettings: Settings = { sound: true, vibration: true };
 let unlockInstalled = false;
 
-// Major pentatonic scale: C4, D4, E4, G4, A4, C5, D5, E5, G5, A5
-const PENTATONIC_HZ = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25, 783.99, 880.0] as const;
-
 let lastPluckWallMs = 0;
 let internalPluckCombo = 0;
 let lastChugWallMs = 0;
@@ -195,52 +192,64 @@ function scheduleNoise(
  * ========================================================================== */
 
 /**
- * Crisp, warm, relaxing major-pentatonic pluck (kalimba/harp dewdrop) on tile pickup.
- * Steps smoothly up a 10-note major pentatonic scale during active chains and resets after 1.2s idle.
+ * Soft, warm, muted wooden "pop" / subtle bubble-wrap tap on tile pickup.
+ * Low volume (~0.075 gain), ultra-short 40ms exponential decay, warm low-mid frequency
+ * (320 Hz -> 460 Hz) with only a subtle capped +15 Hz step drift and a strict 55ms cooldown
+ * so simultaneous bee harvests never stack, clip, or ring shrilly.
  */
 export function playTilePluck(comboIndex?: number, settings?: Settings): void {
   if (!canPlay(settings)) return;
   const nowMs = performance.now();
-  // Gentle throttle keeps rapid bee streams airy and rhythmic without overlapping muddiness.
-  if (nowMs - lastPluckWallMs < 62) return;
+  // Strict 55ms minimum cooldown between triggers so simultaneous harvests never stack or clip.
+  if (nowMs - lastPluckWallMs < 55) return;
 
-  if (nowMs - lastPluckWallMs > 1200) {
+  if (nowMs - lastPluckWallMs > 900) {
     internalPluckCombo = 0;
   }
   const effectiveCombo =
     comboIndex !== undefined && Number.isFinite(comboIndex)
       ? Math.max(0, Math.floor(comboIndex))
       : internalPluckCombo;
-  internalPluckCombo = (effectiveCombo + 1) % PENTATONIC_HZ.length;
+  // Cap subtle pitch drift softly (+15 Hz steps, max 4 steps = +60 Hz) so chains sound tactile, never shrill.
+  const driftSteps = Math.min(4, effectiveCombo);
+  internalPluckCombo = Math.min(4, effectiveCombo + 1);
   lastPluckWallMs = nowMs;
 
   const ctx = getContext();
   if (!ctx) return;
 
-  // Step gracefully across C5..A6 major pentatonic for a soothing, hypnotic melody.
-  const baseFreq = PENTATONIC_HZ[effectiveCombo % PENTATONIC_HZ.length] * 1.5;
+  const driftHz = driftSteps * 15;
+  const startFreq = 320 + driftHz * 0.5;
+  const endFreq = 460 + driftHz * 0.5;
 
-  // Warm kalimba/marimba sine fundamental with a tiny upward pitch bloom
+  // Warm muted bubble/wooden pop fundamental — low-passed with zero high harmonics
   scheduleTone(ctx, {
-    freq: baseFreq * 0.96,
-    endFreq: baseFreq,
+    freq: startFreq,
+    endFreq,
     start: 0,
-    duration: 0.115,
-    volume: 0.095,
+    duration: 0.04,
+    volume: 0.075,
     type: 'sine',
-    attack: 0.005,
+    attack: 0.003,
+    filterType: 'lowpass',
+    filterFreq: 760,
+    filterEndFreq: 480,
+    filterQ: 0.7,
   });
 
-  // Soft low-passed octave harmonic for cozy acoustic warmth (never harsh or metallic)
+  // Subtle muted wood-body resonance tap (ultra-low volume, 22ms, low-mid only)
   scheduleTone(ctx, {
-    freq: baseFreq * 2,
-    start: 0.002,
-    duration: 0.068,
-    volume: 0.024,
+    freq: 210 + driftHz * 0.25,
+    endFreq: 165,
+    start: 0,
+    duration: 0.022,
+    volume: 0.018,
     type: 'triangle',
-    attack: 0.004,
-    filterFreq: 2400,
-    filterEndFreq: 1300,
+    attack: 0.002,
+    filterType: 'lowpass',
+    filterFreq: 420,
+    filterEndFreq: 280,
+    filterQ: 0.65,
   });
 }
 

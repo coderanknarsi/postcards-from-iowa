@@ -1,1 +1,1 @@
-import '../src/admin/main';
+import '../src/site/main';

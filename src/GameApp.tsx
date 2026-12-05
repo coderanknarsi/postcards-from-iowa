@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import {
@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import {
   activeLevel,
+  canHarvestColor,
   canPickUpSlot,
   CHAPTERS,
   createGame,
@@ -37,8 +38,10 @@ import {
   levelHasDualBarns,
   LEVELS,
   MAX_SLOTS,
+  remainingPollen,
   REVIVE_COIN_COST,
   scoreLevelClear,
+  supplyBundleSize,
   totalRemainingTiles,
   type Level,
   type ScoreBreakdown,
@@ -67,24 +70,46 @@ import {
   trackLevelCompleted,
   trackLevelFailed,
   trackLevelStarted,
+  trackShowdownCompleted,
+  trackShowdownStarted,
+  type TrackedLevelMode,
 } from './analytics';
 import { checkSupporterPass, initBilling, onSupporterPassChange } from './billing';
 import { PopCan, PopCanRewardPill } from './PopCan';
-import { OfficialRulesModal } from './RanksTab';
+import { OfficialRulesModal, type RanksSubTab } from './RanksTab';
 import { buildReplayProof } from './replayProof';
+import { CountyIntro } from './CountyIntro';
+import {
+  didPlayerWinShowdown,
+  formatShowdownTime,
+  ghostRunResult,
+  matchShowdownDuel,
+  SHOWDOWN_STREAK_LADDER,
+  syncShowdownResultToCloud,
+  type ActiveShowdownMatch,
+  type ShowdownRunResult,
+} from './showdown';
 import { submissionService } from './submissions';
 import { rankForPopCans } from './xp';
 import {
   activeInviteCode,
+  addShowdownTickets,
   applyNeighborInviteCode,
+  buyShowdownTicketWithCoins,
+  canStartShowdown,
   chapterOf,
   claimNextDailyReward,
   clearProgress,
   currentDailyRewardStep,
   DAILY_REWARD_TIERS,
   markDailyRewardsAutoShown,
+  MAX_SHOWDOWN_TICKETS,
   reconcileInviterReferrals,
   recordNextStateVote,
+  recordShowdownOutcome,
+  settleShowdown,
+  SHOWDOWN_TICKET_COIN_COST,
+  spendShowdownTicket,
   countiesCompleted,
   COUNTY_BONUS_COINS,
   COUNTY_BONUS_DIESEL,
@@ -129,6 +154,7 @@ import {
   type LeaderboardProfile,
   type Progress,
   type Settings,
+  type ShowdownOutcomeSummary,
   type XpGrantSummary,
 } from './progress';
 import { sfx } from './sfx';
@@ -287,7 +313,7 @@ function TestInterstitialAd({
           <span className="test-ad-count">Close available in {left}s…</span>
         ) : (
           <button className="chunky chunky-green" onClick={() => onDone('shown')}>
-            Return Home
+            Continue
           </button>
         )}
       </div>
@@ -354,6 +380,7 @@ function HudStopwatch({
   elapsedMsRef,
   tickStartRef,
   isDaily,
+  isShowdown = false,
   isCleanRun,
   bestCleanMs,
 }: {
@@ -364,6 +391,7 @@ function HudStopwatch({
   elapsedMsRef: { current: number };
   tickStartRef: { current: number | null };
   isDaily: boolean;
+  isShowdown?: boolean;
   isCleanRun: boolean;
   bestCleanMs?: number;
 }) {
@@ -394,20 +422,23 @@ function HudStopwatch({
   }, [clockStarted, running, isDaily, attempt, elapsedMsRef, tickStartRef]);
 
   const formatted = formatStopwatchMs(clockStarted ? displayMs : 0, isDaily);
+  const showCleanTag = isDaily && !isShowdown;
 
   return (
     <>
       <span
-        className={`hud-timer ${isDaily ? 'is-daily' : ''} ${clockStarted && running ? 'is-running' : ''} ${pausedByOverlay ? 'is-paused' : ''} ${isDaily && !isCleanRun ? 'is-boosted' : ''}`}
+        className={`hud-timer ${isDaily ? 'is-daily' : ''} ${clockStarted && running ? 'is-running' : ''} ${pausedByOverlay ? 'is-paused' : ''} ${showCleanTag && !isCleanRun ? 'is-boosted' : ''}`}
         aria-label={
-          isDaily
-            ? `Daily Puzzle timer ${formatted}, ${isCleanRun ? '3-star clean tiebreaker active' : '2-star run, not timed for tiebreaker'}`
-            : `Elapsed time ${formatted}`
+          isShowdown
+            ? `Duel time ${formatted}`
+            : isDaily
+              ? `Daily Puzzle timer ${formatted}, ${isCleanRun ? '3-star clean tiebreaker active' : '2-star run, not timed for tiebreaker'}`
+              : `Elapsed time ${formatted}`
         }
       >
         <Timer size={11} />
         <span>{formatted}</span>
-        {isDaily && (
+        {showCleanTag && (
           <span className={`hud-timer-clean-tag ${isCleanRun ? 'is-clean' : 'is-unclean'}`}>
             {isCleanRun ? '3★' : '2★'}
           </span>
@@ -708,6 +739,7 @@ function App() {
   const [reward, setReward] = useState(0);
   const [winSummary, setWinSummary] = useState<WinSummary | null>(null);
   const [homeHarvest, setHomeHarvest] = useState<HomeHarvestDrop | null>(null);
+  const pendingHarvestRef = useRef<HomeHarvestDrop | null>(null);
 
   useEffect(() => {
     if (screen === 'game' && homeHarvest !== null) {
@@ -749,6 +781,16 @@ function App() {
   const [supporterPromptOpen, setSupporterPromptOpen] = useState(false);
   const [dailyClaiming, setDailyClaiming] = useState(false);
   const [lastDailyBooster, setLastDailyBooster] = useState<BoosterId | null>(null);
+  const [activeShowdown, setActiveShowdown] = useState<ActiveShowdownMatch | null>(null);
+  const [showdownMatching, setShowdownMatching] = useState(false);
+  const [showdownResult, setShowdownResult] = useState<{
+    match: ActiveShowdownMatch;
+    playerResult: ShowdownRunResult;
+    outcome: ShowdownOutcomeSummary;
+    forfeited?: boolean;
+  } | null>(null);
+  const [openRanksSignal, setOpenRanksSignal] = useState<{ subTab: RanksSubTab; nonce: number } | null>(null);
+  const showdownSettledAttemptRef = useRef(-1);
   const activeElapsedMsRef = useRef(0);
   const activeClockTickRef = useRef<number | null>(null);
   const failedTrackedAttemptRef = useRef(-1);
@@ -760,13 +802,15 @@ function App() {
   const homeBackRef = useRef<(() => boolean) | null>(null);
   const backHandlerRef = useRef<() => void>(() => undefined);
   const level = useMemo(() => activeLevel(game), [game.levelId, game.customLevel]);
-  // Custom levels (Daily Puzzle, Neighbors' Postcards) are outside the campaign's booster unlock order.
+  // Custom levels (Daily Puzzle, Neighbors' Postcards, Iowa Showdown) are outside the campaign's booster unlock order.
   const isCustom = Boolean(game.customLevel);
+  const isShowdown = Boolean(activeShowdown && game.customLevel?.key.startsWith('showdown-'));
+  const cacheLocked = Boolean(level.campaignLayout?.pollination?.cache) && remainingPollen(game.board) > 0;
   const todayKey = todayDateKey();
   const isFeatured = Boolean(game.customLevel?.key.startsWith('featured-'));
   // A featured puzzle from an earlier day, replayed from the Neighbors' Postcards album (free, no coins).
   const isAlbum = isFeatured && game.customLevel?.key !== featuredKey(todayKey);
-  const isDaily = isCustom && !isAlbum;
+  const isDaily = isCustom && !isAlbum && !isShowdown;
   const activeFeaturedDay = isFeatured ? game.customLevel?.key.replace(/^featured-/, '') ?? '' : todayKey;
   const activeFeaturedItem = isFeatured ? featured.find((f) => f.day === activeFeaturedDay) ?? null : null;
   const isSponsoredPuzzle = Boolean(
@@ -790,6 +834,9 @@ function App() {
   const slotsFull = game.slots.length >= game.slotCapacity;
   const tierClass = level.difficulty.tier.toLowerCase().replace(' ', '-');
   const [introLevel, setIntroLevel] = useState<number | null>(null);
+  const [countyIntroLevel, setCountyIntroLevel] = useState<number | null>(null);
+  const lastCountyIntroRef = useRef<number | null>(null);
+  const countyIntroActive = countyIntroLevel !== null && countyIntroLevel === level.id && !isCustom;
   // Anything covering the board (pause menu, feature card, an ad) freezes the level.
   const showHiddenBoxIntro =
     screen === 'game' &&
@@ -817,21 +864,25 @@ function App() {
     screen === 'game' && !isCustom
       ? BOOSTERS.find((booster) => level.id >= booster.unlockLevel && !progress.seenFeatures.includes(`booster-${booster.id}`)) ?? null
       : null;
-  const activeFeatureIntro = boosterIntro
+  const activeFeatureIntro = isShowdown
     ? null
-    : showHiddenBoxIntro
-      ? 'hidden-box'
-      : showLockedIntro
-        ? 'locked-crate'
-        : showHitchedIntro
-          ? 'hitched-box'
-          : showDualBarnsIntro
-            ? 'dual-barns'
-            : showHiddenTileIntro
-              ? 'hidden-tile'
-              : null;
+    : boosterIntro
+      ? null
+      : showHiddenBoxIntro
+        ? 'hidden-box'
+        : showLockedIntro
+          ? 'locked-crate'
+          : showHitchedIntro
+            ? 'hitched-box'
+            : showDualBarnsIntro
+              ? 'dual-barns'
+              : showHiddenTileIntro
+                ? 'hidden-tile'
+                : null;
   const frozen =
     paused ||
+    countyIntroActive ||
+    showdownResult !== null ||
     adRequest !== null ||
     interstitialRequest !== null ||
     postLevelAdPrep ||
@@ -987,15 +1038,17 @@ function App() {
   }, []);
 
   activeAttemptRef.current = screen === 'game' ? attempt : -1;
-  const victoryReady = complete && clearedAdHandledAttempt === attempt;
+  const victoryReady = complete && !isShowdown && clearedAdHandledAttempt === attempt;
   const startedAttemptRef = useRef(-1);
-  const currentMode: 'campaign' | 'daily' | 'album' | 'custom' = isAlbum
-    ? 'album'
-    : isDaily
-      ? 'daily'
-      : isCustom
-        ? 'custom'
-        : 'campaign';
+  const currentMode: TrackedLevelMode = isShowdown
+    ? 'showdown'
+    : isAlbum
+      ? 'album'
+      : isDaily
+        ? 'daily'
+        : isCustom
+          ? 'custom'
+          : 'campaign';
 
   useEffect(() => {
     if (screen !== 'game' || startedAttemptRef.current === attempt) return;
@@ -1032,22 +1085,40 @@ function App() {
 
   const freshStart = game.undoStack.length === 0 && game.slots.length === 0 && game.collectors.length === 0;
   useEffect(() => {
-    if (!freshStart || level.difficulty.tier === 'Easy') return undefined;
+    // Campaign levels open with the county map intro instead; Daily and other custom boards keep the tier sweep.
+    if (isShowdown || !isCustom || !freshStart || level.difficulty.tier === 'Easy') return undefined;
     setIntroLevel(level.id);
     const timer = window.setTimeout(() => setIntroLevel(null), 1700);
     return () => {
       window.clearTimeout(timer);
       setIntroLevel(null);
     };
-  }, [level, freshStart]);
+  }, [level, freshStart, isShowdown, isCustom]);
+
+  useEffect(() => {
+    if (screen !== 'game') {
+      lastCountyIntroRef.current = null;
+      setCountyIntroLevel(null);
+      return;
+    }
+    // Show the county intro when a campaign level is entered, but not on an immediate retry of the same level.
+    // Wait for any Roadside Postcard to be dismissed so the intro plays right before the board.
+    if (isCustom || !freshStart || roadsideSnapshot || lastCountyIntroRef.current === level.id) return;
+    lastCountyIntroRef.current = level.id;
+    setCountyIntroLevel(level.id);
+  }, [screen, level, freshStart, isCustom, roadsideSnapshot]);
+  const dismissCountyIntro = useCallback(() => setCountyIntroLevel(null), []);
 
   const flashToast = (message: string) => {
     setToastMsg(message);
     window.setTimeout(() => setToastMsg((current) => (current === message ? null : current)), 1900);
   };
 
-  const restart = (levelId = game.levelId, customLevel?: Level) => {
+  const restart = (levelId = game.levelId, customLevel?: Level, showdownMatch: ActiveShowdownMatch | null = null) => {
     setHomeHarvest(null);
+    pendingHarvestRef.current = null;
+    setActiveShowdown(showdownMatch);
+    setShowdownResult(null);
     setArmed(null);
     setBoosterOffer(null);
     setSpeedOfferOpen(false);
@@ -1064,7 +1135,7 @@ function App() {
     setWinSummary(null);
     setDismissedPostcard(false);
     setPaused(false);
-    setSpeed((current) => (current === 2 && progress.speedBoostMs > 0 ? 2 : 1));
+    setSpeed((current) => (!showdownMatch && current === 2 && progress.speedBoostMs > 0 ? 2 : 1));
     setAttempt((value) => value + 1);
     dispatch({ type: 'RESTART', levelId, customLevel });
   };
@@ -1097,9 +1168,107 @@ function App() {
     });
   };
 
+  const settleActiveShowdown = (forfeited = false) => {
+    if (!activeShowdown || showdownSettledAttemptRef.current === attempt) return;
+    showdownSettledAttemptRef.current = attempt;
+    if (activeClockTickRef.current !== null && !document.hidden) {
+      activeElapsedMsRef.current += Math.min(2000, Math.max(0, performance.now() - activeClockTickRef.current));
+      activeClockTickRef.current = null;
+    }
+    const devFinished = Boolean(game.devFinished);
+    const rawWallMs = Math.max(600, Math.round(activeElapsedMsRef.current || game.elapsedSeconds * 1000));
+    const activeWallMs = devFinished
+      ? Math.max(11_000, Math.round(activeShowdown.opponent.elapsedMs * 0.8))
+      : rawWallMs;
+    const clearedDuel = !forfeited && complete;
+    const totalTiles = activeShowdown.board.totalTiles;
+    const playerResult: ShowdownRunResult = {
+      cleared: clearedDuel,
+      tilesCleared: clearedDuel ? totalTiles : Math.max(0, totalTiles - remaining),
+      totalTiles,
+      elapsedMs: activeWallMs,
+    };
+    const opponentResult = ghostRunResult(activeShowdown.board, activeShowdown.opponent);
+    const won = !forfeited && didPlayerWinShowdown(playerResult, opponentResult);
+    const proof = buildReplayProof(game);
+    let settledProgress: Progress = progressRef.current;
+    let outcome: ShowdownOutcomeSummary | null = null;
+    updateProgress((current) => {
+      const res = recordShowdownOutcome(current, {
+        won,
+        boardSeed: activeShowdown.board.boardSeed,
+        duelRef: activeShowdown.duelId,
+        proof,
+        devFinished,
+      });
+      settledProgress = res.progress;
+      outcome = res.summary;
+      return res.progress;
+    });
+    const finalOutcome =
+      outcome ??
+      recordShowdownOutcome(progressRef.current, {
+        won,
+        boardSeed: activeShowdown.board.boardSeed,
+        duelRef: activeShowdown.duelId,
+        proof,
+        devFinished: true,
+      }).summary;
+
+    const audioSettings = progressRef.current.settings;
+    if (won) {
+      sfx.playVictoryFanfare(audioSettings);
+      if (finalOutcome.coinsGained > 0) {
+        window.setTimeout(() => sfx.playCoinCascade(finalOutcome.coinsGained, audioSettings), 240);
+      }
+      if (finalOutcome.popCansRaw > 0) {
+        window.setTimeout(() => sfx.playPopCanBank(finalOutcome.popCansRaw, audioSettings), 480);
+      }
+      if (finalOutcome.completedFullLadder || finalOutcome.boosterGranted || finalOutcome.honeyJarsGained > 0) {
+        window.setTimeout(() => sfx.playMilestonePop(audioSettings), 640);
+      }
+    } else {
+      sfx.fail(audioSettings);
+    }
+
+    if (!devFinished) {
+      trackShowdownCompleted({
+        result: won ? 'win' : 'loss',
+        cleared: clearedDuel,
+        elapsed_ms: activeWallMs,
+        opponent_elapsed_ms: opponentResult.elapsedMs,
+        new_streak: finalOutcome.newStreak,
+      });
+      void syncShowdownResultToCloud({
+        progress: settledProgress,
+        boardSeed: activeShowdown.board.boardSeed,
+        elapsedMs: activeWallMs,
+        recordRun: clearedDuel,
+      });
+      if (finalOutcome.popCansCounted > 0 && settledProgress.leaderboardProfile) {
+        void leaderboardService().syncPendingXp(settledProgress).catch(() => undefined);
+      }
+    }
+
+    setPaused(false);
+    setShowdownResult({
+      match: activeShowdown,
+      playerResult,
+      outcome: finalOutcome,
+      forfeited,
+    });
+  };
+
+  useEffect(() => {
+    if (!isShowdown || screen !== 'game') return;
+    if (complete || gameOver) {
+      settleActiveShowdown(false);
+    }
+  }, [isShowdown, screen, complete, gameOver, attempt]);
+
   // Each win pays coins once per attempt, records 3★/2★ stars, adds the postcard, and unlocks the next level.
   useEffect(() => {
-    if (!complete || screen !== 'game' || rewardedAttempt.current === attempt) return;
+    if (!complete || isShowdown || screen !== 'game' || rewardedAttempt.current === attempt) return;
     rewardedAttempt.current = attempt;
     if (activeClockTickRef.current !== null && !document.hidden) {
       activeElapsedMsRef.current += Math.min(2000, Math.max(0, performance.now() - activeClockTickRef.current));
@@ -1297,7 +1466,7 @@ function App() {
     }
 
     const currentAttempt = attempt;
-    const returnHomeWithHarvest = () => {
+    const showVictoryCard = () => {
       if (activeAttemptRef.current !== currentAttempt) return;
       setClearedAdHandledAttempt(currentAttempt);
       setPostLevelAdPrep(false);
@@ -1314,7 +1483,8 @@ function App() {
             : unlockedPostcardLevel
               ? 'Postcard Unlocked!'
               : `Level ${level.id} Clear!`;
-      setHomeHarvest({
+      // Show the victory / postcard card first; the coin and Pop Can fly-in plays when the player heads home.
+      pendingHarvestRef.current = {
         id: currentAttempt + 1,
         levelTitle,
         stars: breakdown.stars === 2 ? 2 : 3,
@@ -1329,13 +1499,14 @@ function App() {
         bonusBooster: earnedBonusBooster,
         unlockedPostcardLevel,
         milestone: hasMilestoneForAudio,
-      });
-      setScreen('home');
+      };
+      setDismissedPostcard(false);
+      if (level.postcard) sfx.celebrate(progress.settings);
     };
 
     sfx.playVictoryFanfare(progress.settings);
     if (!dueForInterstitial) {
-      returnHomeWithHarvest();
+      showVictoryCard();
       return;
     }
 
@@ -1353,7 +1524,7 @@ function App() {
         console.error('Post-level interstitial failed', error);
         if (activeAttemptRef.current !== currentAttempt) return;
         flashToast('Ad could not open. Your harvest is saved!');
-        returnHomeWithHarvest();
+        showVictoryCard();
         return;
       }
       if (activeAttemptRef.current !== currentAttempt) return;
@@ -1363,12 +1534,12 @@ function App() {
       if (adOutcome === 'unavailable') {
         flashToast('Ad unavailable. Your harvest is saved!');
       }
-      returnHomeWithHarvest();
+      showVictoryCard();
     })();
   }, [complete, attempt, screen, isCustom, isDaily, isAlbum, isFeatured, currentMode, level, game.levelId, game.elapsedSeconds, progress, usedBooster, usedRescue]);
 
   useEffect(() => {
-    if (gameOver && screen === 'game') {
+    if (gameOver && !isShowdown && screen === 'game') {
       setFailStep('rescue');
       setPeekingBoard(false);
       sfx.fail(progress.settings);
@@ -1381,9 +1552,9 @@ function App() {
         });
       }
     }
-  }, [gameOver, screen, attempt, progress.settings, level.key, currentMode, remaining]);
+  }, [gameOver, isShowdown, screen, attempt, progress.settings, level.key, currentMode, remaining]);
 
-  const boosterUnlocked = (booster: BoosterDef) => isCustom || level.id >= booster.unlockLevel;
+  const boosterUnlocked = (booster: BoosterDef) => !isShowdown && (isCustom || level.id >= booster.unlockLevel);
   const visibleRows = 3;
   const hasPitchableSlot = game.slots.some((slot) => canPickUpSlot(game, slot.boxIndex));
 
@@ -1394,7 +1565,7 @@ function App() {
   };
 
   const tapBooster = (booster: BoosterDef) => {
-    if (!boosterUnlocked(booster) || complete || gameOver) return;
+    if (isShowdown || !boosterUnlocked(booster) || complete || gameOver) return;
     sfx.tap(progress.settings);
     if (armed === booster.id) {
       setArmed(null);
@@ -1430,14 +1601,16 @@ function App() {
       spendBooster('pickUp');
       setArmed(null);
     } else if (armed === 'combine') {
-      dispatch({ type: 'CLEAR_COLOR', colorId });
-      spendBooster('combine');
-      setArmed(null);
+      applyTrayCombine(colorId);
     }
   };
 
   const applyTrayCombine = (colorId: number) => {
     if (armed !== 'combine') return;
+    if (!canHarvestColor(game.board, colorId)) {
+      flashToast('Collect the marked flowers to unseal this color before harvesting it.');
+      return;
+    }
     dispatch({ type: 'CLEAR_COLOR', colorId });
     spendBooster('combine');
     setArmed(null);
@@ -1554,7 +1727,93 @@ function App() {
     setPaused(false);
     setPostLevelAdPrep(false);
     setRoadsideSnapshot(null);
+    setActiveShowdown(null);
+    setShowdownResult(null);
+    if (pendingHarvestRef.current) {
+      setHomeHarvest(pendingHarvestRef.current);
+      pendingHarvestRef.current = null;
+    }
     setScreen('home');
+  };
+
+  const backToShowdownTab = () => {
+    sfx.playUiPop(progress.settings);
+    sfx.playTransitionWhoosh(progress.settings);
+    setPaused(false);
+    setPostLevelAdPrep(false);
+    setRoadsideSnapshot(null);
+    setActiveShowdown(null);
+    setShowdownResult(null);
+    setOpenRanksSignal((prev) => ({ subTab: 'showdown', nonce: (prev?.nonce ?? 0) + 1 }));
+    setScreen('home');
+  };
+
+  const startShowdownDuel = async () => {
+    if (showdownMatching) return;
+    const now = Date.now();
+    if (!canStartShowdown(progressRef.current, now)) {
+      flashToast('Out of Showdown Tickets — watch an ad or spend 40 Coins!');
+      return;
+    }
+    setShowdownMatching(true);
+    try {
+      const match = await matchShowdownDuel(progressRef.current, now);
+      let spentOk = false;
+      updateProgress((current) => {
+        const nowTick = Date.now();
+        if (!canStartShowdown(current, nowTick)) {
+          spentOk = false;
+          return current;
+        }
+        spentOk = true;
+        return spendShowdownTicket(current, nowTick);
+      });
+      if (!spentOk) {
+        flashToast('Out of Showdown Tickets — watch an ad or spend 40 Coins!');
+        return;
+      }
+      trackShowdownStarted({
+        board_seed: match.board.boardSeed,
+        current_streak: match.startedStreak,
+        is_fallback_ghost: match.opponent.isFallbackGhost,
+      });
+      sfx.playUiPop(progressRef.current.settings);
+      sfx.playTransitionWhoosh(progressRef.current.settings);
+      restart(match.board.level.id, match.board.level, match);
+      setScreen('game');
+    } finally {
+      setShowdownMatching(false);
+    }
+  };
+
+  const watchAdForShowdownTicket = async (): Promise<boolean> => {
+    const res = await showRewarded('showdown-ticket');
+    if (res !== 'rewarded') {
+      if (res === 'unavailable') {
+        flashToast('Video ad unavailable right now — try again in a moment.');
+      }
+      return false;
+    }
+    updateProgress((current) => addShowdownTickets(current, 1));
+    sfx.win(progressRef.current.settings);
+    flashToast('+1 Showdown Ticket added!');
+    return true;
+  };
+
+  const buyCoinShowdownTicket = (): boolean => {
+    let bought = false;
+    updateProgress((current) => {
+      const res = buyShowdownTicketWithCoins(current);
+      bought = res.ok;
+      return res.progress;
+    });
+    if (bought) {
+      sfx.win(progressRef.current.settings);
+      flashToast('+1 Showdown Ticket added!');
+    } else {
+      flashToast(`Need ${SHOWDOWN_TICKET_COIN_COST} Coins for +1 Ticket!`);
+    }
+    return bought;
   };
 
   // Quitting a road-trip level after the first move also burns a can, so ask first.
@@ -1648,6 +1907,10 @@ function App() {
       goHome();
       return;
     }
+    if (showdownResult) {
+      backToShowdownTab();
+      return;
+    }
     if (complete) {
       goHome();
       return;
@@ -1695,21 +1958,25 @@ function App() {
     }
     const targetLevelId = upcomingLevel ?? LEVELS[0].id;
     if (!ensureDiesel()) return;
+    if (tryRoadsideSnapshot(level.id, targetLevelId)) return;
+    sfx.playTransitionWhoosh(progress.settings);
+    restart(targetLevelId);
+  };
+
+  /** Shows a neighbor's Roadside Postcard before `targetLevelId` when one is due; returns true if shown. */
+  const tryRoadsideSnapshot = (clearedLevelId: number, targetLevelId: number): boolean => {
+    if (roadsideSnapshot) return false;
     const hasUnseenRoadside = communityPhotos.some(
       (item) => item.showBetweenLevels && !progress.seenRoadsidePhotos.includes(item.id),
     );
-    if (!roadsideSnapshot && shouldShowRoadsideSnapshot(progress, level.id, hasUnseenRoadside)) {
-      const targetCounty = nextChapter ? nextChapter.county : chapter.county;
-      const match = pickRoadsideSnapshot(communityPhotos, targetCounty, progress.seenRoadsidePhotos);
-      if (match) {
-        sfx.playMilestonePop(progress.settings);
-        setRoadsideSnapshot({ match, nextLevelId: targetLevelId });
-        updateProgress((current) => markRoadsideSnapshotShown(current, match.photo.id));
-        return;
-      }
-    }
-    sfx.playTransitionWhoosh(progress.settings);
-    restart(targetLevelId);
+    if (!shouldShowRoadsideSnapshot(progress, clearedLevelId, hasUnseenRoadside)) return false;
+    const targetCounty = chapterOf(targetLevelId)?.county ?? null;
+    const match = pickRoadsideSnapshot(communityPhotos, targetCounty, progress.seenRoadsidePhotos);
+    if (!match) return false;
+    sfx.playMilestonePop(progress.settings);
+    setRoadsideSnapshot({ match, nextLevelId: targetLevelId });
+    updateProgress((current) => markRoadsideSnapshotShown(current, match.photo.id));
+    return true;
   };
 
   const continueFromRoadside = () => {
@@ -1725,8 +1992,14 @@ function App() {
   const play = () => {
     sfx.playUiPop(progress.settings);
     if (!ensureDiesel()) return;
+    const targetLevelId = currentLevelId(progress);
+    const previousLevelId = targetLevelId - 1;
+    if (progress.cleared.includes(previousLevelId) && tryRoadsideSnapshot(previousLevelId, targetLevelId)) {
+      setScreen('game');
+      return;
+    }
     sfx.playTransitionWhoosh(progress.settings);
-    restart(currentLevelId(progress));
+    restart(targetLevelId);
     setScreen('game');
   };
 
@@ -1878,6 +2151,7 @@ function App() {
 
   // Timed 2x Speed Boost: toggles on/off (pausing the clock) while time remains; opens Speed Up modal when 0:00.
   const toggleSpeed = () => {
+    if (isShowdown) return;
     sfx.tap(progress.settings);
     if (progress.speedBoostMs <= 0) {
       setSpeed(1);
@@ -2167,6 +2441,13 @@ function App() {
             lastDailyBooster={lastDailyBooster}
             onClaimDailyReward={() => void claimDailyReward()}
             onDailyRewardsShown={handleDailyRewardsShown}
+            openRanksSignal={openRanksSignal}
+            onStartShowdown={() => void startShowdownDuel()}
+            showdownMatching={showdownMatching}
+            onWatchAdShowdownTicket={() => void watchAdForShowdownTicket()}
+            onBuyCoinShowdownTicket={() => {
+              buyCoinShowdownTicket();
+            }}
             backActionRef={homeBackRef}
           />
           {toastMsg && (
@@ -2197,19 +2478,27 @@ function App() {
           </button>
           <div className="hud-title">
             <h1>
-              {isSponsoredPuzzle
-                ? 'Sponsored Puzzle'
-                : isAlbum
-                  ? "Neighbor's Postcard"
-                  : isDaily
-                    ? 'Daily Puzzle'
-                    : `Level ${game.levelId}`}
+              {isShowdown
+                ? 'Iowa Showdown'
+                : isSponsoredPuzzle
+                  ? 'Sponsored Puzzle'
+                  : isAlbum
+                    ? "Neighbor's Postcard"
+                    : isDaily
+                      ? 'Daily Puzzle'
+                      : `Level ${game.levelId}`}
             </h1>
             <div className="hud-meta">
               <span className={`tier-badge tier-${tierClass}`}>{level.difficulty.tier}</span>
               <span className="hud-county">
                 <MapPin size={11} />{' '}
-                {isFeatured ? level.county : isDaily ? todayKey : `${chapter.county} · ${chapterStep}/${chapter.levelIds.length}`}
+                {isShowdown
+                  ? `Duel #${(activeShowdown?.board.duelIndex ?? 0) + 1} · ${level.county}`
+                  : isFeatured
+                    ? level.county
+                    : isDaily
+                      ? todayKey
+                      : `${chapter.county} · ${chapterStep}/${chapter.levelIds.length}`}
               </span>
               <span className="hud-stats-pair">
                 <span className="hud-tiles" aria-label={`${remaining} tiles remaining`}>
@@ -2222,7 +2511,8 @@ function App() {
                   pausedByOverlay={game.clockStarted && frozen && !complete && !gameOver}
                   elapsedMsRef={activeElapsedMsRef}
                   tickStartRef={activeClockTickRef}
-                  isDaily={isDaily}
+                  isDaily={isDaily || isShowdown}
+                  isShowdown={isShowdown}
                   isCleanRun={!usedBooster && !usedRescue}
                   bestCleanMs={isDaily ? progress.bestCleanDailyMs[todayKey] : undefined}
                 />
@@ -2230,35 +2520,63 @@ function App() {
             </div>
           </div>
           <div className="speed-box">
-            <button
-              className={`hud-speed ${speed === 2 ? 'is-fast' : ''} ${progress.speedBoostMs <= 0 ? 'is-empty' : ''}`}
-              onClick={toggleSpeed}
-              aria-label={
-                progress.speedBoostMs <= 0
-                  ? '2x Speed Boost out of time. Tap to get more 2x time.'
-                  : speed === 2
-                    ? `2x Speed active, ${formatCountdown(progress.speedBoostMs)} remaining. Tap to pause 2x speed.`
-                    : `2x Speed paused, ${formatCountdown(progress.speedBoostMs)} remaining. Tap to turn on 2x speed.`
-              }
-            >
-              <span className="hud-speed-top">
-                <FastForward size={14} fill="currentColor" />
-                <span>2x</span>
+            {isShowdown ? (
+              <span className="hud-fairplay-chip" title="Fair-Play 1v1 Duel: locked at 1x speed">
+                1× FAIR
               </span>
-              <span
-                className={`speed-timer ${
-                  progress.speedBoostMs <= 0 ? 'is-empty' : speed === 2 ? 'is-running' : 'is-paused'
-                }`}
+            ) : (
+              <button
+                className={`hud-speed ${speed === 2 ? 'is-fast' : ''} ${progress.speedBoostMs <= 0 ? 'is-empty' : ''}`}
+                onClick={toggleSpeed}
+                aria-label={
+                  progress.speedBoostMs <= 0
+                    ? '2x Speed Boost out of time. Tap to get more 2x time.'
+                    : speed === 2
+                      ? `2x Speed active, ${formatCountdown(progress.speedBoostMs)} remaining. Tap to pause 2x speed.`
+                      : `2x Speed paused, ${formatCountdown(progress.speedBoostMs)} remaining. Tap to turn on 2x speed.`
+                }
               >
-                {progress.speedBoostMs <= 0
-                  ? '0:00 +'
-                  : speed === 2
-                    ? formatCountdown(progress.speedBoostMs)
-                    : `⏸ ${formatCountdown(progress.speedBoostMs)}`}
-              </span>
-            </button>
+                <span className="hud-speed-top">
+                  <FastForward size={14} fill="currentColor" />
+                  <span>2x</span>
+                </span>
+                <span
+                  className={`speed-timer ${
+                    progress.speedBoostMs <= 0 ? 'is-empty' : speed === 2 ? 'is-running' : 'is-paused'
+                  }`}
+                >
+                  {progress.speedBoostMs <= 0
+                    ? '0:00 +'
+                    : speed === 2
+                      ? formatCountdown(progress.speedBoostMs)
+                      : `⏸ ${formatCountdown(progress.speedBoostMs)}`}
+                </span>
+              </button>
+            )}
           </div>
         </header>
+
+        {isShowdown && activeShowdown && (
+          <div className="showdown-vs-banner" role="region" aria-label="Showdown 1v1 matchup">
+            <div className="showdown-vs-side is-you">
+              <span className="showdown-vs-name">
+                {progress.leaderboardProfile?.handle ?? 'You'}
+              </span>
+              <span className="showdown-vs-meta">
+                🔥 Streak {activeShowdown.startedStreak}/5
+              </span>
+            </div>
+            <span className="showdown-vs-crest" aria-hidden="true">
+              VS
+            </span>
+            <div className="showdown-vs-side is-opp">
+              <span className="showdown-vs-name">{activeShowdown.opponent.handle}</span>
+              <span className="showdown-vs-meta">
+                ⏱️ Time to beat {formatShowdownTime(activeShowdown.opponent.elapsedMs)}
+              </span>
+            </div>
+          </div>
+        )}
 
         <section className="board-zone">
           <GameBoard
@@ -2266,7 +2584,7 @@ function App() {
             showAccessible={showAccessible}
             sprite={sprite}
             hasSupporterPass={progress.hasSupporterPass}
-            speed={speed}
+            speed={isShowdown ? 1 : speed}
             paused={frozen}
             dispatch={dispatch}
           />
@@ -2336,11 +2654,11 @@ function App() {
           {game.columns.map((column, columnIndex) => (
             <div className="tray-column" key={columnIndex}>
               {column.slice(0, visibleRows).map((block, rowIndex) => {
-                const hasPartner =
-                  Boolean(block.linkId) &&
-                  game.columns.some((col) => col.some((item) => item.linkId === block.linkId && item.id !== block.id));
+                const bundleSize = supplyBundleSize(game.columns, block);
+                const hasPartner = bundleSize > 1;
                 const hidden = block.isMystery;
-                const locked = Boolean(block.isLocked);
+                const sealedCache = Boolean(block.pollenCache && cacheLocked);
+                const locked = Boolean(block.isLocked) || sealedCache;
                 // Combine cannot target unrevealed "?" or padlocked crates (spec §3.10).
                 const selectable =
                   armed === 'combine'
@@ -2355,7 +2673,7 @@ function App() {
                     data-link-id={hasPartner ? block.linkId : undefined}
                     data-link-color={hasPartner ? (hidden || locked ? '#b58958' : level.palette[block.colorId]) : undefined}
                     disabled={!selectable && !(rowIndex === 0 && locked && !armed)}
-                    className={`tray-block row-${rowIndex} ${hasPartner ? 'is-hitched' : ''} ${locked ? 'is-locked' : ''}`}
+                    className={`tray-block row-${rowIndex} ${hasPartner ? 'is-hitched' : ''} ${locked ? 'is-locked' : ''} ${block.pollenCache ? 'is-field-cache' : ''}`}
                     onClick={() => {
                       if (armed === 'combine') {
                         if (!hidden && !locked) applyTrayCombine(block.colorId);
@@ -2363,24 +2681,28 @@ function App() {
                       }
                       if (locked) {
                         sfx.fail(progress.settings);
-                        flashToast('Padlocked! Dispatch a block from another column (or Farm Windmill) to pop it open.');
+                        flashToast(sealedCache
+                          ? 'Field Cache: clear the marked flowers to unlock this supply.'
+                          : 'Padlocked! Dispatch a block from another column (or Farm Windmill) to pop it open.');
                         return;
                       }
-                      if (hasPartner && game.slots.length + 2 > game.slotCapacity) {
+                      if (hasPartner && game.slots.length + bundleSize > game.slotCapacity) {
                         sfx.fail(progress.settings);
-                        flashToast('Hitched pair needs 2 open holding slots!');
+                        flashToast(bundleSize === 3 ? 'Barn-Quilt Bundle needs 3 open holding slots!' : 'Hitched pair needs 2 open holding slots!');
                         return;
                       }
                       sfx.pick(progress.settings);
                       dispatch({ type: 'SELECT', column: columnIndex });
                     }}
                     aria-label={
-                      locked
+                      sealedCache
+                        ? 'Field Cache: clear the marked flowers to unlock'
+                        : locked
                         ? 'Padlocked block: play another column or use Farm Windmill to unlock'
                         : hidden
                           ? `Mystery block${selectable ? ', tap to reveal in a slot' : ''}`
                           : selectable
-                            ? `Send ${block.count} collectors${hasPartner ? ' (hitched pair, uses 2 slots)' : ''}`
+                            ? `Send ${block.count} collectors${hasPartner ? ` (linked bundle, uses ${bundleSize} slots)` : ''}`
                             : `Queued block with ${block.count} tiles`
                     }
                   >
@@ -2400,44 +2722,50 @@ function App() {
           ))}
         </section>
 
-        <nav className="booster-bar" aria-label="Boosters">
-          {BOOSTERS.map((booster) => {
-            const unlocked = boosterUnlocked(booster);
-            const count = progress.boosters[booster.id];
-            const Icon = BOOSTER_ICONS[booster.id];
-            const maxed = booster.id === 'extraSlot' && game.slotCapacity >= MAX_SLOTS;
-            return (
-              <button
-                key={booster.id}
-                type="button"
-                className={`booster ${unlocked ? '' : 'booster-locked'} ${armed === booster.id ? 'booster-armed' : ''} ${maxed ? 'booster-used' : ''}`}
-                onClick={() => tapBooster(booster)}
-                disabled={!unlocked}
-                aria-label={unlocked ? `${booster.name}: ${booster.description} You have ${count}.` : `${booster.name} unlocks at level ${booster.unlockLevel}`}
-              >
-                {unlocked ? (
-                  <>
-                    <span className="booster-icon">
-                      <Icon />
-                    </span>
-                    {count > 0 ? (
-                      <span className="booster-count">{count}</span>
-                    ) : (
-                      <span className="booster-count booster-plus">
-                        <Plus size={14} strokeWidth={4} />
+        {isShowdown ? (
+          <div className="showdown-fairplay-bar" role="note">
+            <span>🛡️ Pure-Skill Showdown · 0 Boosters &amp; 0 Rescues</span>
+          </div>
+        ) : (
+          <nav className="booster-bar" aria-label="Boosters">
+            {BOOSTERS.map((booster) => {
+              const unlocked = boosterUnlocked(booster);
+              const count = progress.boosters[booster.id];
+              const Icon = BOOSTER_ICONS[booster.id];
+              const maxed = booster.id === 'extraSlot' && game.slotCapacity >= MAX_SLOTS;
+              return (
+                <button
+                  key={booster.id}
+                  type="button"
+                  className={`booster ${unlocked ? '' : 'booster-locked'} ${armed === booster.id ? 'booster-armed' : ''} ${maxed ? 'booster-used' : ''}`}
+                  onClick={() => tapBooster(booster)}
+                  disabled={!unlocked}
+                  aria-label={unlocked ? `${booster.name}: ${booster.description} You have ${count}.` : `${booster.name} unlocks at level ${booster.unlockLevel}`}
+                >
+                  {unlocked ? (
+                    <>
+                      <span className="booster-icon">
+                        <Icon />
                       </span>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <Lock size={26} strokeWidth={2.6} />
-                    <span className="booster-lv">Lv.{booster.unlockLevel}</span>
-                  </>
-                )}
-              </button>
-            );
-          })}
-        </nav>
+                      {count > 0 ? (
+                        <span className="booster-count">{count}</span>
+                      ) : (
+                        <span className="booster-count booster-plus">
+                          <Plus size={14} strokeWidth={4} />
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <Lock size={26} strokeWidth={2.6} />
+                      <span className="booster-lv">Lv.{booster.unlockLevel}</span>
+                    </>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        )}
 
         {armed && (
           <div className="armed-hint" role="status">
@@ -2490,8 +2818,29 @@ function App() {
                 <div className="dev-row">
                   <span>Preview postcard reveal</span>
                   <button className="dev-reset dev-finish" onClick={() => dispatch({ type: 'DEV_FINISH' })}>
-                    Finish level
+                    {isShowdown ? 'Win Showdown Duel' : 'Finish level'}
                   </button>
+                </div>
+                <div className="dev-row">
+                  <span>
+                    Showdown: {settleShowdown(progress).showdown.tickets}/{MAX_SHOWDOWN_TICKETS}🎟️ · Streak{' '}
+                    {settleShowdown(progress).showdown.currentStreak}/5
+                  </span>
+                  <span className="segmented">
+                    <button onClick={() => updateProgress((current) => addShowdownTickets(current, MAX_SHOWDOWN_TICKETS))}>
+                      Fill 🎟️
+                    </button>
+                    <button
+                      onClick={() =>
+                        updateProgress((current) => ({
+                          ...current,
+                          showdown: { ...current.showdown, currentStreak: 0 },
+                        }))
+                      }
+                    >
+                      0🔥
+                    </button>
+                  </span>
                 </div>
                 <div className="dev-row">
                   <span>Roadside snapshot</span>
@@ -2605,6 +2954,18 @@ function App() {
           </div>
         )}
 
+        {screen === 'game' && countyIntroActive && (
+          <CountyIntro
+            levelNumber={level.id}
+            county={chapter.county}
+            stopName={level.name}
+            tier={level.difficulty.tier}
+            chapterStep={chapterStep}
+            chapterLength={chapter.levelIds.length}
+            onDone={dismissCountyIntro}
+          />
+        )}
+
         {boosterIntro && (
           <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="booster-unlock-title">
             <div className="feature-sheet">
@@ -2709,14 +3070,24 @@ function App() {
                 <>
                   <div className="feature-art">
                     <span className="dual-barns-demo" aria-hidden="true">
-                      <HoneybeeIcon size={38} />
-                      <HoneybeeIcon size={38} />
+                      {[0, 1].map((idx) => (
+                        <svg key={idx} viewBox="0 0 64 64" width="44" height="44">
+                          <ellipse cx="32" cy="58" rx="22" ry="4" fill="rgba(68,34,8,0.22)" />
+                          <rect x="13" y="51" width="38" height="5" rx="2.2" fill="#7c4a1d" stroke="#451a03" strokeWidth="1.8" />
+                          <rect x="15" y="36" width="34" height="15" rx="3.2" fill="#fffdf4" stroke="#92400e" strokeWidth="1.8" />
+                          <rect x="15" y="23" width="34" height="14" rx="3.2" fill="#fde68a" stroke="#92400e" strokeWidth="1.8" />
+                          <polygon points="9,25 32,9 55,25" fill="#d97706" stroke="#78350f" strokeWidth="2" strokeLinejoin="round" />
+                          <circle cx="32" cy="19" r="3.2" fill="#fde047" stroke="#78350f" strokeWidth="1.1" />
+                          <rect x="21" y="49.5" width="22" height="3.5" rx="1.6" fill="#f59e0b" stroke="#451a03" strokeWidth="1.2" />
+                          <ellipse cx="32" cy="48" rx="6" ry="3.4" fill="#3b1504" />
+                        </svg>
+                      ))}
                     </span>
-                    <b>Twin Honey Barns</b>
+                    <b>Twin Beehives</b>
                   </div>
                   <p className="feature-text">
-                    Bigger pastures get two red apiary barns along the bottom! Honeybees glide out from whichever barn
-                    door is closer to their tiles.
+                    Bigger pastures get two cozy wooden beehives along the bottom! Honeybees soar straight across the
+                    board from whichever hive entrance is closer to their matching cubes.
                   </p>
                 </>
               )}
@@ -2796,23 +3167,205 @@ function App() {
           <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="pause-title">
             <div className="sheet">
               <h2 id="pause-title">Paused</h2>
-              <p className="sheet-sub">{level.name}</p>
+              <p className="sheet-sub">
+                {isShowdown
+                  ? `${level.name} · Forfeiting counts as a loss & resets your win streak`
+                  : level.name}
+              </p>
               <div className="sheet-actions">
                 <button className="chunky chunky-green" onClick={() => setPaused(false)}>
                   <Play size={18} fill="currentColor" /> Resume
                 </button>
-                <button className="chunky chunky-orange" onClick={() => requestLeave('restart')}>
-                  <RotateCcw size={18} /> Restart
-                </button>
-                <button className="chunky chunky-blue" onClick={() => requestLeave('home')}>
-                  <HomeIcon size={18} /> Home
-                </button>
+                {isShowdown ? (
+                  <button className="chunky chunky-orange" onClick={() => settleActiveShowdown(true)}>
+                    <X size={18} /> Forfeit Duel
+                  </button>
+                ) : (
+                  <>
+                    <button className="chunky chunky-orange" onClick={() => requestLeave('restart')}>
+                      <RotateCcw size={18} /> Restart
+                    </button>
+                    <button className="chunky chunky-blue" onClick={() => requestLeave('home')}>
+                      <HomeIcon size={18} /> Home
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           </div>
         )}
 
-        {gameOver && failStep === 'rescue' && (
+        {showdownResult && (() => {
+          const { match, playerResult, outcome, forfeited } = showdownResult;
+          const opponentMs = match.opponent.elapsedMs;
+          const marginMs = Math.abs(playerResult.elapsedMs - opponentMs);
+          const marginText = !playerResult.cleared
+            ? forfeited
+              ? 'A forfeit counts as a loss.'
+              : 'A clear always beats a jam.'
+            : outcome.won
+              ? `You won by ${formatShowdownTime(marginMs)}`
+              : `${match.opponent.handle} was ${formatShowdownTime(marginMs)} faster`;
+          const settledNow = settleShowdown(progress);
+          const ticketsLeft = settledNow.showdown.tickets;
+          const canAffordCoinTicket = settledNow.coins >= SHOWDOWN_TICKET_COIN_COST;
+          const litCount = outcome.won ? (outcome.completedFullLadder ? 5 : outcome.newStreak) : 0;
+          const justWonStep = outcome.won ? outcome.milestoneStep : null;
+          return (
+            <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="showdown-result-title">
+              {outcome.won && (
+                <div className="confetti" aria-hidden="true">
+                  {Array.from({ length: outcome.completedFullLadder ? 32 : 18 }, (_, idx) => (
+                    <i key={idx} style={{ '--i': idx } as CSSProperties} />
+                  ))}
+                </div>
+              )}
+              <div className={`showdown-result-card ${outcome.won ? 'is-win' : 'is-loss'}`}>
+                <div className="showdown-result-head">
+                  <span className="showdown-result-eyebrow">
+                    {outcome.completedFullLadder
+                      ? '🏵️ Blue Ribbon 5-Win Streak!'
+                      : outcome.won
+                        ? `⚔️ Showdown Win ${outcome.milestoneStep} of 5`
+                        : forfeited
+                          ? 'Duel Forfeited'
+                          : 'Close Neighbor Duel'}
+                  </span>
+                  <h2 id="showdown-result-title">
+                    {outcome.won ? 'Showdown Victory!' : 'Opponent Took This One'}
+                  </h2>
+                </div>
+
+                <div className="showdown-score-duel">
+                  <div className={`showdown-score-box ${outcome.won ? 'is-winner' : ''}`}>
+                    <span className="showdown-score-who">{progress.leaderboardProfile?.handle ?? 'You'}</span>
+                    <span className="showdown-score-pts">
+                      {playerResult.cleared ? formatShowdownTime(playerResult.elapsedMs) : forfeited ? 'Forfeit' : 'Jammed'}
+                    </span>
+                    <span className="showdown-score-sub">
+                      {playerResult.cleared
+                        ? 'Cleared'
+                        : `${playerResult.tilesCleared} / ${playerResult.totalTiles} tiles`}
+                    </span>
+                  </div>
+                  <span className="showdown-score-vs">VS</span>
+                  <div className={`showdown-score-box ${!outcome.won ? 'is-winner' : ''}`}>
+                    <span className="showdown-score-who">{match.opponent.handle}</span>
+                    <span className="showdown-score-pts">{formatShowdownTime(opponentMs)}</span>
+                    <span className="showdown-score-sub">Cleared</span>
+                  </div>
+                </div>
+
+                <div className="showdown-breakdown-strip" aria-label="Duel result">
+                  <span>{marginText}</span>
+                </div>
+
+                <div className="showdown-result-ladder">
+                  <div className="showdown-result-ladder-label">
+                    {outcome.completedFullLadder
+                      ? 'Full 5-Win Ladder Complete! Ready for a fresh streak!'
+                      : outcome.won
+                        ? `Win Streak: ${outcome.newStreak} / 5`
+                        : outcome.prevStreak > 0
+                          ? `Win Streak Reset (${outcome.prevStreak} → 0)`
+                          : 'Win Streak: 0 / 5'}
+                  </div>
+                  <div className="showdown-result-pips">
+                    {SHOWDOWN_STREAK_LADDER.map((tier) => {
+                      const isLit = tier.step <= litCount;
+                      const isJustWon = justWonStep === tier.step;
+                      return (
+                        <div
+                          key={tier.step}
+                          className={[
+                            'showdown-result-pip',
+                            isLit ? 'is-lit' : '',
+                            isJustWon ? 'is-just-won' : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' ')}
+                        >
+                          {isLit ? '✓' : tier.isBlueRibbon ? '🏵️' : tier.step}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {outcome.won && (
+                  <div className="showdown-result-rewards" aria-label="Rewards earned">
+                    <span className="sd-reward-chip">🏆 +{outcome.trophiesGained} Trophies</span>
+                    {outcome.coinsGained > 0 && (
+                      <span className="sd-reward-chip is-coins">🪙 +{outcome.coinsGained} Coins</span>
+                    )}
+                    {outcome.boosterGranted && (
+                      <span className="sd-reward-chip is-booster">
+                        🧰 +1 {boosterById(outcome.boosterGranted).name}
+                      </span>
+                    )}
+                    {outcome.popCansRaw > 0 && (
+                      <span className="sd-reward-chip is-cans">
+                        <PopCan size={13} /> +{outcome.popCansRaw} Pop Cans
+                      </span>
+                    )}
+                    {outcome.honeyJarsGained > 0 && (
+                      <span className="sd-reward-chip is-honey">
+                        <DieselCan size={13} /> +{outcome.honeyJarsGained} Honey Jar
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className="showdown-result-actions">
+                  {ticketsLeft > 0 ? (
+                    <button
+                      type="button"
+                      className="chunky chunky-green"
+                      disabled={showdownMatching}
+                      onClick={() => void startShowdownDuel()}
+                    >
+                      {showdownMatching ? 'Matching Neighbor…' : `⚔️ Next Duel (1 Ticket · ${ticketsLeft} left)`}
+                    </button>
+                  ) : (
+                    <div className="showdown-result-refills">
+                      <button
+                        type="button"
+                        className="showdown-refill-btn is-ad"
+                        disabled={showdownMatching}
+                        onClick={() => {
+                          void watchAdForShowdownTicket().then((ok) => {
+                            if (ok) void startShowdownDuel();
+                          });
+                        }}
+                      >
+                        <span>Watch Ad</span>
+                        <b>Next Duel (+1🎟️)</b>
+                      </button>
+                      <button
+                        type="button"
+                        className="showdown-refill-btn is-coins"
+                        disabled={showdownMatching || !canAffordCoinTicket}
+                        onClick={() => {
+                          if (buyCoinShowdownTicket()) {
+                            void startShowdownDuel();
+                          }
+                        }}
+                      >
+                        <span>🪙 {SHOWDOWN_TICKET_COIN_COST} Coins</span>
+                        <b>Next Duel (+1🎟️)</b>
+                      </button>
+                    </div>
+                  )}
+                  <button type="button" className="chunky chunky-blue" onClick={backToShowdownTab}>
+                    Back to Showdown
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {gameOver && !isShowdown && failStep === 'rescue' && (
           <div
             className={`overlay overlay-rescue ${peekingBoard ? 'is-peeking' : ''}`}
             role="alertdialog"
@@ -2887,7 +3440,7 @@ function App() {
           </div>
         )}
 
-        {gameOver && failStep === 'failed' && (
+        {gameOver && !isShowdown && failStep === 'failed' && (
           <div className="overlay overlay-failed" role="alertdialog" aria-modal="true" aria-labelledby="failed-title">
             <div className="failed-card">
               <h2 id="failed-title" className="failed-title">

@@ -19,6 +19,7 @@ import {
   isMilestoneExempt,
   minPhysicalDailyClearMs,
   replayPopCans,
+  showdownWinPopCans,
   type PuzzleTier,
   type XpConfig,
   type XpEventKind,
@@ -214,7 +215,12 @@ Deno.serve(async (req: Request) => {
 
     // Plausibility check against level_meta for campaign clears.
     let tier: PuzzleTier = ev.tier ?? 'Easy';
-    if (ev.levelKey && !ev.levelKey.startsWith('daily-') && !ev.levelKey.startsWith('featured-')) {
+    if (
+      ev.levelKey &&
+      !ev.levelKey.startsWith('daily-') &&
+      !ev.levelKey.startsWith('featured-') &&
+      !ev.levelKey.startsWith('showdown-')
+    ) {
       const { data: meta } = await admin.from('level_meta').select('*').eq('level_key', ev.levelKey).maybeSingle();
       if (meta) {
         tier = meta.tier as PuzzleTier;
@@ -249,6 +255,8 @@ Deno.serve(async (req: Request) => {
       rawXp = dailyPuzzlePopCans(Math.min(365, Math.max(1, ev.streak ?? 1)), false, config).totalRawXp;
     } else if (ev.kind === 'neighbor_clear') {
       rawXp = config.neighborClear;
+    } else if (ev.kind === 'showdown_win') {
+      rawXp = showdownWinPopCans(Math.floor(ev.streak ?? 0));
     } else if (ev.kind === 'county_complete') {
       rawXp = config.countyComplete;
     } else if (ev.kind === 'photo_approved' || ev.kind === 'photo_featured') {

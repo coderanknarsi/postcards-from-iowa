@@ -6,6 +6,8 @@ import {
   gameReducer,
   isComplete,
   isJam,
+  remainingPollen,
+  supplyBundleSize,
   totalRemainingTiles,
   type Level,
 } from '../../game';
@@ -210,13 +212,11 @@ export function AdminPlaytestModal({
             {game.columns.map((column, columnIndex) => (
               <div className="tray-column" key={columnIndex}>
                 {column.slice(0, visibleRows).map((block, rowIndex) => {
-                  const hasPartner =
-                    Boolean(block.linkId) &&
-                    game.columns.some((col) => col.some((item) => item.linkId === block.linkId && item.id !== block.id));
+                  const bundleSize = supplyBundleSize(game.columns, block);
+                  const hasPartner = bundleSize > 1;
                   const hidden = block.isMystery;
-                  const locked = Boolean(block.isLocked);
-                  const partnerNeedsTwo = hasPartner && game.slots.length + 2 > game.slotCapacity;
-                  const selectable = rowIndex === 0 && !locked && !slotsFull && !partnerNeedsTwo && !complete;
+                  const locked = Boolean(block.isLocked || (block.pollenCache && remainingPollen(game.board) > 0));
+                  const selectable = rowIndex === 0 && !locked && !slotsFull && game.slots.length + bundleSize <= game.slotCapacity && !complete;
                   return (
                     <button
                       type="button"
@@ -226,7 +226,7 @@ export function AdminPlaytestModal({
                         hasPartner ? (hidden || locked ? '#7d8796' : currentLevel.palette[block.colorId]) : undefined
                       }
                       disabled={!selectable}
-                      className={`tray-block row-${rowIndex} ${hasPartner ? 'is-hitched' : ''} ${locked ? 'is-locked' : ''}`}
+                      className={`tray-block row-${rowIndex} ${hasPartner ? 'is-hitched' : ''} ${locked ? 'is-locked' : ''} ${block.pollenCache ? 'is-field-cache' : ''}`}
                       onClick={() => {
                         if (selectable) dispatch({ type: 'SELECT', column: columnIndex });
                       }}

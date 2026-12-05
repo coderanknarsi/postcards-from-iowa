@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Allow: /privacy.html
+Allow: /terms.html
+Allow: /delete-data.html
+Allow: /app-ads.txt
+Disallow: /admin
+Disallow: /ops
+Disallow: /ops.html
+
+Sitemap: https://postcardsfromthemidwest.com/sitemap.xml

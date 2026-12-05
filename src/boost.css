@@ -1359,10 +1359,10 @@
 .mascot-button {
   position: absolute;
   left: 50%;
-  bottom: 185px;
+  bottom: 172px;
   z-index: 2;
-  width: 68%;
-  max-width: 286px;
+  width: 92%;
+  max-width: 360px;
   display: grid;
   justify-items: center;
   padding: 0;
@@ -1376,12 +1376,8 @@
   position: static;
   width: 100%;
   transform: none;
-  animation: mascot-bob 2.4s ease-in-out infinite;
-}
-
-@keyframes mascot-bob {
-  0%, 100% { transform: translateY(0) rotate(-1deg); }
-  50% { transform: translateY(-6px) rotate(1deg); }
+  animation: none;
+  overflow: visible;
 }
 
 .tilly-quip {

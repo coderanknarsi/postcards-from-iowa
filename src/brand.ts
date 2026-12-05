@@ -98,7 +98,7 @@ export const INTERSTITIAL_PREP_DELAY_MS = 950;
  */
 const rawLegalBase = (
   (import.meta.env?.VITE_LEGAL_BASE_URL as string | undefined)?.trim() ||
-  'https://postcards-from-iowa-admin.vercel.app'
+  'https://postcardsfromthemidwest.com'
 ).replace(/\/+$/, '');
 
 export const PRIVACY_POLICY_URL = `${rawLegalBase}/privacy.html`;

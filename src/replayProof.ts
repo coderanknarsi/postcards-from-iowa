@@ -17,9 +17,10 @@ import {
   type Level,
   type LoggedAction,
 } from './game';
+import { LEGACY_CAMPAIGN_LEVELS } from './levels';
 
 export interface ReplayProof {
-  v: 1;
+  v: 1 | 2;
   levelKey: string;
   seed: number;
   totalSteps: number;
@@ -40,7 +41,7 @@ export function buildReplayProof(state: GameState): ReplayProof | null {
   if (state.devFinished || !isComplete(state) || state.actionLog.length === 0) return null;
   const level = activeLevel(state);
   return {
-    v: 1,
+    v: level.campaignLayout ? 2 : 1,
     levelKey: level.key,
     seed: level.difficulty.seed,
     totalSteps: state.simSteps,
@@ -88,8 +89,13 @@ function advanceToStep(initial: GameState, targetStep: number): GameState {
 }
 
 export function verifyReplayProof(level: Level, proof: ReplayProof): ReplayVerification {
-  if (!proof || proof.v !== 1) return { valid: false, reason: 'Unsupported proof version.', clearSeconds: 0, usedBooster: false };
-  if (proof.levelKey !== level.key || proof.seed !== level.difficulty.seed) {
+  const replayLevel = proof?.v === 1 && level.campaignLayout
+    ? LEGACY_CAMPAIGN_LEVELS.find((candidate) => candidate.key === level.key)
+    : level;
+  if (!replayLevel || !proof || proof.v !== (replayLevel.campaignLayout ? 2 : 1)) {
+    return { valid: false, reason: 'Unsupported proof version.', clearSeconds: 0, usedBooster: false };
+  }
+  if (proof.levelKey !== replayLevel.key || proof.seed !== replayLevel.difficulty.seed) {
     return { valid: false, reason: 'Level key or seed mismatch.', clearSeconds: 0, usedBooster: false };
   }
   if (!Array.isArray(proof.actions) || proof.actions.length === 0 || proof.actions.length > MAX_PROOF_ACTIONS) {
@@ -99,7 +105,7 @@ export function verifyReplayProof(level: Level, proof: ReplayProof): ReplayVerif
     return { valid: false, reason: 'Invalid step count.', clearSeconds: 0, usedBooster: false };
   }
 
-  let state = createGame(level);
+  let state = createGame(replayLevel);
   let usedBooster = false;
   let prevStep = 0;
 

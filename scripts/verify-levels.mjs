@@ -1,11 +1,29 @@
 // Verifies every level is winnable and reports how hard it is.
 // Usage: npm run levels:verify
 import { buildSync } from 'esbuild';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 
 const bundle = buildSync({ entryPoints: ['src/game.ts'], bundle: true, format: 'esm', write: false, loader: { '.json': 'json' } });
 const engine = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
-const RUNS = 200;
+const filter = process.argv.find((arg) => arg.startsWith('--key='))?.slice(6).split(',');
+const levels = filter ? engine.LEVELS.filter((level) => filter.includes(level.key)) : engine.LEVELS;
+assert.ok(levels.length, 'No matching campaign levels');
+
+if (process.argv.includes('--recipes')) {
+  const recipes = {};
+  for (const level of levels) {
+    const result = engine.findVerifiedCampaignQueue(level);
+    assert.ok(result, `Could not find a runtime-verified queue for ${level.key}`);
+    if (result.variant) recipes[level.key] = { variant: result.variant };
+  }
+  console.log(JSON.stringify(recipes, null, 2));
+  process.exit(0);
+}
+
+const quick = process.argv.includes('--quick');
+const RUNS = quick ? 0 : 200;
 const TUTORIAL = 2;
 // Loss-rate bands [min, max] in percent; keep in sync with scripts/tune-levels.mjs.
 const BANDS = {
@@ -20,36 +38,102 @@ const SLACK = 8;
 let failures = 0;
 const offBand = [];
 
-function replayInRealEngine(levelId, picks) {
-  let state = engine.createGame(levelId);
-  const settle = () => {
-    for (let guard = 0; guard < 5000; guard += 1) {
-      const busy = state.collectors.length > 0 || state.slots.some((slot) => slot.status === 'SPAWNING');
-      if (!busy) return;
-      state = engine.gameReducer(state, { type: 'TICK' });
-      state = engine.gameReducer(state, { type: 'ADVANCE', deltaSeconds: 0.14 });
-    }
-  };
-  for (const column of picks) {
-    state = engine.gameReducer(state, { type: 'SELECT', column });
-    state = engine.gameReducer(state, { type: 'TICK' });
-    settle();
-    if (engine.isJam(state)) return false;
-  }
-  settle();
-  return engine.isComplete(state);
-}
+const cutoutKeys = new Set(['madison-6', 'warren-10', 'marion-9', 'polk-4']);
+const legacyLevels = new Map(engine.LEGACY_CAMPAIGN_LEVELS.map((level) => [level.key, level]));
+let cutoutLevels = 0;
+let pollinationLevels = 0;
+let cacheLevels = 0;
+let quiltLevels = 0;
+const tails = [];
 
 console.log('Level | Tier       | Blocks | Sizes  | ? | Solver | Real engine | Careful player loses | Casual player loses | Random tapper loses');
 console.log('------|------------|--------|--------|---|--------|-------------|----------------------|---------------------|--------------------');
-for (const level of engine.LEVELS) {
+for (const level of levels) {
+  if (cutoutKeys.has(level.key)) {
+    assert.ok(level.board.some((row) => row.includes(0)), `Missing artwork cutout: ${level.key}`);
+    cutoutLevels += 1;
+  } else if (engine.ILLUSTRATED_LEVEL_KEYS.has(level.key)) {
+    const colors = new Set(level.board.flat().filter((cell) => cell > 0)).size;
+    // Easy 6-8, Normal 8-10, Hard 10-12, Super Hard 12-14 picture colors (+1 for an optional contour).
+    const [minColors, maxColors] = { Easy: [5, 9], Normal: [7, 11], Hard: [9, 13], 'Super Hard': [10, 15] }[level.difficulty.tier];
+    assert.ok(level.board.length <= 36, `Illustrated board exceeds 36x36: ${level.key}`);
+    assert.ok(colors >= minColors && colors <= maxColors, `${level.difficulty.tier} board uses ${colors} colors: ${level.key}`);
+  } else {
+    const legacy = legacyLevels.get(level.key);
+    assert.deepEqual(level.board, legacy.board, `Scenic board must retain its authored tiles: ${level.key}`);
+    assert.deepEqual(level.palette, legacy.palette, `Scenic board must retain its authored colors: ${level.key}`);
+  }
   const started = performance.now();
   const columns = engine.buildReversePeelQueue(level);
   const buildMs = performance.now() - started;
   const blocks = columns.flat();
   const sizes = blocks.map((block) => block.count);
   const picks = engine.solveQueue(level, columns, 20000);
-  const realOk = picks ? replayInRealEngine(level.id, picks) : false;
+  const layout = level.campaignLayout;
+  const colorCounts = (colors) => {
+    const counts = new Map();
+    for (const { color, units } of colors) counts.set(color, (counts.get(color) ?? 0) + units);
+    return counts;
+  };
+  assert.deepEqual(
+    colorCounts(blocks.map((block) => ({ color: block.colorId, units: block.count }))),
+    colorCounts(level.board.flat().filter(Boolean).map((color) => ({ color, units: 1 }))),
+    `Supply conservation: ${level.key}`,
+  );
+  const rowsSeen = new Set();
+  let sealOpened = false;
+  let cacheDispatched = false;
+  let lastPickStep = 0;
+  let testedBundleCapacity = false;
+  const real = picks && engine.replaySettledPicks(level, columns, picks, (state) => {
+    const remaining = state.columns.flat().length;
+    const rows = Math.max(...state.columns.map((column) => column.length));
+    rowsSeen.add(rows);
+    if (remaining <= state.columns.length * 2) {
+      assert.equal(rows, Math.ceil(remaining / state.columns.length), `Queue taper: ${level.key}`);
+    }
+    if (layout.pollination) {
+      const needed = engine.remainingPollen(state.board);
+      for (const { x, y } of layout.pollination.region) {
+        const tile = state.board[y][x];
+        if (needed > 0) assert.ok(tile.isSealed && tile.state === 'SOLID' && !tile.isAccessible, level.key);
+        else assert.equal(tile.isSealed, false, level.key);
+      }
+      if (!needed) sealOpened = true;
+      if (layout.pollination.cache) {
+        const index = state.columns.findIndex((column) => column[0]?.pollenCache);
+        if (index >= 0 && needed > 0) assert.equal(engine.gameReducer(state, { type: 'SELECT', column: index }), state);
+        if (!needed && state.slots.some((slot) => slot.pollenCache)) cacheDispatched = true;
+      }
+    }
+    if (level.difficulty.hitchTriples && !testedBundleCapacity && !engine.isJam(state)) {
+      const index = state.columns.findIndex((column) => column[0] && engine.supplyBundleSize(state.columns, column[0]) === 3);
+      if (index >= 0 && state.slots.length <= 2) {
+        assert.equal(engine.gameReducer(state, { type: 'SELECT', column: index }).slots.length, state.slots.length + 3);
+        const full = { ...state, slotCapacity: state.slots.length + 2 };
+        assert.equal(engine.gameReducer(full, { type: 'SELECT', column: index }), full);
+        testedBundleCapacity = true;
+      }
+    }
+    lastPickStep = state.actionLog.at(-1)?.step ?? 0;
+  });
+  const realOk = Boolean(real);
+  if (real) {
+    assert.ok(rowsSeen.has(1) && rowsSeen.has(2), `Missing a late queue row stage: ${level.key}`);
+    tails.push((real.simSteps - lastPickStep) * engine.SIM_STEP_SECONDS);
+    if (layout.pollination) {
+      assert.ok(sealOpened, `Seal never opened: ${level.key}`);
+      pollinationLevels += 1;
+      if (layout.pollination.cache) {
+        assert.ok(cacheDispatched, `Field Cache was not used after opening: ${level.key}`);
+        cacheLevels += 1;
+      }
+    }
+    if (level.difficulty.hitchTriples) {
+      assert.ok(testedBundleCapacity, `Triple never became a legal choice: ${level.key}`);
+      quiltLevels += 1;
+    }
+  }
   if (!picks || !realOk) failures += 1;
 
   const lossRate = (carefulness) => {
@@ -60,10 +144,10 @@ for (const level of engine.LEVELS) {
     }
     return Math.round((losses / RUNS) * 100);
   };
-  const pct = (value) => `${value}%`.padStart(4);
-  const careful = lossRate(0.9);
-  const casual = lossRate(0.6);
-  const randomTapper = lossRate(0);
+  const pct = (value) => quick ? ' — '.padStart(4) : `${value}%`.padStart(4);
+  const careful = quick ? NaN : lossRate(0.9);
+  const casual = quick ? NaN : lossRate(0.6);
+  const randomTapper = quick ? NaN : lossRate(0);
   const bandName = level.id <= TUTORIAL ? 'Tutorial' : level.difficulty.tier;
   const bands = BANDS[bandName] ?? BANDS.Hard;
   const outside = (value, [lo, hi]) => value < lo - SLACK || value > hi + SLACK;
@@ -86,9 +170,39 @@ for (const level of engine.LEVELS) {
   );
 }
 
+if (!filter) {
+  assert.ok(pollinationLevels >= 20 && cacheLevels >= 8 && quiltLevels >= 10, 'Missing campaign mechanics');
+}
+const daily = engine.dailyChallengeLevel('2026-12-03');
+assert.equal(
+  createHash('sha256').update(JSON.stringify([daily.board, engine.createGame(daily).columns])).digest('hex'),
+  'cba3cda20faefff3724ac282359143bad0484c3356a53bf1f45160d97815ce89',
+  'The campaign redesign must not change Daily Harvest',
+);
+tails.sort((a, b) => a - b);
+console.log(`\n${cutoutLevels} authored cutouts, ${pollinationLevels} pollination levels (${cacheLevels} with Field Caches), ${quiltLevels} triple-bundle levels.`);
+console.log(`Settled-plan final tap to clear: median ${tails[Math.floor(tails.length / 2)]?.toFixed(2)}s; p90 ${tails[Math.floor(tails.length * 0.9)]?.toFixed(2)}s.`);
+if (!filter) assert.ok(tails[Math.floor(tails.length / 2)] <= 6, 'The typical settled-plan finale must finish within six seconds.');
+
 if (offBand.length > 0) {
   console.warn(`\n${offBand.length} level(s) outside their difficulty band (run npm run levels:tune):`);
   offBand.forEach((line) => console.warn(`  ${line}`));
+}
+
+// County Showcase: every stop is tagged, and each county's stops are spread across categories (see COUNTY_SHOWCASE.md).
+for (const level of engine.LEVELS) assert.ok(engine.STOP_CATEGORIES[level.key], `Missing showcase category: ${level.key}`);
+if (!filter) {
+  console.log('\nCounty showcase spread:');
+  for (const chapter of engine.CHAPTERS) {
+    const keys = chapter.levelIds.map((id) => engine.LEVELS.find((level) => level.id === id).key);
+    const coverage = engine.showcaseCoverage(chapter.county, keys);
+    const spread = Object.entries(coverage.counts)
+      .sort((a, b) => b[1] - a[1])
+      .map(([category, count]) => `${category}${count > 1 ? `×${count}` : ''}`)
+      .join(', ');
+    const flag = coverage.warnings.length ? `  <- ${coverage.warnings.join('; ')}` : '';
+    console.log(`  ${chapter.county.padEnd(17)} ${spread}${flag}`);
+  }
 }
 
 if (failures > 0) {

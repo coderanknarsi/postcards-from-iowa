@@ -72,3 +72,27 @@ Every level must say **win** in both the Solver and Real engine columns. Target 
 | Hard | 60–90% |
 
 If a level misses its band, change the seed (e.g. `normal(1123)`) or the trap count (`hard(seed, 24)`), then run the check again.
+
+## Illustrated campaign boards (up to 36×36)
+
+County campaign stops can use an illustrated board instead of the original scene art. The real postcard photo is only **inspiration**: the board is a bold, simplified "icon scene" of the place (one hero subject, a simple sky and ground, big flat color areas), not a copy of the photo.
+
+1. **Check the photo** in `public/postcards/` actually shows the stop (credits live in `src/photo-credits.json`).
+2. **Generate the illustration** using the photo as a reference (save it as `art-src/campaign/<scene-id>.png`):
+   > Bold, simple pixel-art icon scene loosely inspired by the reference photo (inspiration only, not a copy): **[hero subject]**, front and center and large, **[one or two simple supporting elements]**, a plain blue sky. Cozy mobile puzzle game style like a cross-stitch picture. Strict grid of exactly **N by N** large square pixels filling the entire square image edge to edge, no empty margins; every pixel a crisp flat solid square, no anti-aliasing, no gradients, no dithering, no texture noise, no text, no border. Only **K** colors total. Very large clean solid color areas, simple readable shapes, 1-pixel dark outline around the subject.
+
+   For a **silhouette** board (a tower, an apple, a quilt block), add *"isolated on a perfectly flat solid pure magenta (#FF00FF) background"*. Only cut the board to a shape when the shape *is* the subject. Transparent PNGs work too.
+3. **Convert it:**
+   ```powershell
+   node scripts/illustration-to-board.mjs art-src/campaign/<scene-id>.png <scene-id> --width native --colors 10 --preview preview.png
+   ```
+   `--width native` finds the illustration's own pixel grid, so shapes aren't sliced. If the detected size looks wrong, force the pitch in source pixels (`--pitch 36.6` means 1024 / 36.6 = 28 cells). Add `--key #ff00ff` for silhouettes, or use `--width 24 --height 24` for a fixed size. This writes `src/art/campaign-art.json[<scene-id>]`.
+4. **Wire it up** in the `ILLUSTRATED` table in `src/levels.ts` (level key → art id, tier, optional `contour` to seal a silhouette whose colors all touch its edge).
+5. **Tune and verify:** `npm run levels:tune -- madison-9`, then `npm run levels:verify -- --key=madison-9`.
+
+| Tier | Board | Colors |
+|---|---|---|
+| Easy | 20–24 | 6–8 |
+| Normal | 24–28 | 8–10 |
+| Hard | 28–32 | 10–12 |
+| Super Hard | 32–36 (max) | 12–14 |

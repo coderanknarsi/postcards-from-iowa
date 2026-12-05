@@ -72,7 +72,7 @@ import { OffersModal, OurIowaSponsorsPanel } from './OffersModal';
 import { PopCan } from './PopCan';
 import { sfx } from './sfx';
 import { NeighborInviteCard } from './NeighborInviteCard';
-import { LEADERBOARD_UNLOCK, OfficialRulesModal, RanksTab, SupporterWaterDropBadge } from './RanksTab';
+import { LEADERBOARD_UNLOCK, OfficialRulesModal, RanksTab, SupporterWaterDropBadge, type RanksSubTab } from './RanksTab';
 import {
   buildLandmarkShareText,
   buildNeighborSnapshotShareText,
@@ -98,8 +98,10 @@ import {
   hasUnclaimedDailyReward,
   levelById,
   levelStars,
+  MAX_SHOWDOWN_TICKETS,
   POSTCARD_LEVELS,
   postcardsCollected,
+  settleShowdown,
   todayDateKey,
   totalStars,
   type LeaderboardProfile,
@@ -581,50 +583,644 @@ function DailyRibbonBadge({ done, featured }: { done: boolean; featured: boolean
   );
 }
 
-/* ---------- home scene (original Iowa farm art) ---------- */
+/* ---------- home scene (original Iowa prairie apiary & wildflower meadow) ---------- */
 
-function MascotTractor() {
+type MeadowSpotId = 'center' | 'clover' | 'susan' | 'coneflower' | 'daisy' | 'hive';
+
+interface MeadowSpot {
+  id: MeadowSpotId;
+  x: number;
+  y: number;
+  /** Preferred facing when settled at this spot: 1 = right, -1 = left. */
+  restFacing: 1 | -1;
+  isFlower: boolean;
+}
+
+const MEADOW_SPOTS: Record<MeadowSpotId, MeadowSpot> = {
+  center: { id: 'center', x: 162, y: 78, restFacing: 1, isFlower: false },
+  clover: { id: 'clover', x: 115, y: 112, restFacing: -1, isFlower: true },
+  susan: { id: 'susan', x: 238, y: 88, restFacing: 1, isFlower: true },
+  coneflower: { id: 'coneflower', x: 278, y: 74, restFacing: 1, isFlower: true },
+  daisy: { id: 'daisy', x: 308, y: 106, restFacing: 1, isFlower: true },
+  hive: { id: 'hive', x: 74, y: 128, restFacing: -1, isFlower: false },
+};
+
+const FLOWER_SPOT_IDS: MeadowSpotId[] = ['susan', 'coneflower', 'daisy', 'clover'];
+
+const FLOWER_ROOTS: Record<'clover' | 'susan' | 'coneflower' | 'daisy', { x: number; y: number }> = {
+  clover: { x: 115, y: 168 },
+  susan: { x: 240, y: 169 },
+  coneflower: { x: 276, y: 170 },
+  daisy: { x: 304, y: 169 },
+};
+
+interface PollenSpark {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  age: number;
+  life: number;
+  r: number;
+  color: string;
+}
+
+function MascotTractor({
+  hasSupporterPass = false,
+  zipNonce = 0,
+}: {
+  hasSupporterPass?: boolean;
+  /** Incremented when the player taps the meadow so Sunny immediately zips to a flower! */
+  zipNonce?: number;
+}) {
+  const beeGroupRef = useRef<SVGGElement | null>(null);
+  const beeBodyFlipRef = useRef<SVGGElement | null>(null);
+  const wingBackRef = useRef<SVGEllipseElement | null>(null);
+  const wingFrontRef = useRef<SVGEllipseElement | null>(null);
+  const beeShadowRef = useRef<SVGEllipseElement | null>(null);
+  const flightTrailRef = useRef<SVGPathElement | null>(null);
+  const sparkGroupRef = useRef<SVGGElement | null>(null);
+  const hiveGlowRef = useRef<SVGCircleElement | null>(null);
+  const flowerRefs = useRef<Record<string, SVGGElement | null>>({
+    clover: null,
+    susan: null,
+    coneflower: null,
+    daisy: null,
+  });
+
+  const flightStateRef = useRef({
+    mode: 'hover' as 'hover' | 'zip',
+    spot: 'center' as MeadowSpotId,
+    fromX: MEADOW_SPOTS.center.x,
+    fromY: MEADOW_SPOTS.center.y,
+    ctrlX: MEADOW_SPOTS.center.x,
+    ctrlY: MEADOW_SPOTS.center.y - 34,
+    toSpot: 'susan' as MeadowSpotId,
+    x: MEADOW_SPOTS.center.x,
+    y: MEADOW_SPOTS.center.y,
+    facing: 1 as number, // smoothly interpolated between -1 and 1
+    tiltDeg: -4,
+    timer: 0,
+    duration: 2.4,
+    hopsRemaining: 0,
+    pollenLoad: 0,
+    trail: [] as Array<{ x: number; y: number }>,
+    sparks: [] as PollenSpark[],
+    flowerDip: { clover: 0, susan: 0, coneflower: 0, daisy: 0 } as Record<string, number>,
+    sparkAccumulator: 0,
+  });
+
+  const triggerZipRef = useRef<((preferFlower?: boolean) => void) | null>(null);
+
+  useEffect(() => {
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const st = flightStateRef.current;
+
+    const spawnPollenBurst = (bx: number, by: number, count: number) => {
+      const palette = hasSupporterPass
+        ? ['#7dd3fc', '#fde047', '#bae6fd', '#fef08a']
+        : ['#fde047', '#fbbf24', '#fef08a', '#f9a8d4'];
+      for (let i = 0; i < count; i += 1) {
+        const angle = -Math.PI * (0.15 + Math.random() * 0.7);
+        const speed = 14 + Math.random() * 24;
+        st.sparks.push({
+          x: bx + (Math.random() - 0.5) * 14,
+          y: by + (Math.random() - 0.5) * 10,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 8,
+          age: 0,
+          life: 0.55 + Math.random() * 0.45,
+          r: 1.8 + Math.random() * 1.9,
+          color: palette[i % palette.length],
+        });
+      }
+      if (st.sparks.length > 24) {
+        st.sparks.splice(0, st.sparks.length - 24);
+      }
+    };
+
+    const startZipTo = (nextSpotId: MeadowSpotId, extraArc = 0) => {
+      const dest = MEADOW_SPOTS[nextSpotId];
+      st.mode = 'zip';
+      st.fromX = st.x;
+      st.fromY = st.y;
+      st.toSpot = nextSpotId;
+      const dx = dest.x - st.x;
+      const dy = dest.y - st.y;
+      const dist = Math.hypot(dx, dy);
+      // Playful swooping arc above the meadow (with occasional high loop when tapped or crossing wide!)
+      const arcLift = Math.min(58, Math.max(22, dist * 0.32)) + extraArc;
+      st.ctrlX = (st.x + dest.x) * 0.5 + (Math.random() - 0.5) * 24;
+      st.ctrlY = Math.min(st.y, dest.y) - arcLift;
+      st.timer = 0;
+      st.duration = Math.max(0.46, Math.min(0.88, 0.36 + dist * 0.0024));
+    };
+
+    triggerZipRef.current = (preferFlower = false) => {
+      if (reducedMotion) return;
+      const candidates = FLOWER_SPOT_IDS.filter((id) => id !== st.spot && id !== st.toSpot);
+      const pick = candidates[Math.floor(Math.random() * candidates.length)] ?? 'coneflower';
+      st.hopsRemaining = preferFlower ? 1 : 0;
+      spawnPollenBurst(st.x, st.y, 5);
+      startZipTo(pick, 16);
+    };
+
+    let rafId = 0;
+    let lastTime = performance.now();
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+      const tSec = now * 0.001;
+
+      if (!document.hidden && !reducedMotion) {
+        st.timer += dt;
+
+        if (st.mode === 'hover') {
+          const anchor = MEADOW_SPOTS[st.spot];
+          let bobX = Math.sin(tSec * 2.2) * 5.2 + Math.cos(tSec * 1.3) * 2.4;
+          let bobY = Math.sin(tSec * 3.5) * 4.2;
+
+          if (anchor.isFlower) {
+            // Gentle nectar-sipping dips right into the blossom crown
+            const sipWave = Math.max(0, Math.sin(st.timer * 5.2));
+            bobX = Math.sin(tSec * 3.1) * 2.2;
+            bobY = -3 + sipWave * 5.5;
+            st.flowerDip[st.spot] = Math.min(1, st.flowerDip[st.spot] + dt * 6) * (0.45 + sipWave * 0.55);
+            st.sparkAccumulator += dt;
+            if (st.sparkAccumulator > 0.34) {
+              st.sparkAccumulator = 0;
+              spawnPollenBurst(anchor.x, anchor.y + 8, 2);
+            }
+          } else if (st.spot === 'hive') {
+            bobX = Math.sin(tSec * 3.0) * 2.5;
+            bobY = Math.sin(tSec * 4.2) * 2.6;
+          }
+
+          const targetX = anchor.x + bobX;
+          const targetY = anchor.y + bobY;
+          st.x += (targetX - st.x) * Math.min(1, dt * 10);
+          st.y += (targetY - st.y) * Math.min(1, dt * 10);
+
+          const desiredFacing = anchor.restFacing;
+          st.facing += (desiredFacing - st.facing) * Math.min(1, dt * 9);
+          const desiredTilt = anchor.isFlower ? 8 * desiredFacing : -4 * desiredFacing;
+          st.tiltDeg += (desiredTilt - st.tiltDeg) * Math.min(1, dt * 8);
+
+          // Decay trail smoothly while hovering
+          if (st.trail.length > 0) {
+            st.trail.shift();
+          }
+
+          if (st.timer >= st.duration) {
+            if (st.spot === 'center') {
+              // Zip out to the flower patch (1–2 blossoms in a trip!)
+              const firstFlower = FLOWER_SPOT_IDS[Math.floor(Math.random() * FLOWER_SPOT_IDS.length)];
+              st.hopsRemaining = Math.random() < 0.6 ? 1 : 0;
+              startZipTo(firstFlower);
+            } else if (st.hopsRemaining > 0) {
+              st.hopsRemaining -= 1;
+              const others = FLOWER_SPOT_IDS.filter((id) => id !== st.spot);
+              const nextFlower = others[Math.floor(Math.random() * others.length)] ?? 'susan';
+              startZipTo(nextFlower, 6);
+            } else if (st.pollenLoad >= 2 && st.spot !== 'hive') {
+              // Drop gathered pollen off at the cozy hive porch!
+              st.pollenLoad = 0;
+              startZipTo('hive', 10);
+            } else {
+              startZipTo('center', 8);
+            }
+          }
+        } else {
+          // 'zip' along quadratic Bezier curve with smooth ease-in-out
+          const dest = MEADOW_SPOTS[st.toSpot];
+          const rawU = Math.min(1, st.timer / st.duration);
+          const u = rawU < 0.5 ? 2 * rawU * rawU : 1 - Math.pow(-2 * rawU + 2, 2) / 2;
+          const oneMinusU = 1 - u;
+
+          const nextX =
+            oneMinusU * oneMinusU * st.fromX +
+            2 * oneMinusU * u * st.ctrlX +
+            u * u * dest.x;
+          const nextY =
+            oneMinusU * oneMinusU * st.fromY +
+            2 * oneMinusU * u * st.ctrlY +
+            u * u * dest.y;
+
+          // Analytical tangent for nose-first banking
+          const tx = 2 * oneMinusU * (st.ctrlX - st.fromX) + 2 * u * (dest.x - st.ctrlX);
+          const ty = 2 * oneMinusU * (st.ctrlY - st.fromY) + 2 * u * (dest.y - st.ctrlY);
+
+          st.x = nextX;
+          st.y = nextY;
+
+          const dirSign = Math.abs(tx) > 1.5 ? (tx >= 0 ? 1 : -1) : dest.restFacing;
+          st.facing += (dirSign - st.facing) * Math.min(1, dt * 14);
+
+          const flightPitch = Math.max(-24, Math.min(24, (ty / (Math.abs(tx) + 28)) * 34));
+          const bankDeg = flightPitch * (dirSign >= 0 ? 1 : -1);
+          st.tiltDeg += (bankDeg - st.tiltDeg) * Math.min(1, dt * 12);
+
+          st.trail.push({ x: st.x - dirSign * 14, y: st.y + 2 });
+          if (st.trail.length > 14) st.trail.shift();
+
+          if (rawU >= 1) {
+            st.mode = 'hover';
+            st.spot = st.toSpot;
+            st.timer = 0;
+            st.sparkAccumulator = 0;
+            if (dest.isFlower) {
+              st.pollenLoad += 1;
+              st.duration = 1.45 + Math.random() * 0.85;
+              st.flowerDip[dest.id] = 1;
+              spawnPollenBurst(dest.x, dest.y + 6, 5);
+            } else if (dest.id === 'hive') {
+              st.duration = 1.35 + Math.random() * 0.5;
+              spawnPollenBurst(dest.x - 10, dest.y + 8, 4);
+            } else {
+              st.duration = 2.5 + Math.random() * 1.7;
+            }
+          }
+        }
+
+        // Relax flower landing dips when Sunny isn't perched on them
+        for (const fid of FLOWER_SPOT_IDS) {
+          if (st.mode !== 'hover' || st.spot !== fid) {
+            st.flowerDip[fid] = Math.max(0, (st.flowerDip[fid] ?? 0) - dt * 4.5);
+          }
+          const el = flowerRefs.current[fid];
+          if (el) {
+            const dip = st.flowerDip[fid] ?? 0;
+            if (dip > 0.005) {
+              const root = FLOWER_ROOTS[fid as keyof typeof FLOWER_ROOTS];
+              const bendDeg = (fid === 'clover' ? -4.2 : 4.2) * dip;
+              el.setAttribute(
+                'transform',
+                `translate(0 ${(dip * 2.2).toFixed(2)}) rotate(${bendDeg.toFixed(2)} ${root.x} ${root.y})`,
+              );
+            } else if (el.hasAttribute('transform')) {
+              el.removeAttribute('transform');
+            }
+          }
+        }
+
+        // Update pollen sparkles
+        for (let i = st.sparks.length - 1; i >= 0; i -= 1) {
+          const sp = st.sparks[i];
+          sp.age += dt;
+          if (sp.age >= sp.life) {
+            st.sparks.splice(i, 1);
+          } else {
+            sp.x += sp.vx * dt;
+            sp.y += sp.vy * dt;
+            sp.vy -= 6 * dt;
+          }
+        }
+      }
+
+      // Apply transforms to DOM SVG nodes without React re-renders (60fps zero-GC!)
+      if (beeGroupRef.current) {
+        beeGroupRef.current.setAttribute(
+          'transform',
+          `translate(${st.x.toFixed(2)} ${st.y.toFixed(2)}) rotate(${st.tiltDeg.toFixed(2)})`,
+        );
+      }
+      if (beeBodyFlipRef.current) {
+        const sx = Math.abs(st.facing) < 0.18 ? (st.facing >= 0 ? 0.18 : -0.18) : st.facing;
+        beeBodyFlipRef.current.setAttribute('transform', `scale(${sx.toFixed(3)} 1)`);
+      }
+
+      // Rapid 60fps translucent wing flutter (faster while zipping!)
+      const wingFreq = st.mode === 'zip' ? 68 : 48;
+      const flap = reducedMotion ? 0 : Math.sin(tSec * wingFreq);
+      if (wingBackRef.current) {
+        const a1 = -24 + flap * 18;
+        const ry1 = 9.2 - Math.abs(flap) * 2.4;
+        wingBackRef.current.setAttribute('ry', ry1.toFixed(2));
+        wingBackRef.current.setAttribute('transform', `rotate(${a1.toFixed(1)} -7 -17)`);
+      }
+      if (wingFrontRef.current) {
+        const a2 = 18 - flap * 20;
+        const ry2 = 8.6 - Math.abs(flap) * 2.2;
+        wingFrontRef.current.setAttribute('ry', ry2.toFixed(2));
+        wingFrontRef.current.setAttribute('transform', `rotate(${a2.toFixed(1)} 7 -19)`);
+      }
+
+      // Grounded bee shadow tracks Sunny's X along the grass and scales with altitude!
+      if (beeShadowRef.current) {
+        const heightAboveGrass = Math.max(12, 168 - st.y);
+        const altitudeFactor = Math.max(0.42, Math.min(1.05, 1.18 - heightAboveGrass / 145));
+        beeShadowRef.current.setAttribute('cx', st.x.toFixed(1));
+        beeShadowRef.current.setAttribute('rx', (22 * altitudeFactor).toFixed(1));
+        beeShadowRef.current.setAttribute('ry', (4.4 * altitudeFactor).toFixed(1));
+        beeShadowRef.current.setAttribute('opacity', (0.28 * altitudeFactor).toFixed(2));
+      }
+
+      // Soft golden swoop trail during zips
+      if (flightTrailRef.current) {
+        if (st.trail.length >= 3) {
+          let d = `M ${st.trail[0].x.toFixed(1)} ${st.trail[0].y.toFixed(1)}`;
+          for (let i = 1; i < st.trail.length; i += 1) {
+            d += ` L ${st.trail[i].x.toFixed(1)} ${st.trail[i].y.toFixed(1)}`;
+          }
+          flightTrailRef.current.setAttribute('d', d);
+          flightTrailRef.current.setAttribute('opacity', st.mode === 'zip' ? '0.68' : '0.3');
+        } else {
+          flightTrailRef.current.setAttribute('d', '');
+        }
+      }
+
+      // Warm hive-entrance glow when Sunny drops off pollen
+      if (hiveGlowRef.current) {
+        const atHive = st.mode === 'hover' && st.spot === 'hive';
+        const pulse = atHive ? 0.55 + 0.3 * Math.sin(tSec * 8) : 0;
+        hiveGlowRef.current.setAttribute('opacity', pulse.toFixed(2));
+      }
+
+      // Render active pollen sparkles
+      if (sparkGroupRef.current) {
+        const group = sparkGroupRef.current;
+        while (group.childNodes.length < st.sparks.length) {
+          const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+          group.appendChild(c);
+        }
+        while (group.childNodes.length > st.sparks.length) {
+          group.removeChild(group.lastChild!);
+        }
+        for (let i = 0; i < st.sparks.length; i += 1) {
+          const sp = st.sparks[i];
+          const alpha = Math.max(0, 1 - sp.age / sp.life);
+          const node = group.childNodes[i] as SVGCircleElement;
+          node.setAttribute('cx', sp.x.toFixed(1));
+          node.setAttribute('cy', sp.y.toFixed(1));
+          node.setAttribute('r', (sp.r * (0.6 + 0.4 * alpha)).toFixed(2));
+          node.setAttribute('fill', sp.color);
+          node.setAttribute('opacity', alpha.toFixed(2));
+        }
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [hasSupporterPass]);
+
+  // When tapped, send Sunny on an immediate joyful zip to a flower!
+  useEffect(() => {
+    if (zipNonce > 0) {
+      triggerZipRef.current?.(true);
+    }
+  }, [zipNonce]);
+
+  const wingFill = hasSupporterPass ? 'rgba(205, 243, 255, 0.92)' : 'rgba(255, 255, 255, 0.9)';
+  const wingStroke = hasSupporterPass ? '#38bdf8' : '#93c5fd';
+  const trailStroke = hasSupporterPass ? '#7dd3fc' : '#fde047';
+
   return (
-    <svg className="mascot" viewBox="0 0 220 170" role="img" aria-label="Sunny the prairie honeybee">
-      <ellipse cx="110" cy="159" rx="88" ry="9" fill="rgba(60,30,10,.22)" />
-      {/* cozy painted wooden prairie beehive + clover */}
-      <g transform="translate(26 62)">
-        <rect x="10" y="72" width="58" height="14" rx="4" fill="#7c4a1d" />
-        <rect x="14" y="54" width="50" height="20" rx="5" fill="#fffbeb" stroke="#92400e" strokeWidth="2.5" />
-        <rect x="14" y="34" width="50" height="20" rx="5" fill="#fef3c7" stroke="#92400e" strokeWidth="2.5" />
-        <path d="M8 36 L39 14 L70 36 Z" fill="#d97706" stroke="#78350f" strokeWidth="2.6" strokeLinejoin="round" />
-        <ellipse cx="39" cy="66" rx="8" ry="5" fill="#451a03" />
-        <rect x="30" y="71" width="18" height="3.5" rx="1.7" fill="#b45309" />
+    <svg className="mascot" viewBox="0 0 340 185" role="img" aria-label="Sunny the prairie honeybee">
+      {/* Stationary shadows anchored firmly under the beehive and wildflower patch */}
+      <ellipse cx="58" cy="169" rx="38" ry="6.5" fill="rgba(52, 28, 8, 0.24)" />
+      <ellipse cx="115" cy="168" rx="16" ry="3.6" fill="rgba(52, 28, 8, 0.16)" />
+      <ellipse cx="274" cy="169" rx="52" ry="6.8" fill="rgba(52, 28, 8, 0.22)" />
+
+      {/* Sunny's independent ground shadow that follows Sunny across the meadow */}
+      <ellipse ref={beeShadowRef} cx="162" cy="169" rx="20" ry="4" fill="rgba(52, 28, 8, 0.24)" />
+
+      {/* ---------- Cozy Painted Prairie Beehive (Stationary) ---------- */}
+      <g transform="translate(20 68)">
+        {/* wooden hive stand */}
+        <rect x="10" y="88" width="56" height="10" rx="3.5" fill="#7c4a1d" stroke="#451a03" strokeWidth="2" />
+        <rect x="15" y="96" width="8" height="7" rx="2" fill="#5c3415" />
+        <rect x="53" y="96" width="8" height="7" rx="2" fill="#5c3415" />
+        {/* bottom brood box */}
+        <rect x="13" y="64" width="50" height="25" rx="4.5" fill="#fffbeb" stroke="#92400e" strokeWidth="2.4" />
+        <rect x="29" y="71" width="18" height="3.2" rx="1.6" fill="#d97706" opacity="0.55" />
+        {/* upper honey super */}
+        <rect x="13" y="40" width="50" height="24" rx="4.5" fill="#fef3c7" stroke="#92400e" strokeWidth="2.4" />
+        <rect x="29" y="49" width="18" height="3.2" rx="1.6" fill="#d97706" opacity="0.55" />
+        {/* warm cedar gable roof + honeycomb emblem */}
+        <path d="M6 43 L38 18 L70 43 Z" fill="#d97706" stroke="#78350f" strokeWidth="2.5" strokeLinejoin="round" />
+        <path d="M12 41 L38 21.5 L64 41" fill="none" stroke="#fbbf24" strokeWidth="1.6" opacity="0.55" />
+        <polygon
+          points="38,26 42.5,28.6 42.5,33.8 38,36.4 33.5,33.8 33.5,28.6"
+          fill="#fde047"
+          stroke="#78350f"
+          strokeWidth="1.5"
+        />
+        {/* hive entrance + landing board */}
+        <ellipse cx="38" cy="83" rx="8.5" ry="5" fill="#451a03" />
+        <circle ref={hiveGlowRef} cx="38" cy="83" r="11" fill="#fde047" opacity="0" />
+        <rect x="27" y="87" width="22" height="3.8" rx="1.9" fill="#b45309" />
+        {/* cute amber honey jar tucked beside the hive */}
+        <g transform="translate(64 78)">
+          <rect x="1" y="7" width="14" height="15" rx="4.5" fill="#f59e0b" stroke="#78350f" strokeWidth="1.8" />
+          <path d="M3.5 11 Q8 13 12.5 11" stroke="#fde68a" strokeWidth="1.6" fill="none" strokeLinecap="round" />
+          <path d="M0 7 Q8 3 16 7 L14 10 H2 Z" fill="#fef3c7" stroke="#78350f" strokeWidth="1.5" />
+        </g>
+        {/* grounded grass tufts at the hive base */}
+        <path
+          d="M6 102 Q3 93 0 89 M10 102 Q10 92 14 88 M68 102 Q72 93 77 90"
+          stroke="#35822b"
+          strokeWidth="2.6"
+          strokeLinecap="round"
+          fill="none"
+        />
       </g>
-      {/* prairie wildflowers */}
-      <g transform="translate(170 112)">
-        <path d="M12 42 Q14 24 10 10" stroke="#3f8f38" strokeWidth="3.8" strokeLinecap="round" fill="none" />
-        <circle cx="10" cy="10" r="8.5" fill="#f472b6" />
-        <circle cx="10" cy="10" r="3.5" fill="#fde047" />
+
+      {/* ---------- Left Sweet Pink Prairie Clover ---------- */}
+      <g className="meadow-sway meadow-sway-1" style={{ transformOrigin: '115px 168px' }}>
+        <g
+          ref={(el) => {
+            flowerRefs.current.clover = el;
+          }}
+          style={{ transformOrigin: '115px 168px' }}
+        >
+          <path d="M115 168 Q112 150 115 130" stroke="#35822b" strokeWidth="3.4" strokeLinecap="round" fill="none" />
+          <ellipse cx="107" cy="154" rx="7" ry="4" transform="rotate(-24 107 154)" fill="#49a838" />
+          <ellipse cx="123" cy="151" rx="7" ry="4" transform="rotate(24 123 151)" fill="#49a838" />
+          <circle cx="115" cy="127" r="9.5" fill="#ec4899" stroke="#9d174d" strokeWidth="1.6" />
+          <circle cx="111.5" cy="124" r="5.2" fill="#f472b6" />
+          <circle cx="118.5" cy="125" r="4.6" fill="#f9a8d4" opacity="0.85" />
+          <circle cx="115" cy="121.5" r="3.4" fill="#fbcfe8" opacity="0.85" />
+        </g>
       </g>
-      {/* cheerful hovering Prairie Honeybee */}
-      <g transform="translate(88 22) rotate(-5 52 54)">
-        <ellipse cx="36" cy="24" rx="28" ry="14" transform="rotate(-22 36 24)" fill="rgba(255,255,255,.9)" stroke="#93c5fd" strokeWidth="2.2" />
-        <ellipse cx="62" cy="20" rx="26" ry="13" transform="rotate(18 62 20)" fill="rgba(255,255,255,.86)" stroke="#93c5fd" strokeWidth="2.2" />
-        <ellipse cx="44" cy="58" rx="38" ry="26" fill="#fbbf24" stroke="#3b200c" strokeWidth="3" />
-        <path d="M24 35 Q20 58 24 81" stroke="#3b200c" strokeWidth="8.2" strokeLinecap="round" fill="none" />
-        <path d="M46 32 Q42 58 46 84" stroke="#3b200c" strokeWidth="8.6" strokeLinecap="round" fill="none" />
-        <path d="M6 58 L-4 60 L6 63 Z" fill="#3b200c" />
-        <ellipse cx="36" cy="46" rx="18" ry="6" fill="#fef08a" opacity=".6" />
-        <circle cx="80" cy="54" r="21" fill="#6b3d17" stroke="#3b200c" strokeWidth="2.8" />
-        <path d="M74 34 Q82 16 95 14" stroke="#3b200c" strokeWidth="2.8" strokeLinecap="round" fill="none" />
-        <path d="M86 36 Q96 20 108 20" stroke="#3b200c" strokeWidth="2.8" strokeLinecap="round" fill="none" />
-        <circle cx="95" cy="14" r="3.4" fill="#fbbf24" />
-        <circle cx="108" cy="20" r="3.4" fill="#fbbf24" />
-        <circle cx="79" cy="50" r="6.2" fill="#fff" />
-        <circle cx="94" cy="50" r="6.2" fill="#fff" />
-        <circle cx="81" cy="50.5" r="3.1" fill="#26323a" />
-        <circle cx="96" cy="50.5" r="3.1" fill="#26323a" />
-        <circle cx="82" cy="49" r="1.2" fill="#fff" />
-        <circle cx="97" cy="49" r="1.2" fill="#fff" />
-        <circle cx="73" cy="60" r="3.6" fill="#ff8aa0" opacity=".62" />
-        <circle cx="100" cy="60" r="3.6" fill="#ff8aa0" opacity=".62" />
-        <path d="M80 63 q7 6 14 0" stroke="#fde68a" strokeWidth="2.8" fill="none" strokeLinecap="round" />
+
+      {/* ---------- Right Iowa Prairie Wildflower Patch (3 Blossoms + Lush Foliage) ---------- */}
+      <g>
+        {/* Back foliage & prairie grass blades */}
+        <path
+          d="M224 170 Q216 146 210 132 M258 170 Q256 142 262 124 M296 170 Q302 146 312 134 M322 170 Q328 154 333 144"
+          stroke="#2f7d28"
+          strokeWidth="3"
+          strokeLinecap="round"
+          fill="none"
+        />
+
+        {/* 1. Golden Black-Eyed Susan (x=238, y=110) */}
+        <g className="meadow-sway meadow-sway-2" style={{ transformOrigin: '240px 169px' }}>
+          <g
+            ref={(el) => {
+              flowerRefs.current.susan = el;
+            }}
+            style={{ transformOrigin: '240px 169px' }}
+          >
+            <path d="M242 169 Q234 142 238 112" stroke="#3b8c2e" strokeWidth="3.8" strokeLinecap="round" fill="none" />
+            <ellipse cx="229" cy="146" rx="9" ry="4.4" transform="rotate(-28 229 146)" fill="#4cb03c" />
+            <ellipse cx="247" cy="140" rx="8.5" ry="4.2" transform="rotate(25 247 140)" fill="#4cb03c" />
+            <g transform="translate(238 110)">
+              {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (
+                <ellipse
+                  key={deg}
+                  cx="10.5"
+                  cy="0"
+                  rx="7.5"
+                  ry="3.6"
+                  transform={`rotate(${deg})`}
+                  fill="#facc15"
+                  stroke="#ca8a04"
+                  strokeWidth="1.1"
+                />
+              ))}
+              <circle cx="0" cy="0" r="6.2" fill="#451a03" stroke="#290f02" strokeWidth="1.3" />
+              <circle cx="-1.8" cy="-1.6" r="1.4" fill="#f59e0b" opacity="0.85" />
+            </g>
+          </g>
+        </g>
+
+        {/* 2. Tall Purple Prairie Coneflower (x=278, y=96) */}
+        <g className="meadow-sway meadow-sway-3" style={{ transformOrigin: '276px 170px' }}>
+          <g
+            ref={(el) => {
+              flowerRefs.current.coneflower = el;
+            }}
+            style={{ transformOrigin: '276px 170px' }}
+          >
+            <path d="M275 170 Q282 136 278 98" stroke="#2f7d28" strokeWidth="4" strokeLinecap="round" fill="none" />
+            <ellipse cx="268" cy="138" rx="10" ry="4.6" transform="rotate(-24 268 138)" fill="#4cb03c" />
+            <ellipse cx="288" cy="132" rx="9.5" ry="4.5" transform="rotate(24 288 132)" fill="#4cb03c" />
+            <g transform="translate(278 96)">
+              {[-62, -38, -14, 14, 38, 62].map((deg, idx) => (
+                <ellipse
+                  key={idx}
+                  cx="0"
+                  cy="10.5"
+                  rx="3.8"
+                  ry="9.2"
+                  transform={`rotate(${deg})`}
+                  fill="#c084fc"
+                  stroke="#7e22ce"
+                  strokeWidth="1.1"
+                />
+              ))}
+              <ellipse cx="0" cy="-1.5" rx="7.2" ry="6.2" fill="#ea580c" stroke="#7c2d12" strokeWidth="1.4" />
+              <circle cx="-2.2" cy="-3" r="1.3" fill="#fde047" />
+              <circle cx="2" cy="-2.2" r="1.2" fill="#fde047" />
+            </g>
+          </g>
+        </g>
+
+        {/* 3. Sunny Prairie Daisy (x=308, y=128) */}
+        <g className="meadow-sway meadow-sway-1" style={{ transformOrigin: '304px 169px' }}>
+          <g
+            ref={(el) => {
+              flowerRefs.current.daisy = el;
+            }}
+            style={{ transformOrigin: '304px 169px' }}
+          >
+            <path d="M303 169 Q310 150 308 130" stroke="#3b8c2e" strokeWidth="3.5" strokeLinecap="round" fill="none" />
+            <ellipse cx="316" cy="152" rx="8" ry="4" transform="rotate(28 316 152)" fill="#4cb03c" />
+            <g transform="translate(308 128)">
+              {[0, 51, 102, 153, 204, 255, 306].map((deg) => (
+                <ellipse
+                  key={deg}
+                  cx="8.5"
+                  cy="0"
+                  rx="6.2"
+                  ry="3.2"
+                  transform={`rotate(${deg})`}
+                  fill="#fffbeb"
+                  stroke="#d97706"
+                  strokeWidth="1"
+                />
+              ))}
+              <circle cx="0" cy="0" r="5" fill="#f59e0b" stroke="#92400e" strokeWidth="1.2" />
+            </g>
+          </g>
+        </g>
+      </g>
+
+      {/* Fading golden flight ribbon & floating pollen sparkles */}
+      <path
+        ref={flightTrailRef}
+        d=""
+        fill="none"
+        stroke={trailStroke}
+        strokeWidth="2.8"
+        strokeLinecap="round"
+        strokeDasharray="3 5"
+        opacity="0"
+      />
+      <g ref={sparkGroupRef} />
+
+      {/* ---------- Sunny the Prairie Honeybee (Autonomous 60fps Flyer) ---------- */}
+      <g ref={beeGroupRef} transform="translate(162 78) rotate(-4)">
+        <g ref={beeBodyFlipRef}>
+          {/* Back fluttering wing */}
+          <ellipse
+            ref={wingBackRef}
+            cx="-7"
+            cy="-17"
+            rx="17"
+            ry="8.5"
+            transform="rotate(-22 -7 -17)"
+            fill={wingFill}
+            stroke={wingStroke}
+            strokeWidth="1.6"
+          />
+          {/* Front fluttering wing */}
+          <ellipse
+            ref={wingFrontRef}
+            cx="7"
+            cy="-19"
+            rx="15.5"
+            ry="8"
+            transform="rotate(18 7 -19)"
+            fill={wingFill}
+            stroke={wingStroke}
+            strokeWidth="1.6"
+          />
+          {/* Plump striped honeybee abdomen */}
+          <ellipse cx="-6" cy="0" rx="22" ry="15.5" fill="#fbbf24" stroke="#3b200c" strokeWidth="2.4" />
+          <path d="M-17 -13 Q-20 0 -17 13" stroke="#3b200c" strokeWidth="5.2" strokeLinecap="round" fill="none" />
+          <path d="M-4 -14.5 Q-7 0 -4 14.5" stroke="#3b200c" strokeWidth="5.5" strokeLinecap="round" fill="none" />
+          {/* Little stinger tip */}
+          <path d="M-28 -1.5 L-34 0.5 L-28 2.5 Z" fill="#3b200c" />
+          {/* Warm sunlit back highlight */}
+          <ellipse cx="-10" cy="-7" rx="10.5" ry="3.6" fill="#fef08a" opacity="0.62" />
+          {/* Golden pollen basket on hind leg */}
+          <circle cx="-8" cy="14" r="4.2" fill="#f59e0b" stroke="#78350f" strokeWidth="1.2" />
+          {/* Cheerful fuzzy head + antennae */}
+          <circle cx="15" cy="-2.5" r="12.8" fill="#6b3d17" stroke="#3b200c" strokeWidth="2.2" />
+          <path d="M11 -14 Q16 -25 24 -26.5" stroke="#3b200c" strokeWidth="2.1" strokeLinecap="round" fill="none" />
+          <path d="M18 -13 Q24 -22.5 32 -22.5" stroke="#3b200c" strokeWidth="2.1" strokeLinecap="round" fill="none" />
+          <circle cx="24" cy="-26.5" r="2.4" fill="#fbbf24" />
+          <circle cx="32" cy="-22.5" r="2.4" fill="#fbbf24" />
+          {/* Friendly eyes, rosy cheeks & smile */}
+          <circle cx="14.5" cy="-5" r="3.9" fill="#fff" />
+          <circle cx="23.5" cy="-5" r="3.9" fill="#fff" />
+          <circle cx="15.8" cy="-4.7" r="2" fill="#26323a" />
+          <circle cx="24.8" cy="-4.7" r="2" fill="#26323a" />
+          <circle cx="16.4" cy="-5.6" r="0.8" fill="#fff" />
+          <circle cx="25.4" cy="-5.6" r="0.8" fill="#fff" />
+          <circle cx="10.8" cy="1.2" r="2.4" fill="#ff8aa0" opacity="0.65" />
+          <circle cx="26.8" cy="1.2" r="2.4" fill="#ff8aa0" opacity="0.65" />
+          <path d="M15 3.2 q4.4 3.8 8.8 0" stroke="#fde68a" strokeWidth="2" fill="none" strokeLinecap="round" />
+        </g>
       </g>
     </svg>
   );
@@ -695,6 +1291,47 @@ const TILLY_QUIPS = [
   'Prairie wildflowers are blooming along Hwy 30!',
 ];
 
+function ShowdownCrestSvg() {
+  return (
+    <svg className="showdown-home-svg" viewBox="0 0 36 36" width="30" height="30" aria-hidden="true">
+      <defs>
+        <linearGradient id="showdownShieldGold" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#fff3b0" />
+          <stop offset="50%" stopColor="#fbbf24" />
+          <stop offset="100%" stopColor="#d97706" />
+        </linearGradient>
+        <linearGradient id="showdownShieldCore" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#1e40af" />
+          <stop offset="100%" stopColor="#0f172a" />
+        </linearGradient>
+      </defs>
+      {/* Crossed duel blades behind the Blue Ribbon crest */}
+      <g stroke="#fffbeb" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+        <line x1="6" y1="29" x2="29" y2="6" />
+        <line x1="5.5" y1="24.5" x2="10.5" y2="29.5" />
+        <line x1="30" y1="29" x2="7" y2="6" />
+        <line x1="25.5" y1="29.5" x2="30.5" y2="24.5" />
+      </g>
+      {/* Blue Ribbon Arena shield */}
+      <path
+        d="M 18 5.5 L 28.5 9.5 V 18.2 C 28.5 24.4 23.9 29.2 18 31.4 C 12.1 29.2 7.5 24.4 7.5 18.2 V 9.5 Z"
+        fill="url(#showdownShieldCore)"
+        stroke="url(#showdownShieldGold)"
+        strokeWidth="2.4"
+        strokeLinejoin="round"
+      />
+      {/* Crisp golden duel lightning bolt */}
+      <path
+        d="M 19.6 10.2 L 13.4 19.1 H 17.7 L 16.3 26.2 L 22.8 17.1 H 18.4 Z"
+        fill="url(#showdownShieldGold)"
+        stroke="#78350f"
+        strokeWidth="0.9"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 function HomeTab({
   progress,
   harvestDrop,
@@ -703,6 +1340,7 @@ function HomeTab({
   onOpenDailyRewards,
   onOpenPostcards,
   onOpenRanks,
+  onOpenShowdown,
   onTap,
   featuredToday,
   pinnedNeighborPhoto,
@@ -715,6 +1353,7 @@ function HomeTab({
   onOpenDailyRewards: () => void;
   onOpenPostcards: () => void;
   onOpenRanks: () => void;
+  onOpenShowdown: () => void;
   onTap: () => void;
   /** Today's featured player photo, if one is scheduled. */
   featuredToday: FeaturedPuzzle | null;
@@ -723,8 +1362,9 @@ function HomeTab({
   onOpenNeighborPhoto: () => void;
 }) {
   const [quipIndex, setQuipIndex] = useState(() => progress.cleared.length % TILLY_QUIPS.length);
-  // Tilly only talks when tapped, then the bubble fades away so the farm stays calm.
+  // Sunny talks when tapped and zips joyfully over to a wildflower; the bubble fades away so the meadow stays calm.
   const [quipVisible, setQuipVisible] = useState(false);
+  const [beeZipNonce, setBeeZipNonce] = useState(0);
   useEffect(() => {
     if (!quipVisible) return undefined;
     const timer = window.setTimeout(() => setQuipVisible(false), 3200);
@@ -832,6 +1472,7 @@ function HomeTab({
         : `${Math.floor(todayBestCleanMs / 60_000)}:${((todayBestCleanMs % 60_000) / 1000).toFixed(1).padStart(4, '0')}`
       : null;
   const now = useNow(15_000);
+  const showdownState = settleShowdown(progress, now).showdown;
   const sponsorBundle = useLiveSponsors();
   const weeklyPresenter = ENABLE_SPONSORS ? resolvePrizePresenter(sponsorBundle, 'week', now) : null;
   const weekReset = periodResetInfo('week', now);
@@ -945,6 +1586,34 @@ function HomeTab({
         }}
       />
 
+      <button
+        type="button"
+        className={`showdown-home-pin ${showdownState.tickets >= MAX_SHOWDOWN_TICKETS ? 'is-full' : ''} ${weeklyPresenter ? 'has-sponsor-above' : ''}`}
+        onClick={() => {
+          onTap();
+          onOpenShowdown();
+        }}
+        aria-label={`Iowa Showdown 1v1 Duel: ${showdownState.tickets} of ${MAX_SHOWDOWN_TICKETS} tickets ready${showdownState.currentStreak > 0 ? `, ${showdownState.currentStreak}-win streak active` : ''}. Open Showdown Arena.`}
+      >
+        <span className="showdown-home-emblem">
+          <ShowdownCrestSvg />
+          <span
+            className={`showdown-home-tickets ${showdownState.tickets === 0 ? 'is-empty' : ''}`}
+            aria-hidden="true"
+          >
+            <Ticket size={10} strokeWidth={2.6} />
+            {showdownState.tickets}
+          </span>
+          {showdownState.currentStreak > 0 && (
+            <span className="showdown-home-streak" aria-hidden="true">
+              <Flame size={10} fill="currentColor" />
+              {showdownState.currentStreak}
+            </span>
+          )}
+        </span>
+        <span className="showdown-home-label">Showdown</span>
+      </button>
+
       {ENABLE_SPONSORS && (
         <SponsorLockup
           flight={weeklyPresenter}
@@ -995,6 +1664,7 @@ function HomeTab({
           onTap();
           if (quipVisible) setQuipIndex((index) => (index + 1) % TILLY_QUIPS.length);
           setQuipVisible(true);
+          setBeeZipNonce((n) => n + 1);
         }}
         aria-label="Tap Sunny the honeybee for an Iowa saying"
       >
@@ -1003,17 +1673,23 @@ function HomeTab({
             {TILLY_QUIPS[quipIndex]}
           </span>
         )}
-        <MascotTractor />
+        <MascotTractor hasSupporterPass={progress.hasSupporterPass} zipNonce={beeZipNonce} />
       </button>
 
       <div className="play-area">
-        <button className="play-button" onClick={onPlay}>
+        <button
+          className="play-button"
+          onClick={onPlay}
+          aria-label={allDone ? 'Play Again' : `Play Level ${levelId}, ${chapter.county}, ${level.difficulty.tier}`}
+        >
           {allDone ? 'Play Again' : `Level ${levelId}`}
         </button>
-        {/* Only flag the difficulty spikes; easy and normal levels just say "Level N". */}
-        {!allDone && (level.difficulty.tier === 'Hard' || level.difficulty.tier === 'Super Hard') && (
-          <span className={`tier-badge tier-${level.difficulty.tier.toLowerCase().replace(' ', '-')}`}>
-            {level.difficulty.tier} level
+        {!allDone && (
+          <span className="play-level-meta">
+            {chapter.county}
+            <span className={`tier-badge tier-${level.difficulty.tier.toLowerCase().replace(' ', '-')}`}>
+              {level.difficulty.tier}
+            </span>
           </span>
         )}
       </div>
@@ -2237,6 +2913,11 @@ export function HomeScreen({
   lastDailyBooster,
   onClaimDailyReward,
   onDailyRewardsShown,
+  openRanksSignal,
+  onStartShowdown,
+  showdownMatching,
+  onWatchAdShowdownTicket,
+  onBuyCoinShowdownTicket,
   backActionRef,
 }: {
   progress: Progress;
@@ -2280,10 +2961,25 @@ export function HomeScreen({
   lastDailyBooster?: BoosterId | null;
   onClaimDailyReward?: () => void;
   onDailyRewardsShown?: () => void;
+  /** Optional signal from GameApp to jump directly to Ranks -> Showdown (1v1) or Leaderboard. */
+  openRanksSignal?: { subTab: RanksSubTab; nonce: number } | null;
+  onStartShowdown: () => void;
+  showdownMatching?: boolean;
+  onWatchAdShowdownTicket: () => void;
+  onBuyCoinShowdownTicket: () => void;
   /** Optional ref allowing Android hardware back button to dismiss open Home modals/tabs cleanly. */
   backActionRef?: MutableRefObject<(() => boolean) | null>;
 }) {
-  const [tab, setTab] = useState<Tab>('home');
+  const [tab, setTab] = useState<Tab>(() => (openRanksSignal ? 'ranks' : 'home'));
+  const [ranksTarget, setRanksTarget] = useState<{ subTab: RanksSubTab; nonce: number } | null>(
+    openRanksSignal ?? null,
+  );
+
+  useEffect(() => {
+    if (!openRanksSignal) return;
+    setRanksTarget(openRanksSignal);
+    setTab('ranks');
+  }, [openRanksSignal]);
   const hadSeenWelcomeOnMount = useRef(progress.seenFeatures.includes(WELCOME_INTRO_FEATURE));
   const [welcomeOpen, setWelcomeOpen] = useState(() => !progress.seenFeatures.includes(WELCOME_INTRO_FEATURE));
   const [dailyRewardsOpen, setDailyRewardsOpen] = useState(false);
@@ -2308,7 +3004,14 @@ export function HomeScreen({
   const [sendCounty, setSendCounty] = useState<string | undefined>(undefined);
   const go = (next: Tab) => {
     onTap();
+    if (next === 'ranks') {
+      setRanksTarget(null);
+    }
     setTab(next);
+  };
+  const openRanksSubTab = (subTab: RanksSubTab) => {
+    setRanksTarget((prev) => ({ subTab, nonce: (prev?.nonce ?? 0) + 1 }));
+    setTab('ranks');
   };
 
   useEffect(() => {
@@ -2436,7 +3139,10 @@ export function HomeScreen({
           <button
             type="button"
             className="avatar avatar-button"
-            onClick={() => go('ranks')}
+            onClick={() => {
+              onTap();
+              openRanksSubTab('leaderboard');
+            }}
             aria-label="Open Leaderboard"
           >
             <TractorBadge />
@@ -2480,7 +3186,11 @@ export function HomeScreen({
               onDailyRewardsShown?.();
             }}
             onOpenPostcards={() => go('postcards')}
-            onOpenRanks={() => go('ranks')}
+            onOpenRanks={() => {
+              onTap();
+              openRanksSubTab('leaderboard');
+            }}
+            onOpenShowdown={() => openRanksSubTab('showdown')}
             onTap={onTap}
             featuredToday={featuredToday}
             pinnedNeighborPhoto={homePhotos[0] ?? null}
@@ -2500,6 +3210,12 @@ export function HomeScreen({
             onProfileSaved={onProfileSaved}
             onRedeemInviteCode={onRedeemInviteCode}
             onTap={onTap}
+            initialSubTab={ranksTarget?.subTab}
+            subTabSignalNonce={ranksTarget?.nonce}
+            onStartShowdown={onStartShowdown}
+            showdownMatching={showdownMatching}
+            onWatchAdShowdownTicket={onWatchAdShowdownTicket}
+            onBuyCoinShowdownTicket={onBuyCoinShowdownTicket}
           />
         )}
         {tab === 'postcards' && (

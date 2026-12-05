@@ -328,12 +328,12 @@
     "credit": "Photo: MisterE727 (CC0)"
   },
   "madison-clark-tower": {
-    "title": "File:Winterset, Iowa (14210536504).jpg",
-    "author": "Ken Lund from Reno, Nevada, USA",
-    "license": "CC BY-SA 2.0",
-    "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0",
-    "source": "https://commons.wikimedia.org/wiki/File:Winterset,_Iowa_(14210536504).jpg",
-    "credit": "Photo: Ken Lund from Reno, Nevada, USA / CC BY-SA 2.0, via Wikimedia Commons"
+    "title": "File:Clark Tower.jpg",
+    "author": "Hurstbergn",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Clark_Tower.jpg",
+    "credit": "Photo: Hurstbergn / CC BY-SA 4.0, via Wikimedia Commons"
   },
   "madison-courthouse": {
     "title": "File:Madison County, Iowa Courthouse.jpg",
@@ -342,6 +342,14 @@
     "licenseUrl": "http://creativecommons.org/licenses/by-sa/3.0/",
     "source": "https://commons.wikimedia.org/wiki/File:Madison_County,_Iowa_Courthouse.jpg",
     "credit": "Photo: en:User:Cburnett / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "madison-covered-bridge-festival": {
+    "title": "File:Winterset.jpg",
+    "author": "Guimir",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Winterset.jpg",
+    "credit": "Photo: Guimir / CC BY-SA 3.0, via Wikimedia Commons"
   },
   "madison-cutler-bridge": {
     "title": "File:Cutler Donahoe Covered Bridge.jpg",
@@ -368,12 +376,20 @@
     "credit": "Photo: Ymblanter / CC BY-SA 4.0, via Wikimedia Commons"
   },
   "madison-john-wayne": {
-    "title": "File:John Wayne Birthplace Museum in Winterset.jpg",
-    "author": "Ser Amantio di Nicolao",
-    "license": "CC0",
-    "licenseUrl": "http://creativecommons.org/publicdomain/zero/1.0/deed.en",
-    "source": "https://commons.wikimedia.org/wiki/File:John_Wayne_Birthplace_Museum_in_Winterset.jpg",
-    "credit": "Photo: Ser Amantio di Nicolao (CC0)"
+    "title": "File:Birthplace of John Wayne.jpg",
+    "author": "Joe Passe",
+    "license": "CC BY-SA 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Birthplace_of_John_Wayne.jpg",
+    "credit": "Photo: Joe Passe / CC BY-SA 2.0, via Wikimedia Commons"
+  },
+  "madison-limestone": {
+    "title": "File:North River Stone Schoolhouse in Winterset, Iowa.jpg",
+    "author": "Teddi Yaeger",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:North_River_Stone_Schoolhouse_in_Winterset,_Iowa.jpg",
+    "credit": "Photo: Teddi Yaeger / CC BY-SA 4.0, via Wikimedia Commons"
   },
   "madison-pammel-park": {
     "title": "File:WintersetIAPark2.JPG",

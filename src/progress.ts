@@ -19,6 +19,7 @@ import {
   neighborPostcardPopCans,
   periodKeysForDateKey,
   rankForPopCans,
+  showdownWinPopCans,
   type LeaderboardPeriod,
   type PuzzleTier,
   type XpEventKind,
@@ -129,6 +130,52 @@ export interface LeaderboardProfile {
   joinedAt: string;
 }
 
+export type ShowdownLeague = 'clover' | 'prairie' | 'heartland' | 'blue_ribbon';
+
+export interface ShowdownState {
+  /** Free Showdown Tickets currently held (0..MAX_SHOWDOWN_TICKETS). */
+  tickets: number;
+  /** Epoch ms when the next free ticket regenerates, or null while full. */
+  ticketRefillAt: number | null;
+  /** America/Chicago YYYY-MM-DD when tickets were last refilled to MAX_SHOWDOWN_TICKETS on daily reset. */
+  ticketResetDay: string;
+  /** Current 5-win streak progress (0..5; wraps to 0 after claiming Win 5). */
+  currentStreak: number;
+  /** All-time best Showdown win streak (0..5). */
+  bestStreak: number;
+  /** Arena Trophies earned during the current Central Time week (`chicagoWeekKey`). */
+  weeklyTrophies: number;
+  /** Central Time week key (`YYYY-Www`) for `weeklyTrophies`. */
+  trophiesWeekKey: string;
+  /** Current League tier derived from `weeklyTrophies`. */
+  league: ShowdownLeague;
+  /** Lifetime Showdown wins. */
+  wins: number;
+  /** Lifetime Showdown losses. */
+  losses: number;
+  /** Total Showdown duels launched. */
+  duelsPlayed: number;
+}
+
+export interface ShowdownOutcomeSummary {
+  won: boolean;
+  /** 1..5 milestone step claimed on a win, or null on a loss. */
+  milestoneStep: 1 | 2 | 3 | 4 | 5 | null;
+  prevStreak: number;
+  /** Stored streak after settlement (wraps to 0 after claiming Win 5; resets to 0 on loss). */
+  newStreak: number;
+  completedFullLadder: boolean;
+  coinsGained: number;
+  popCansRaw: number;
+  popCansCounted: number;
+  popCansCapped: number;
+  boosterGranted: BoosterId | null;
+  honeyJarsGained: number;
+  trophiesGained: number;
+  prevLeague: ShowdownLeague;
+  newLeague: ShowdownLeague;
+}
+
 export interface XpGrantLine {
   label: string;
   xp: number;
@@ -226,6 +273,8 @@ export interface Progress {
   pendingXpQueue: PendingXpEvent[];
   /** Optional public Leaderboard profile created at Level 10+. */
   leaderboardProfile: LeaderboardProfile | null;
+  /** 1v1 Iowa Showdown asynchronous duel tickets, streak ladder, trophies, and league standing. */
+  showdown: ShowdownState;
 }
 
 export type BoosterCounts = Record<BoosterId, number>;
@@ -309,6 +358,35 @@ export const DIESEL_REFILL_MS = 30 * MINUTE;
 /** Coins to fill the tank right away. */
 export const DIESEL_TANK_COST = 100;
 
+/* ---------- Iowa Showdown (1v1 Arena) ---------- */
+/** Maximum free Showdown Tickets held at once. */
+export const MAX_SHOWDOWN_TICKETS = 3;
+/** Free Showdown Ticket regeneration interval (1 ticket every 3 hours). */
+export const SHOWDOWN_TICKET_REFILL_MS = 3 * 60 * MINUTE;
+/** Coin cost to purchase +1 Showdown Ticket when out of tickets. */
+export const SHOWDOWN_TICKET_COIN_COST = 40;
+
+export function showdownLeagueForTrophies(weeklyTrophies: number): ShowdownLeague {
+  if (weeklyTrophies >= 180) return 'blue_ribbon';
+  if (weeklyTrophies >= 100) return 'heartland';
+  if (weeklyTrophies >= 40) return 'prairie';
+  return 'clover';
+}
+
+const emptyShowdownState = (now = Date.now()): ShowdownState => ({
+  tickets: MAX_SHOWDOWN_TICKETS,
+  ticketRefillAt: null,
+  ticketResetDay: chicagoDateKey(now),
+  currentStreak: 0,
+  bestStreak: 0,
+  weeklyTrophies: 0,
+  trophiesWeekKey: chicagoWeekKey(now),
+  league: 'clover',
+  wins: 0,
+  losses: 0,
+  duelsPlayed: 0,
+});
+
 const emptyPeriodTally = (key: string): PeriodTally => ({
   key,
   countedXp: 0,
@@ -367,6 +445,7 @@ export function defaultProgress(now = Date.now()): Progress {
     claimedMilestones: [],
     pendingXpQueue: [],
     leaderboardProfile: null,
+    showdown: emptyShowdownState(now),
   };
 }
 
@@ -432,6 +511,7 @@ interface StoredProgress {
   claimedMilestones?: string[];
   pendingXpQueue?: PendingXpEvent[];
   leaderboardProfile?: LeaderboardProfile | null;
+  showdown?: Partial<ShowdownState> | null;
 }
 
 const idByKey = new Map(LEVELS.map((level) => [level.key, level.id]));
@@ -568,35 +648,141 @@ function computeLegacyBackfill(cleared: number[], stars: Record<string, 2 | 3>):
   return { popCans, milestones };
 }
 
+function sanitizeShowdownState(raw: unknown, now = Date.now()): ShowdownState {
+  const fallback = emptyShowdownState(now);
+  if (!raw || typeof raw !== 'object') return fallback;
+  const obj = raw as Partial<ShowdownState>;
+  const tickets = Number.isInteger(obj.tickets)
+    ? Math.max(0, Math.min(MAX_SHOWDOWN_TICKETS, obj.tickets as number))
+    : fallback.tickets;
+  const ticketRefillAt = Number.isFinite(obj.ticketRefillAt) ? (obj.ticketRefillAt as number) : null;
+  const ticketResetDay =
+    typeof obj.ticketResetDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj.ticketResetDay)
+      ? obj.ticketResetDay
+      : fallback.ticketResetDay;
+  const currentStreak = Number.isInteger(obj.currentStreak)
+    ? Math.max(0, Math.min(5, obj.currentStreak as number))
+    : 0;
+  const bestStreak = Number.isInteger(obj.bestStreak)
+    ? Math.max(currentStreak, obj.bestStreak as number)
+    : currentStreak;
+  const trophiesWeekKey =
+    typeof obj.trophiesWeekKey === 'string' && obj.trophiesWeekKey.length > 0
+      ? obj.trophiesWeekKey
+      : fallback.trophiesWeekKey;
+  const weeklyTrophies = Number.isInteger(obj.weeklyTrophies) ? Math.max(0, obj.weeklyTrophies as number) : 0;
+  const wins = Number.isInteger(obj.wins) ? Math.max(0, obj.wins as number) : 0;
+  const losses = Number.isInteger(obj.losses) ? Math.max(0, obj.losses as number) : 0;
+  const duelsPlayed = Number.isInteger(obj.duelsPlayed)
+    ? Math.max(wins + losses, obj.duelsPlayed as number)
+    : wins + losses;
+  return {
+    tickets,
+    ticketRefillAt,
+    ticketResetDay,
+    currentStreak,
+    bestStreak,
+    weeklyTrophies,
+    trophiesWeekKey,
+    league: showdownLeagueForTrophies(weeklyTrophies),
+    wins,
+    losses,
+    duelsPlayed,
+  };
+}
+
+/**
+ * Applies Showdown 3-hour ticket regeneration, daily Central Time reset refill (to 3 tickets),
+ * and Monday 12:00 AM CT weekly Arena Trophy / League rollover.
+ */
+export function settleShowdown(progress: Progress, now = Date.now()): Progress {
+  const day = chicagoDateKey(now);
+  const weekKey = chicagoWeekKey(now);
+  const cur = progress.showdown;
+
+  let tickets = cur.tickets;
+  let ticketRefillAt = cur.ticketRefillAt;
+  let ticketResetDay = cur.ticketResetDay;
+
+  if (ticketResetDay !== day) {
+    tickets = MAX_SHOWDOWN_TICKETS;
+    ticketRefillAt = null;
+    ticketResetDay = day;
+  } else if (tickets >= MAX_SHOWDOWN_TICKETS) {
+    tickets = MAX_SHOWDOWN_TICKETS;
+    ticketRefillAt = null;
+  } else if (ticketRefillAt === null || ticketRefillAt - now > SHOWDOWN_TICKET_REFILL_MS) {
+    ticketRefillAt = now + SHOWDOWN_TICKET_REFILL_MS;
+  } else if (now >= ticketRefillAt) {
+    while (tickets < MAX_SHOWDOWN_TICKETS && now >= ticketRefillAt) {
+      tickets += 1;
+      ticketRefillAt += SHOWDOWN_TICKET_REFILL_MS;
+    }
+    if (tickets >= MAX_SHOWDOWN_TICKETS) {
+      ticketRefillAt = null;
+    }
+  }
+
+  const sameWeek = cur.trophiesWeekKey === weekKey;
+  const weeklyTrophies = sameWeek ? cur.weeklyTrophies : 0;
+  const trophiesWeekKey = weekKey;
+  const league = showdownLeagueForTrophies(weeklyTrophies);
+
+  if (
+    tickets === cur.tickets &&
+    ticketRefillAt === cur.ticketRefillAt &&
+    ticketResetDay === cur.ticketResetDay &&
+    weeklyTrophies === cur.weeklyTrophies &&
+    trophiesWeekKey === cur.trophiesWeekKey &&
+    league === cur.league
+  ) {
+    return progress;
+  }
+
+  return {
+    ...progress,
+    showdown: {
+      ...cur,
+      tickets,
+      ticketRefillAt,
+      ticketResetDay,
+      weeklyTrophies,
+      trophiesWeekKey,
+      league,
+    },
+  };
+}
+
 /** Rolls over Central Time daily, weekly, monthly, and yearly Pop Cans counters when the calendar advances. */
 export function settleXpPeriods(progress: Progress, now = Date.now()): Progress {
+  const showdownSettled = settleShowdown(progress, now);
   const day = chicagoDateKey(now);
   const weekKey = chicagoWeekKey(now);
   const monthKey = chicagoMonthKey(now);
   const yearKey = chicagoYearKey(now);
-  const baseWeek = progress.xpWeek.key === weekKey ? progress.xpWeek : emptyPeriodTally(weekKey);
-  const baseMonth = progress.xpMonth.key === monthKey ? progress.xpMonth : emptyPeriodTally(monthKey);
-  const baseYear = progress.xpYear.key === yearKey ? progress.xpYear : emptyPeriodTally(yearKey);
-  const xpWeek = syncPeriodCleanDailyStats(baseWeek, 'week', progress.bestCleanDailyMs);
-  const xpMonth = syncPeriodCleanDailyStats(baseMonth, 'month', progress.bestCleanDailyMs);
-  const xpYear = syncPeriodCleanDailyStats(baseYear, 'year', progress.bestCleanDailyMs);
+  const baseWeek = showdownSettled.xpWeek.key === weekKey ? showdownSettled.xpWeek : emptyPeriodTally(weekKey);
+  const baseMonth = showdownSettled.xpMonth.key === monthKey ? showdownSettled.xpMonth : emptyPeriodTally(monthKey);
+  const baseYear = showdownSettled.xpYear.key === yearKey ? showdownSettled.xpYear : emptyPeriodTally(yearKey);
+  const xpWeek = syncPeriodCleanDailyStats(baseWeek, 'week', showdownSettled.bestCleanDailyMs);
+  const xpMonth = syncPeriodCleanDailyStats(baseMonth, 'month', showdownSettled.bestCleanDailyMs);
+  const xpYear = syncPeriodCleanDailyStats(baseYear, 'year', showdownSettled.bestCleanDailyMs);
   if (
-    progress.xpDay === day &&
-    progress.dailyRewardsDay === day &&
-    xpWeek === progress.xpWeek &&
-    xpMonth === progress.xpMonth &&
-    xpYear === progress.xpYear
+    showdownSettled.xpDay === day &&
+    showdownSettled.dailyRewardsDay === day &&
+    xpWeek === showdownSettled.xpWeek &&
+    xpMonth === showdownSettled.xpMonth &&
+    xpYear === showdownSettled.xpYear
   ) {
-    return progress;
+    return showdownSettled;
   }
   return {
-    ...progress,
+    ...showdownSettled,
     xpDay: day,
-    xpRawToday: progress.xpDay === day ? progress.xpRawToday : 0,
-    xpCountedToday: progress.xpDay === day ? progress.xpCountedToday : 0,
-    replaysToday: progress.xpDay === day ? progress.replaysToday : {},
+    xpRawToday: showdownSettled.xpDay === day ? showdownSettled.xpRawToday : 0,
+    xpCountedToday: showdownSettled.xpDay === day ? showdownSettled.xpCountedToday : 0,
+    replaysToday: showdownSettled.xpDay === day ? showdownSettled.replaysToday : {},
     dailyRewardsDay: day,
-    dailyRewardsClaimedStep: progress.dailyRewardsDay === day ? progress.dailyRewardsClaimedStep : 0,
+    dailyRewardsClaimedStep: showdownSettled.dailyRewardsDay === day ? showdownSettled.dailyRewardsClaimedStep : 0,
     xpWeek,
     xpMonth,
     xpYear,
@@ -759,6 +945,7 @@ export function loadProgress(now = Date.now()): Progress {
       ? (saved.pendingXpQueue as PendingXpEvent[]).filter((event) => event?.kind !== 'ad_reward').slice(-250)
       : [],
     leaderboardProfile: sanitizeProfile(saved.leaderboardProfile),
+    showdown: sanitizeShowdownState(saved.showdown, now),
   };
   return settleXpPeriods(settleDiesel(loaded, now), now);
 }
@@ -808,6 +995,7 @@ export function saveProgress(progress: Progress): void {
     claimedMilestones: progress.claimedMilestones,
     pendingXpQueue: progress.pendingXpQueue.slice(-250),
     leaderboardProfile: progress.leaderboardProfile,
+    showdown: progress.showdown,
   };
   const serialized = JSON.stringify(stored);
   try {
@@ -1919,4 +2107,214 @@ export function claimNextDailyReward(
   }
 
   return { progress: updated, claimed: tier, grantedBooster };
+}
+
+/* ---------- Iowa Showdown (1v1 Pure-Skill Arena) ---------- */
+
+export function canStartShowdown(progress: Progress, now = Date.now()): boolean {
+  return settleShowdown(progress, now).showdown.tickets > 0;
+}
+
+/** Spends 1 Showdown Ticket when launching a 1v1 duel and starts the 3-hour regen timer if needed. */
+export function spendShowdownTicket(progress: Progress, now = Date.now()): Progress {
+  const settled = settleShowdown(progress, now);
+  if (settled.showdown.tickets <= 0) return settled;
+  const nextTickets = settled.showdown.tickets - 1;
+  return {
+    ...settled,
+    showdown: {
+      ...settled.showdown,
+      tickets: nextTickets,
+      ticketRefillAt: settled.showdown.ticketRefillAt ?? now + SHOWDOWN_TICKET_REFILL_MS,
+      duelsPlayed: settled.showdown.duelsPlayed + 1,
+    },
+  };
+}
+
+/** Grants Showdown Tickets (e.g. +1 from rewarded ad or Dev Tools), capped at MAX_SHOWDOWN_TICKETS. */
+export function addShowdownTickets(progress: Progress, count = 1, now = Date.now()): Progress {
+  const settled = settleShowdown(progress, now);
+  const nextTickets = Math.max(0, Math.min(MAX_SHOWDOWN_TICKETS, settled.showdown.tickets + Math.max(0, Math.floor(count))));
+  return {
+    ...settled,
+    showdown: {
+      ...settled.showdown,
+      tickets: nextTickets,
+      ticketRefillAt: nextTickets >= MAX_SHOWDOWN_TICKETS ? null : settled.showdown.ticketRefillAt,
+    },
+  };
+}
+
+/** Spends 40 Coins for +1 Showdown Ticket when below MAX_SHOWDOWN_TICKETS. */
+export function buyShowdownTicketWithCoins(
+  progress: Progress,
+  now = Date.now(),
+): { ok: boolean; progress: Progress } {
+  const settled = settleShowdown(progress, now);
+  if (settled.coins < SHOWDOWN_TICKET_COIN_COST || settled.showdown.tickets >= MAX_SHOWDOWN_TICKETS) {
+    return { ok: false, progress: settled };
+  }
+  const withTicket = addShowdownTickets(settled, 1, now);
+  return {
+    ok: true,
+    progress: {
+      ...withTicket,
+      coins: settled.coins - SHOWDOWN_TICKET_COIN_COST,
+    },
+  };
+}
+
+/**
+ * Settles a completed (or forfeited) 1v1 Iowa Showdown duel:
+ * - Winning advances `currentStreak` (`1..5`), awards the 5-step milestone reward, grants `+10` (`+15` on Win 5)
+ *   Weekly Trophies, updates League standing, and wraps `currentStreak` back to `0` after claiming Win 5.
+ * - Losing resets `currentStreak` to `0` and increments `losses`.
+ */
+export function recordShowdownOutcome(
+  progress: Progress,
+  params: {
+    won: boolean;
+    boardSeed: string;
+    duelRef?: string;
+    proof?: ReplayProof | null;
+    devFinished?: boolean;
+    now?: number;
+    random?: () => number;
+  },
+): { progress: Progress; summary: ShowdownOutcomeSummary } {
+  const now = params.now ?? Date.now();
+  const random = params.random ?? Math.random;
+  let state = settleXpPeriods(settleDiesel(progress, now), now);
+  const prevShowdown = state.showdown;
+  const prevStreak = prevShowdown.currentStreak >= 5 ? 0 : prevShowdown.currentStreak;
+  const prevLeague = prevShowdown.league;
+
+  if (!params.won) {
+    const updated: Progress = {
+      ...state,
+      showdown: {
+        ...prevShowdown,
+        currentStreak: 0,
+        losses: prevShowdown.losses + 1,
+      },
+    };
+    return {
+      progress: updated,
+      summary: {
+        won: false,
+        milestoneStep: null,
+        prevStreak,
+        newStreak: 0,
+        completedFullLadder: false,
+        coinsGained: 0,
+        popCansRaw: 0,
+        popCansCounted: 0,
+        popCansCapped: 0,
+        boosterGranted: null,
+        honeyJarsGained: 0,
+        trophiesGained: 0,
+        prevLeague,
+        newLeague: prevLeague,
+      },
+    };
+  }
+
+  const milestoneStep = Math.min(5, Math.max(1, prevStreak + 1)) as 1 | 2 | 3 | 4 | 5;
+  const completedFullLadder = milestoneStep === 5;
+  const newStreak = completedFullLadder ? 0 : milestoneStep;
+  const bestStreak = Math.max(prevShowdown.bestStreak, milestoneStep);
+  const trophiesGained = completedFullLadder ? 15 : 10;
+  const weeklyTrophies = prevShowdown.weeklyTrophies + trophiesGained;
+  const newLeague = showdownLeagueForTrophies(weeklyTrophies);
+
+  let coinsGained = 0;
+  let boosterGranted: BoosterId | null = null;
+  let honeyJarsGained = 0;
+  const rawPopCans = showdownWinPopCans(milestoneStep);
+
+  if (milestoneStep === 1) {
+    coinsGained = 30;
+  } else if (milestoneStep === 2) {
+    coinsGained = 50;
+    const unlocked = BOOSTERS.filter((b) => state.unlockedLevel >= b.unlockLevel);
+    const pool = unlocked.length > 0 ? unlocked : [BOOSTERS[0]];
+    const picked = pool[Math.min(pool.length - 1, Math.max(0, Math.floor(random() * pool.length)))];
+    boosterGranted = picked.id;
+  } else if (milestoneStep === 4) {
+    coinsGained = 100;
+    honeyJarsGained = 1;
+  } else if (milestoneStep === 5) {
+    coinsGained = 200;
+  }
+
+  const nextBoosters = boosterGranted
+    ? { ...state.boosters, [boosterGranted]: state.boosters[boosterGranted] + 1 }
+    : state.boosters;
+
+  state = {
+    ...state,
+    coins: state.coins + coinsGained,
+    boosters: nextBoosters,
+    showdown: {
+      ...prevShowdown,
+      currentStreak: newStreak,
+      bestStreak,
+      weeklyTrophies,
+      league: newLeague,
+      wins: prevShowdown.wins + 1,
+    },
+  };
+
+  if (honeyJarsGained > 0) {
+    state = addDiesel(state, honeyJarsGained, now);
+  }
+
+  let popCansRaw = 0;
+  let popCansCounted = 0;
+  let popCansCapped = 0;
+
+  if (rawPopCans > 0) {
+    const beforeCounted = state.xpCountedToday;
+    const capPreview = applyDailyCap(rawPopCans, false, beforeCounted);
+    popCansRaw = capPreview.rawXp;
+    popCansCounted = capPreview.countedXp;
+    popCansCapped = capPreview.cappedAmount;
+    const ref = (params.duelRef ?? `${params.boardSeed}:${now}:w${milestoneStep}`).slice(0, 118);
+    state = applyXpBatch(
+      state,
+      [
+        {
+          kind: 'showdown_win',
+          ref,
+          rawXp: rawPopCans,
+          levelKey: `showdown-${params.boardSeed}`.slice(0, 60),
+          streak: milestoneStep,
+          stars: 3,
+          usedBooster: false,
+          proof: params.proof ?? null,
+        },
+      ],
+      { now, skipServerQueue: Boolean(params.devFinished) },
+    );
+  }
+
+  return {
+    progress: state,
+    summary: {
+      won: true,
+      milestoneStep,
+      prevStreak,
+      newStreak,
+      completedFullLadder,
+      coinsGained,
+      popCansRaw,
+      popCansCounted,
+      popCansCapped,
+      boosterGranted,
+      honeyJarsGained,
+      trophiesGained,
+      prevLeague,
+      newLeague,
+    },
+  };
 }

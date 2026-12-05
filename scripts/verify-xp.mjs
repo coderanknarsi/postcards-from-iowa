@@ -38,6 +38,8 @@ const envDefines = {
   'import.meta.env.VITE_ADMOB_BANNER_ID': '""',
   'import.meta.env.VITE_ADMOB_INTERSTITIAL_ID': '""',
   'import.meta.env.VITE_ADMOB_REWARDED_ID': '""',
+  'import.meta.env.VITE_SUPABASE_URL': '""',
+  'import.meta.env.VITE_SUPABASE_ANON_KEY': '""',
 };
 const adsBundle = buildSync({
   entryPoints: ['src/ads.ts'],
@@ -63,6 +65,15 @@ const shareBundle = buildSync({
   define: envDefines,
 });
 const sh = await import(`data:text/javascript;base64,${Buffer.from(shareBundle.outputFiles[0].text).toString('base64')}`);
+const showdownBundle = buildSync({
+  entryPoints: ['src/showdown.ts'],
+  bundle: true,
+  format: 'esm',
+  write: false,
+  loader: { '.json': 'json' },
+  define: envDefines,
+});
+const sd = await import(`data:text/javascript;base64,${Buffer.from(showdownBundle.outputFiles[0].text).toString('base64')}`);
 
 // 1. First clear & 3-star upgrade math
 {
@@ -183,6 +194,7 @@ assert.equal(xp.rankForPopCans(75_000).nextTitle, null);
   assert.equal(gm.isComplete(state), true);
   const proof = rp.buildReplayProof(state);
   assert.ok(proof);
+  assert.equal(proof.v, 2);
   const checked = rp.verifyReplayProof(lvl, proof);
   assert.equal(checked.valid, true);
   assert.equal(checked.usedBooster, false);
@@ -190,6 +202,17 @@ assert.equal(xp.rankForPopCans(75_000).nextTitle, null);
   // Tampered proof must fail
   const tampered = { ...proof, actions: proof.actions.slice(0, 2) };
   assert.equal(rp.verifyReplayProof(lvl, tampered).valid, false);
+
+  const legacy = gm.LEGACY_CAMPAIGN_LEVELS[0];
+  const legacyColumns = gm.buildReversePeelQueue(legacy);
+  const legacyPicks = gm.solveQueue(legacy, legacyColumns);
+  assert.ok(legacyPicks);
+  const legacyState = gm.replaySettledPicks(legacy, legacyColumns, legacyPicks);
+  assert.ok(legacyState);
+  const legacyProof = rp.buildReplayProof(legacyState);
+  assert.equal(legacyProof?.v, 1);
+  assert.equal(rp.verifyReplayProof(lvl, legacyProof).valid, true, 'An old campaign clear still verifies');
+  assert.equal(rp.verifyReplayProof(legacy, proof).valid, false, 'A v2 proof is not accepted under legacy rules');
 }
 
 // 9. Progress Pop Cans recording (first clear, replay decay, no ad XP, photo approved/featured pays Coins only)
@@ -647,4 +670,153 @@ assert.equal(xp.rankForPopCans(75_000).nextTitle, null);
   );
 }
 
-console.log('xp:verify passed — earning rules, daily cap, Chicago periods, clean Daily & level clear time tie-breakers, 0-Pop-Can replays, daily rewards, handles, replay proofs, referrals, share builders, and progress verified.');
+// 13. Iowa Showdown (1v1 Arena): Ticket regen + CT refill, pure-skill scoring + tiebreaker, 5-win streak ladder & Pop Cans
+{
+  assert.equal(xp.showdownWinPopCans(1), 0);
+  assert.equal(xp.showdownWinPopCans(2), 0);
+  assert.equal(xp.showdownWinPopCans(3), 75);
+  assert.equal(xp.showdownWinPopCans(4), 0);
+  assert.equal(xp.showdownWinPopCans(5), 150);
+
+  const now = Date.UTC(2026, 10, 17, 17, 0, 0); // Tue Nov 17, 2026 11:00 CST
+  let p = prog.defaultProgress(now);
+  assert.equal(p.showdown.tickets, 3);
+  assert.equal(p.showdown.currentStreak, 0);
+  assert.equal(p.showdown.league, 'clover');
+
+  // Spend all 3 free tickets
+  for (let i = 0; i < 3; i += 1) {
+    assert.equal(prog.canStartShowdown(p, now + i * 1000), true);
+    p = prog.spendShowdownTicket(p, now + i * 1000);
+  }
+  assert.equal(p.showdown.tickets, 0);
+  assert.equal(p.showdown.duelsPlayed, 3);
+  assert.equal(prog.canStartShowdown(p, now + 5000), false);
+  assert.equal(prog.spendShowdownTicket(p, now + 5000).showdown.tickets, 0);
+
+  // Regenerates +1 ticket every 3 hours
+  const after3h = now + prog.SHOWDOWN_TICKET_REFILL_MS + 1000;
+  const settled3h = prog.settleShowdown(p, after3h);
+  assert.equal(settled3h.showdown.tickets, 1);
+
+  // Central Time midnight reset refills tickets back to 3
+  const nextDayCt = now + 24 * 60 * 60 * 1000;
+  const settledNextDay = prog.settleShowdown(p, nextDayCt);
+  assert.equal(settledNextDay.showdown.tickets, 3);
+
+  // Spend 40 Coins for +1 Ticket & Watch Ad (+1 Ticket), capped cleanly at MAX_SHOWDOWN_TICKETS when full or above
+  p = { ...p, coins: 100 };
+  const bought = prog.buyShowdownTicketWithCoins(p, now + 10_000);
+  assert.equal(bought.ok, true);
+  p = bought.progress;
+  assert.equal(p.coins, 60);
+  assert.equal(p.showdown.tickets, 1);
+  p = prog.addShowdownTickets(p, 1, now + 12_000);
+  assert.equal(p.showdown.tickets, 2);
+
+  // Time-based duels: a clear beats a jam, the faster clear wins, and two jams go to more tiles cleared.
+  const board = sd.selectShowdownBoard(xp.chicagoDateKey(now), 0);
+  assert.ok(board.level.key.startsWith('showdown-'));
+  assert.ok(sd.SHOWDOWN_POOL_KEYS.some((key) => board.boardSeed.endsWith(key)));
+  const ghost = sd.generateFallbackGhostRun(board, 2, 'clover');
+  assert.equal(ghost.isFallbackGhost, true);
+  assert.equal('score' in ghost, false, 'Ghost runs carry only a clear time');
+  assert.ok(ghost.elapsedMs >= board.parSec * 600 && ghost.elapsedMs <= board.parSec * 1000);
+
+  const total = board.totalTiles;
+  const clear = (elapsedMs) => ({ cleared: true, tilesCleared: total, totalTiles: total, elapsedMs });
+  const jam = (tilesCleared, elapsedMs) => ({ cleared: false, tilesCleared, totalTiles: total, elapsedMs });
+  assert.equal(sd.didPlayerWinShowdown(clear(31_200), clear(34_800)), true, 'Faster clear wins');
+  assert.equal(sd.didPlayerWinShowdown(clear(36_000), clear(34_800)), false, 'Slower clear loses');
+  assert.equal(sd.didPlayerWinShowdown(clear(34_800), clear(34_800)), true, 'Exact tie goes to the player');
+  assert.equal(sd.didPlayerWinShowdown(clear(600_000), jam(total - 1, 20_000)), true, 'Any clear beats a jam');
+  assert.equal(sd.didPlayerWinShowdown(jam(total - 1, 20_000), clear(600_000)), false, 'A jam never beats a clear');
+  assert.equal(sd.didPlayerWinShowdown(jam(300, 90_000), jam(200, 40_000)), true, 'More tiles wins between jams');
+  assert.equal(sd.didPlayerWinShowdown(jam(200, 50_000), jam(200, 40_000)), false, 'Equal jams go to the faster time');
+
+  // Every duel board must actually punish careless play.
+  for (const key of sd.SHOWDOWN_POOL_KEYS) {
+    const level = gm.LEGACY_CAMPAIGN_LEVELS.find((candidate) => candidate.key === key);
+    const columns = gm.buildReversePeelQueue(level);
+    const loss = (carefulness) => {
+      const random = gm.seededRandom(level.id * 7919);
+      let losses = 0;
+      for (let run = 0; run < 60; run += 1) if (!gm.simulateCasualPlayer(level, columns, random, carefulness)) losses += 1;
+      return (losses * 100) / 60;
+    };
+    assert.ok(loss(0.9) >= 35 && loss(0) >= 75, `Showdown board ${key} is too forgiving`);
+  }
+
+  // Full 5-Win Streak Ladder rewards & Pop Cans:
+  // Win 1: +30 Coins | Win 2: +50 Coins + 1 Booster | Win 3: +75 Pop Cans | Win 4: +100 Coins + 1 Honey Jar | Win 5: +150 Pop Cans + 200 Coins
+  let s = prog.defaultProgress(now);
+  s = prog.spendDiesel(prog.spendDiesel(s, now), now); // 5 -> 3 Honey Jars (next refill in +30m)
+  const baseCoins = s.coins;
+  const baseBoosters = Object.values(s.boosters).reduce((a, b) => a + b, 0);
+
+  // Win 1
+  let r = prog.recordShowdownOutcome(s, { won: true, boardSeed: 'seed-1', duelRef: 'd1', now });
+  s = r.progress;
+  assert.equal(r.summary.milestoneStep, 1);
+  assert.equal(r.summary.newStreak, 1);
+  assert.equal(r.summary.coinsGained, 30);
+  assert.equal(r.summary.popCansRaw, 0);
+  assert.equal(r.summary.trophiesGained, 10);
+
+  // Win 2
+  r = prog.recordShowdownOutcome(s, { won: true, boardSeed: 'seed-2', duelRef: 'd2', now: now + 1000, random: () => 0 });
+  s = r.progress;
+  assert.equal(r.summary.milestoneStep, 2);
+  assert.equal(r.summary.newStreak, 2);
+  assert.equal(r.summary.coinsGained, 50);
+  assert.ok(r.summary.boosterGranted, 'Win 2 grants +1 Booster');
+  assert.equal(Object.values(s.boosters).reduce((a, b) => a + b, 0), baseBoosters + 1);
+
+  // Win 3 (+75 Pop Cans toward leaderboard!)
+  r = prog.recordShowdownOutcome(s, { won: true, boardSeed: 'seed-3', duelRef: 'd3', now: now + 2000 });
+  s = r.progress;
+  assert.equal(r.summary.milestoneStep, 3);
+  assert.equal(r.summary.newStreak, 3);
+  assert.equal(r.summary.popCansRaw, 75);
+  assert.equal(r.summary.popCansCounted, 75);
+  assert.equal(s.popCans, 75);
+  assert.equal(s.xpWeek.countedXp, 75);
+  assert.equal(s.pendingXpQueue[s.pendingXpQueue.length - 1].kind, 'showdown_win');
+
+  // Win 4 (+100 Coins + 1 Honey Jar)
+  r = prog.recordShowdownOutcome(s, { won: true, boardSeed: 'seed-4', duelRef: 'd4', now: now + 3000 });
+  s = r.progress;
+  assert.equal(r.summary.milestoneStep, 4);
+  assert.equal(r.summary.newStreak, 4);
+  assert.equal(r.summary.coinsGained, 100);
+  assert.equal(r.summary.honeyJarsGained, 1);
+  assert.equal(s.diesel, 4);
+
+  // Win 5 (Blue Ribbon Streak: +150 Pop Cans + 200 Coins, +15 Trophies, wraps currentStreak back to 0)
+  r = prog.recordShowdownOutcome(s, { won: true, boardSeed: 'seed-5', duelRef: 'd5', now: now + 4000 });
+  s = r.progress;
+  assert.equal(r.summary.milestoneStep, 5);
+  assert.equal(r.summary.completedFullLadder, true);
+  assert.equal(r.summary.newStreak, 0, 'Current streak wraps to 0 after claiming Win 5');
+  assert.equal(s.showdown.bestStreak, 5);
+  assert.equal(r.summary.popCansRaw, 150);
+  assert.equal(r.summary.coinsGained, 200);
+  assert.equal(r.summary.trophiesGained, 15);
+  assert.equal(s.popCans, 225, 'Full 5-win ladder awards 75 + 150 = 225 Pop Cans');
+  assert.equal(s.coins - baseCoins, 30 + 50 + 100 + 200, 'Full 5-win ladder awards 380 Coins');
+  assert.equal(s.showdown.weeklyTrophies, 55, '4×10 + 15 = 55 Weekly Arena Trophies -> Prairie League');
+  assert.equal(s.showdown.league, 'prairie');
+
+  // Loss resets active streak back to 0 while preserving bestStreak & trophies
+  r = prog.recordShowdownOutcome(s, { won: true, boardSeed: 'seed-6', duelRef: 'd6', now: now + 5000 });
+  s = r.progress;
+  assert.equal(s.showdown.currentStreak, 1);
+  r = prog.recordShowdownOutcome(s, { won: false, boardSeed: 'seed-7', duelRef: 'd7', now: now + 6000 });
+  s = r.progress;
+  assert.equal(r.summary.prevStreak, 1);
+  assert.equal(r.summary.newStreak, 0);
+  assert.equal(s.showdown.bestStreak, 5);
+  assert.equal(s.showdown.losses, 1);
+}
+
+console.log('xp:verify passed — earning rules, daily cap, Chicago periods, clean Daily & level clear time tie-breakers, 0-Pop-Can replays, daily rewards, Iowa Showdown 1v1 ladder, handles, replay proofs, referrals, share builders, and progress verified.');

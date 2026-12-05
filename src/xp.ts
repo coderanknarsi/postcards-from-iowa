@@ -17,6 +17,8 @@ export type XpEventKind =
   /** 0-Pop-Can replay event that updates only the player's clean 3★ Daily Puzzle best time for tiebreakers. */
   | 'daily_speed'
   | 'neighbor_clear'
+  /** Pure-skill 1v1 Iowa Showdown streak milestones (Win 3 = +75, Win 5 = +150 Pop Cans). */
+  | 'showdown_win'
   /** Legacy kind from older builds. Rewarded ads never award Pop Cans; the server ignores these events. */
   | 'ad_reward'
   | 'county_complete'
@@ -147,6 +149,16 @@ export function dailyPuzzlePopCans(
 
 export function neighborPostcardPopCans(alreadyCollected: boolean, config: XpConfig = DEFAULT_XP_CONFIG): number {
   return alreadyCollected ? 0 : config.neighborClear;
+}
+
+/**
+ * Pop Cans awarded on pure-skill 1v1 Iowa Showdown streak milestones:
+ * Win 3 awards +75 Pop Cans; Win 5 (Blue Ribbon Streak) awards +150 Pop Cans.
+ */
+export function showdownWinPopCans(streakStep: number): number {
+  if (streakStep === 3) return 75;
+  if (streakStep === 5) return 150;
+  return 0;
 }
 
 export interface CapApplication {

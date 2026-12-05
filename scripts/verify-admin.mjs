@@ -69,13 +69,53 @@ function loadTsModule(entry, envOverrides = {}) {
   }
 }
 
-// 2. Verify dist-admin/ build output and vercel.json security headers
+// 2. Verify dist-admin/ multi-page output (public index.html + private ops.html) and vercel.json security headers
 {
-  const adminHtmlPath = path.join(ROOT, 'dist-admin', 'index.html');
-  assert.ok(fs.existsSync(adminHtmlPath), 'dist-admin/index.html must exist (run npm run build:admin first)');
-  const adminHtml = fs.readFileSync(adminHtmlPath, 'utf8');
-  assert.match(adminHtml, /noindex,\s*nofollow/i, 'Admin HTML must set meta robots noindex, nofollow');
-  assert.match(adminHtml, /id="admin-root"/, 'Admin HTML must mount #admin-root');
+  const opsHtmlPath = path.join(ROOT, 'dist-admin', 'ops.html');
+  assert.ok(fs.existsSync(opsHtmlPath), 'dist-admin/ops.html must exist (run npm run build:admin first)');
+  const opsHtml = fs.readFileSync(opsHtmlPath, 'utf8');
+  assert.match(opsHtml, /noindex,\s*nofollow/i, 'Admin ops.html must set meta robots noindex, nofollow');
+  assert.match(opsHtml, /id="admin-root"/, 'Admin ops.html must mount #admin-root');
+
+  const siteHtmlPath = path.join(ROOT, 'dist-admin', 'index.html');
+  assert.ok(fs.existsSync(siteHtmlPath), 'dist-admin/index.html must exist (run npm run build:admin first)');
+  const siteHtml = fs.readFileSync(siteHtmlPath, 'utf8');
+  assert.match(siteHtml, /id="site-root"/, 'Public index.html must mount #site-root');
+  assert.match(siteHtml, /https:\/\/postcardsfromthemidwest\.com\//, 'Public index.html must declare canonical domain');
+  assert.doesNotMatch(siteHtml, /noindex/i, 'Public index.html must be indexable on postcardsfromthemidwest.com');
+  assert.doesNotMatch(siteHtml, /tractor|tilly/i, 'Public index.html must not reference Tilly or tractors');
+
+  // Trace module graph of public index.html to ensure zero private admin leakage and zero tractor references
+  const scriptMatch = siteHtml.match(/src="\/assets\/([^"]+\.js)"/);
+  assert.ok(scriptMatch, 'Public index.html must reference a built /assets/*.js entry bundle');
+  const distAdminAssets = path.join(ROOT, 'dist-admin', 'assets');
+  const visitedChunks = new Set();
+  const queue = [scriptMatch[1]];
+  while (queue.length > 0) {
+    const file = queue.pop();
+    if (!file || visitedChunks.has(file)) continue;
+    const full = path.join(distAdminAssets, file);
+    if (!fs.existsSync(full)) continue;
+    visitedChunks.add(file);
+    const code = fs.readFileSync(full, 'utf8');
+    for (const m of code.matchAll(/["']\.\/([^"']+\.js)["']/g)) {
+      queue.push(m[1]);
+    }
+    for (const forbidden of [
+      'AdminStudio',
+      'Private Operations Console',
+      ':admin-auth',
+      'sponsor_private',
+      'admin_audit_log',
+      'forfeit_or_dq_award',
+    ]) {
+      assert.equal(
+        code.includes(forbidden),
+        false,
+        `Public website chunk ${file} must NOT contain private admin token "${forbidden}"`,
+      );
+    }
+  }
 
   const vercelCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
   assert.equal(vercelCfg.buildCommand, 'npm run build:admin');
@@ -355,6 +395,47 @@ function loadTsModule(entry, envOverrides = {}) {
   assert.deepEqual(afterShown.seenRoadsidePhotos, ['p-madison']);
 }
 
+// 7. Photo-inspired boards: the photo's look picks and paints a hand-made design, never pixelates into the board
+{
+  const photoMod = await loadTsModule('src/photoToLevel.ts');
+  const blank = { title: 'Greetings from Spencer', town: 'Spencer', story: '' };
+  const lake = [
+    { hex: '#2f78c8', share: 0.55 },
+    { hex: '#e8e2d0', share: 0.25 },
+    { hex: '#3f7a35', share: 0.2 },
+  ];
+  const lakeSuggestion = photoMod.suggestInspirationDesign(blank, lake);
+  assert.equal(lakeSuggestion.source, 'photo', 'Without keywords, the photo colors must choose the design');
+  assert.equal(lakeSuggestion.mood, 'water');
+  assert.ok(['walleye', 'riverboat', 'covered-bridge', 'water-tower'].includes(lakeSuggestion.id));
+  assert.equal(
+    photoMod.suggestInspirationDesign({ ...blank, title: 'Clay County Fair' }, lake).id,
+    'ribbon',
+    'Title keywords still outrank photo colors',
+  );
+
+  const base = photoMod.inspiredArt('barn', 20, [], true).art;
+  const barnPhoto = [
+    { hex: '#4f8f3a', share: 0.5 },
+    { hex: '#9c3a2c', share: 0.3 },
+    { hex: '#f0ebe0', share: 0.2 },
+  ];
+  const tinted = photoMod.inspiredArt('barn', 20, barnPhoto, true);
+  assert.deepEqual(tinted.art.rows, base.rows, 'Recoloring keeps the hand-made design shape');
+  assert.ok(tinted.matched >= 2, 'Barn design should borrow the photo grass/red/white');
+  assert.notEqual(Object.values(tinted.art.legend).join(), Object.values(base.legend).join());
+  assert.equal(
+    new Set(Object.values(tinted.art.legend)).size,
+    Object.keys(base.legend).length,
+    'Every tile color must stay unique after recoloring',
+  );
+  assert.deepEqual(
+    photoMod.inspiredArt('barn', 20, barnPhoto, false).art.legend,
+    base.legend,
+    'Turning photo colors off restores the original palette',
+  );
+}
+
 console.log(
-  'Verified Admin Console separation: zero player bundle leakage, CSP/noindex headers, isolated :admin-auth key, SQL aal2/REVOKE/audit contracts, zero-side-effect playtest, coupon validator, and release fallback safety.',
+  'Verified Admin Console separation: zero player bundle leakage, CSP/noindex headers, isolated :admin-auth key, SQL aal2/REVOKE/audit contracts, zero-side-effect playtest, coupon validator, release fallback safety, and photo-inspired puzzle boards.',
 );

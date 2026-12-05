@@ -22,7 +22,7 @@ import {
 import { formatDay, nextOpenSunday, publicCredit, type FeaturedPuzzle } from '../../featured';
 import { parSeconds, type Level, type Tier } from '../../game';
 import { tuneSeed, type LevelCheck } from '../../levelCheck';
-import type { ArtFile } from '../../levels';
+import { INSPIRATION_DESIGNS, type ArtFile } from '../../levels';
 import {
   countyLabel,
   creditLine,
@@ -31,15 +31,19 @@ import {
   loadImageFile,
   makePhotoLevel,
   normalizePhoto,
-  quantizePhoto,
+  photoSwatches,
   slugify,
+  suggestInspirationDesign,
+  inspiredArt,
+  type PhotoMood,
+  type PhotoSwatch,
   type StudioSettings,
 } from '../../photoToLevel';
 import { PixelPostcard } from '../../Postcard';
 import { todayDateKey } from '../../progress';
 import { isSponsorClearedToPublish, type SponsorAdminRecord } from '../../sponsors';
 import type { PhotoSubmission, SubmissionStatus } from '../../submissions';
-import { CropPreview, IOWA_COUNTIES } from '../../SubmitPhotoModal';
+import { IOWA_COUNTIES } from '../../SubmitPhotoModal';
 import { toDataUrl } from '../../supabase';
 import { AdminPlaytestModal } from '../components/AdminPlaytestModal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -76,8 +80,17 @@ interface Tuned {
   attempts: number;
 }
 
-const TIERS: Tier[] = ['Easy', 'Normal', 'Hard'];
+const TIERS: Tier[] = ['Easy', 'Normal', 'Hard', 'Super Hard'];
 const SIZES: StudioSettings['size'][] = [16, 20, 24, 28, 32];
+const MOOD_LABELS: Record<PhotoMood, string> = {
+  water: 'lake & sky blues',
+  green: 'field greens',
+  gold: 'harvest golds',
+  red: 'barn reds',
+  blossom: 'blossom pinks',
+  snow: 'snowy whites',
+  stone: 'stone grays',
+};
 
 const quote = (text: string) => `'${text.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 const camel = (slug: string) =>
@@ -150,8 +163,7 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
   const addRef = useRef<HTMLInputElement | null>(null);
   const today = todayDateKey();
   const [featureDay, setFeatureDay] = useState('');
-  const [featureCredit, setFeatureCredit] = useState('');
-  const [galleryCredit, setGalleryCredit] = useState('');
+  const [publicCreditInput, setPublicCreditInput] = useState('');
   const [galleryHome, setGalleryHome] = useState(true);
   const [galleryBetween, setGalleryBetween] = useState(true);
 
@@ -200,9 +212,8 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
       slug: item.slug ?? slugify(item.title),
     });
     setNote(item.reviewNote ?? '');
-    setFeatureCredit('');
     setFeatureDay(item.featuredOn ?? '');
-    setGalleryCredit(existingGallery?.credit ?? '');
+    setPublicCreditInput(existingGallery?.credit ?? '');
     setGalleryHome(existingGallery ? existingGallery.showOnHome : true);
     setGalleryBetween(existingGallery ? existingGallery.showBetweenLevels : true);
     setTuned(null);
@@ -211,14 +222,31 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
     void loadImage(item.photo).then(setImage).catch(() => onToast('Could not load submission image.'));
   };
 
-  const art: ArtFile | null = useMemo(() => {
-    if (!image) return null;
+  // The photo inspires the board without becoming it: its colors and look pick and paint a hand-made Iowa
+  // design, and the real photo is the postcard reveal.
+  const swatches: PhotoSwatch[] = useMemo(() => {
+    if (!image) return [];
     try {
-      return quantizePhoto(image, settings);
+      return photoSwatches(image);
     } catch {
-      return null;
+      return [];
     }
-  }, [image, settings]);
+  }, [image]);
+  const suggestion = suggestInspirationDesign(meta, swatches);
+  const designId = settings.design ?? suggestion.id;
+  const usePhotoColors = settings.photoColors !== false;
+  const inspired = useMemo(
+    () => (selected ? inspiredArt(designId, settings.size, swatches, usePhotoColors) : null),
+    [selected, designId, settings.size, swatches, usePhotoColors],
+  );
+  const art: ArtFile | null = inspired?.art ?? null;
+  const designName = (id: string) => INSPIRATION_DESIGNS.find((d) => d.id === id)?.name ?? id;
+  const suggestionReason =
+    suggestion.source === 'words'
+      ? 'from the title/story'
+      : suggestion.source === 'photo'
+        ? `the photo's ${MOOD_LABELS[suggestion.mood ?? 'stone']}`
+        : 'default';
 
   const draft: Level | null = useMemo(() => {
     if (!art || !selected) return null;
@@ -343,8 +371,8 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
 
   const defaultDay = nextOpenSunday(today, takenDays);
   const dayToFeature = featureDay || defaultDay;
-  const creditToFeature = featureCredit.trim() || publicCredit(meta.credit, meta.town);
-  const creditForGallery = galleryCredit.trim() || publicCredit(meta.credit, meta.town);
+  const creditForGallery = publicCreditInput.trim() || publicCredit(meta.credit, meta.town);
+  const creditToFeature = creditForGallery;
   const resolvedGalleryTitle = formatCommunityPhotoTitle(meta.title, meta.town, meta.county);
   const canPublishGallery = Boolean(
     selected &&
@@ -601,30 +629,42 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
           <div className="adm-empty-hero">
             <h3>Select a photo submission or import an Iowa landmark photo</h3>
             <p>
-              Tune pixel quantization, verify deterministic solver + real-engine solvability, playtest in an isolated
-              sandbox, then schedule as a Daily Puzzle or export an official campaign bundle.
+              The photo inspires the puzzle without becoming it: its subject and colors pick a hand-made Iowa design
+              and paint it in the photo&apos;s palette, and the real photo is the postcard reveal. Verify solvability,
+              playtest in an isolated sandbox, then schedule as a Daily Puzzle or export an official campaign bundle.
             </p>
           </div>
         ) : (
           <>
             <div className="adm-photo-triptych">
               <figure>
-                {image && <CropPreview image={image} crop={settings} className="adm-preview-box" />}
-                <figcaption>1. Square Crop</figcaption>
-              </figure>
-              <figure>
                 {draft && (
                   <span className="adm-preview-box adm-board-preview">
                     <PixelPostcard level={draft} />
                   </span>
                 )}
-                <figcaption>2. Quantized Board ({settings.size}×{settings.size})</figcaption>
+                <figcaption>
+                  1. Puzzle Board — {designName(designId)} ({settings.size}×{settings.size})
+                  {inspired && inspired.matched > 0 && ` · ${inspired.matched} colors from the photo`}
+                </figcaption>
               </figure>
               <figure>
                 <img className="adm-preview-box adm-photo-preview" src={selected.photo} alt={selected.title} />
                 <figcaption>
-                  3. Postcard Reveal ({selected.width}×{selected.height})
+                  2. Postcard Reveal ({selected.width}×{selected.height})
                 </figcaption>
+                {swatches.length > 0 && (
+                  <div className="adm-photo-swatches" aria-label="Colors sampled from the photo">
+                    {swatches.map((swatch) => (
+                      <span
+                        key={swatch.hex}
+                        className="adm-photo-swatch"
+                        style={{ background: swatch.hex, flexGrow: Math.max(1, Math.round(swatch.share * 100)) }}
+                        title={`${swatch.hex} · ${Math.round(swatch.share * 100)}% of the photo`}
+                      />
+                    ))}
+                  </div>
+                )}
               </figure>
             </div>
 
@@ -636,7 +676,7 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
                   ? 'Tuning deterministic seed…'
                   : verified
                     ? `✓ Solver + Engine Verified${fresh && fresh.attempts > 1 ? ` (seed try #${fresh.attempts})` : ''}`
-                    : '⚠ Unverified — adjust grid, colors, or frame'}
+                    : '⚠ Unverified — try another design, grid size, or tier'}
               </span>
               {check && <span>Casual win rate: {Math.round(check.winRate * 100)}%</span>}
               {draft && (
@@ -650,6 +690,22 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
             </div>
 
             <div className="adm-controls-grid">
+              <label className="adm-field adm-col-span-2">
+                <span>Puzzle Design (inspired by the photo)</span>
+                <select
+                  value={settings.design ?? ''}
+                  onChange={(e) => setSetting('design', e.target.value || undefined)}
+                >
+                  <option value="">
+                    Auto — {designName(suggestion.id)} ({suggestionReason})
+                  </option>
+                  {INSPIRATION_DESIGNS.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <div className="adm-field">
                 <span>Board Grid</span>
                 <div className="adm-seg">
@@ -680,79 +736,26 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
                   ))}
                 </div>
               </div>
-              <label className="adm-field">
-                <span>Palette Colors ({settings.colors})</span>
-                <input
-                  type="range"
-                  min={4}
-                  max={10}
-                  step={1}
-                  value={settings.colors}
-                  onChange={(e) => setSetting('colors', Number(e.target.value))}
-                />
-              </label>
-              <label className="adm-field">
-                <span>Color Merge ({settings.mergeDistance})</span>
-                <input
-                  type="range"
-                  min={4}
-                  max={30}
-                  step={1}
-                  value={settings.mergeDistance}
-                  onChange={(e) => setSetting('mergeDistance', Number(e.target.value))}
-                />
-              </label>
-              <label className="adm-field">
-                <span>Saturation ({settings.saturation.toFixed(2)})</span>
-                <input
-                  type="range"
-                  min={0.8}
-                  max={1.8}
-                  step={0.05}
-                  value={settings.saturation}
-                  onChange={(e) => setSetting('saturation', Number(e.target.value))}
-                />
-              </label>
-              <label className="adm-field">
-                <span>Crop Zoom ({settings.zoom.toFixed(2)}×)</span>
-                <input
-                  type="range"
-                  min={1}
-                  max={2.5}
-                  step={0.05}
-                  value={settings.zoom}
-                  onChange={(e) => setSetting('zoom', Number(e.target.value))}
-                />
-              </label>
-              <label className="adm-field">
-                <span>Pan Left ↔ Right</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  value={settings.focusX}
-                  onChange={(e) => setSetting('focusX', Number(e.target.value))}
-                />
-              </label>
-              <label className="adm-field">
-                <span>Pan Up ↕ Down</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  value={settings.focusY}
-                  onChange={(e) => setSetting('focusY', Number(e.target.value))}
-                />
-              </label>
               <label className="adm-checkbox adm-col-span-2">
                 <input
                   type="checkbox"
                   checked={settings.frame}
                   onChange={(e) => setSetting('frame', e.target.checked)}
                 />
-                <span>Postcard border frame (seals inner colors so outer ring clears first)</span>
+                <span>Seal the design (outline/border so the outer colors clear first — harder)</span>
+              </label>
+              <label className="adm-checkbox adm-col-span-2">
+                <input
+                  type="checkbox"
+                  checked={usePhotoColors}
+                  onChange={(e) => setSetting('photoColors', e.target.checked)}
+                />
+                <span>
+                  Paint the design in the photo&apos;s colors
+                  {usePhotoColors && swatches.length > 0 && inspired?.matched === 0 && (
+                    <em> — no close color matches for this design, using its original colors</em>
+                  )}
+                </span>
               </label>
             </div>
 
@@ -787,6 +790,14 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
               <label className="adm-field">
                 <span>Photographer Credit</span>
                 <input value={meta.credit} onChange={(e) => setMeta({ ...meta, credit: e.target.value })} />
+              </label>
+              <label className="adm-field">
+                <span>Public Credit Line (Gallery &amp; Daily Puzzle)</span>
+                <input
+                  value={publicCreditInput || creditForGallery}
+                  maxLength={48}
+                  onChange={(e) => setPublicCreditInput(e.target.value)}
+                />
               </label>
               <label className="adm-field">
                 <span>Private Review Note</span>
@@ -835,14 +846,6 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
                 verification required) and approves the submission (+250 Pop Cans for the neighbor).
               </p>
               <div className="adm-form-grid">
-                <label className="adm-field">
-                  <span>Public Credit Line</span>
-                  <input
-                    value={galleryCredit || creditForGallery}
-                    maxLength={48}
-                    onChange={(e) => setGalleryCredit(e.target.value)}
-                  />
-                </label>
                 <div className="adm-field">
                   <span>Appear On</span>
                   <div className="adm-row-gap" style={{ flexWrap: 'wrap', paddingTop: 4 }}>
@@ -905,19 +908,6 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
                     min={today}
                     value={dayToFeature}
                     onChange={(e) => setFeatureDay(e.target.value)}
-                  />
-                </label>
-                <label className="adm-field">
-                  <span>Public Credit Line</span>
-                  <input
-                    value={
-                      featureSponsorId
-                        ? `Presented by ${clearedSponsors.find((s) => s.id === featureSponsorId)?.name ?? ''}`
-                        : featureCredit || creditToFeature
-                    }
-                    maxLength={48}
-                    disabled={Boolean(featureSponsorId)}
-                    onChange={(e) => setFeatureCredit(e.target.value)}
                   />
                 </label>
                 <label className="adm-field">
