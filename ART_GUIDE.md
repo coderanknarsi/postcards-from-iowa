@@ -87,7 +87,13 @@ County campaign stops can use an illustrated board instead of the original scene
    node scripts/illustration-to-board.mjs art-src/campaign/<scene-id>.png <scene-id> --width native --colors 10 --preview preview.png
    ```
    `--width native` finds the illustration's own pixel grid, so shapes aren't sliced. If the detected size looks wrong, force the pitch in source pixels (`--pitch 36.6` means 1024 / 36.6 = 28 cells). Add `--key #ff00ff` for silhouettes, or use `--width 24 --height 24` for a fixed size. This writes `src/art/campaign-art.json[<scene-id>]`.
-4. **Wire it up** in the `ILLUSTRATED` table in `src/levels.ts` (level key → art id, tier, optional `contour` to seal a silhouette whose colors all touch its edge).
+
+   Which mode to use:
+   - **Fixed** (`--width 24 --height 24`) works best for very chunky art.
+   - **Fit** (`--width fit --size 26`) searches nearby grid offsets for the cleanest cells and then shrinks to the target size. Use `--range 24,28` to try several sizes. Fit is better for medium-detail art.
+   - A transparent PNG becomes a silhouette automatically. Add `--no-key` to keep the full scene.
+   - If a board comes out speckled or the subject disappears, redraw the illustration simpler instead of fighting the converter: *"exactly N by N large square pixels… every shape at least 2 pixels thick, no speckles, no scattered single pixels… Only K colors."*
+4. **Wire it up** in the `ILLUSTRATED` table in `src/levels.ts` (level key → art id, tier, optional `contour` to seal a silhouette whose colors all touch its edge, and `frame: true` for open-sky scenes at Normal and above, which otherwise play too easy).
 5. **Tune and verify:** `npm run levels:tune -- madison-9`, then `npm run levels:verify -- --key=madison-9`.
 
 | Tier | Board | Colors |

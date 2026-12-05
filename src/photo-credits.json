@@ -7,6 +7,22 @@
     "source": "https://commons.wikimedia.org/wiki/File:Black_Hawk_Bridge,_Lansing,_Iowa.jpg",
     "credit": "Photo: Franjklogos / CC BY-SA 4.0, via Wikimedia Commons"
   },
+  "allamakee-fish-farm-mounds": {
+    "title": "File:Fish Farm Mounds State Preserve.JPG",
+    "author": "TheCatalyst31",
+    "license": "CC0",
+    "licenseUrl": "http://creativecommons.org/publicdomain/zero/1.0/deed.en",
+    "source": "https://commons.wikimedia.org/wiki/File:Fish_Farm_Mounds_State_Preserve.JPG",
+    "credit": "Photo: TheCatalyst31 (CC0)"
+  },
+  "allamakee-lansing-bridge": {
+    "title": "File:Lansing bridge.webp",
+    "author": "Wikideas1",
+    "license": "CC0",
+    "licenseUrl": "http://creativecommons.org/publicdomain/zero/1.0/deed.en",
+    "source": "https://commons.wikimedia.org/wiki/File:Lansing_bridge.webp",
+    "credit": "Photo: Wikideas1 (CC0)"
+  },
   "allamakee-lock-dam-9": {
     "title": "File:Mississippi River Lock and Dam number 9.jpg",
     "author": "USGS",
@@ -22,6 +38,14 @@
     "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
     "source": "https://commons.wikimedia.org/wiki/File:View_mt_hosmer.jpg",
     "credit": "Photo: Dukedauphin / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "allamakee-old-courthouse": {
+    "title": "File:Old Allamakee County Courthouse, Lansing, Iowa.JPG",
+    "author": "TheCatalyst31",
+    "license": "CC0",
+    "licenseUrl": "http://creativecommons.org/publicdomain/zero/1.0/deed.en",
+    "source": "https://commons.wikimedia.org/wiki/File:Old_Allamakee_County_Courthouse,_Lansing,_Iowa.JPG",
+    "credit": "Photo: TheCatalyst31 (CC0)"
   },
   "allamakee-painted-rock": {
     "title": "File:Paint Creek in Winter Iowa (24377875920).jpg",
@@ -55,6 +79,14 @@
     "source": "https://commons.wikimedia.org/wiki/File:Brown_Trout_caught_on_Driftless_Area_National_Wildlife_Refuge_(46975509694).jpg",
     "credit": "Photo: U.S. Fish and Wildlife Service - Midwest Region (Public domain)"
   },
+  "allamakee-waukon": {
+    "title": "File:Waukon, Iowa - panoramio.jpg",
+    "author": "Idawriter",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Waukon,_Iowa_-_panoramio.jpg",
+    "credit": "Photo: Idawriter / CC BY-SA 3.0, via Wikimedia Commons"
+  },
   "allamakee-waukon-dairy": {
     "title": "File:Krieg Valley Dairy Farm - panoramio.jpg",
     "author": "Corey Coyle",
@@ -62,6 +94,14 @@
     "licenseUrl": "https://creativecommons.org/licenses/by/3.0",
     "source": "https://commons.wikimedia.org/wiki/File:Krieg_Valley_Dairy_Farm_-_panoramio.jpg",
     "credit": "Photo: Corey Coyle / CC BY 3.0, via Wikimedia Commons"
+  },
+  "allamakee-yellow-river": {
+    "title": "File:Yellow River Floodplain Forest.jpg",
+    "author": "Joshua Mayer from Madison, WI, USA",
+    "license": "CC BY-SA 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Yellow_River_Floodplain_Forest.jpg",
+    "credit": "Photo: Joshua Mayer from Madison, WI, USA / CC BY-SA 2.0, via Wikimedia Commons"
   },
   "american-gothic": {
     "title": "File:American Gothic House in Eldon, Iowa - 50872351807.jpg",
@@ -103,13 +143,45 @@
     "source": "https://commons.wikimedia.org/wiki/File:BooneCountyCourthouse.jpg",
     "credit": "Photo: Dan Breyfogle / CC BY-SA 3.0, via Wikimedia Commons"
   },
-  "boone-kate-shelley": {
-    "title": "File:Kate Shelley High Bridge-Construction-center facing west.jpg",
-    "author": "The posp",
+  "boone-arboretum-art": {
+    "title": "Original illustration",
+    "author": "Postcards from the Midwest",
+    "license": "Original artwork",
+    "licenseUrl": "",
+    "source": "",
+    "credit": "Illustration: Postcards from the Midwest"
+  },
+  "boone-bass-point-bridge": {
+    "title": "File:Steam train crosses the Bass Point Creek Bridge.jpg",
+    "author": "Carol M. Highsmith",
+    "license": "Public domain",
+    "licenseUrl": "",
+    "source": "https://commons.wikimedia.org/wiki/File:Steam_train_crosses_the_Bass_Point_Creek_Bridge.jpg",
+    "credit": "Photo: Carol M. Highsmith (Public domain)"
+  },
+  "boone-courthouse": {
+    "title": "File:BooneCountyCourthouse.jpg",
+    "author": "Dan Breyfogle",
     "license": "CC BY-SA 3.0",
     "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
-    "source": "https://commons.wikimedia.org/wiki/File:Kate_Shelley_High_Bridge-Construction-center_facing_west.jpg",
-    "credit": "Photo: The posp / CC BY-SA 3.0, via Wikimedia Commons"
+    "source": "https://commons.wikimedia.org/wiki/File:BooneCountyCourthouse.jpg",
+    "credit": "Photo: Dan Breyfogle / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "boone-kate-shelley": {
+    "title": "File:Kate Shelley High Bridge.jpg",
+    "author": "Shelbydiamondstar",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Kate_Shelley_High_Bridge.jpg",
+    "credit": "Photo: Shelbydiamondstar / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "boone-kate-shelley-rescue": {
+    "title": "File:Kate Shelley newspaper illustratuion.jpg",
+    "author": "Unknown 19th-century newspaper artist",
+    "license": "Public domain",
+    "licenseUrl": "",
+    "source": "https://commons.wikimedia.org/wiki/File:Kate_Shelley_newspaper_illustratuion.jpg",
+    "credit": "Illustration: 19th-century newspaper engraving (Public domain)"
   },
   "boone-ledges-bridge": {
     "title": "File:LedgesStateParkBridge.jpg",
@@ -120,20 +192,20 @@
     "credit": "Photo: McGhiever / CC BY-SA 3.0, via Wikimedia Commons"
   },
   "boone-madrid-coal": {
-    "title": "File:Carl & Ulrika Dalander Cassel House.jpg",
-    "author": "Cubsftw",
-    "license": "CC BY-SA 3.0",
-    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
-    "source": "https://commons.wikimedia.org/wiki/File:Carl_%26_Ulrika_Dalander_Cassel_House.jpg",
-    "credit": "Photo: Cubsftw / CC BY-SA 3.0, via Wikimedia Commons"
+    "title": "File:Madrid Iowa 20090329 Coal Signs.JPG",
+    "author": "Ashton B Crew",
+    "license": "CC BY 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Madrid_Iowa_20090329_Coal_Signs.JPG",
+    "credit": "Photo: Ashton B Crew / CC BY 3.0, via Wikimedia Commons"
   },
   "boone-mamie-birthplace": {
-    "title": "File:White House Card signed by First Lady Mamie Doud Eisenhower.jpg",
-    "author": "Barnej",
-    "license": "CC BY-SA 4.0",
-    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
-    "source": "https://commons.wikimedia.org/wiki/File:White_House_Card_signed_by_First_Lady_Mamie_Doud_Eisenhower.jpg",
-    "credit": "Photo: Barnej / CC BY-SA 4.0, via Wikimedia Commons"
+    "title": "File:Birthplace of Mamie Eisenhower.jpg",
+    "author": "Appraiser at English Wikipedia",
+    "license": "Public domain",
+    "licenseUrl": "",
+    "source": "https://commons.wikimedia.org/wiki/File:Birthplace_of_Mamie_Eisenhower.jpg",
+    "credit": "Photo: Appraiser at English Wikipedia (Public domain)"
   },
   "boone-seven-oaks": {
     "title": "File:M&StL lives!.jpg",
@@ -143,6 +215,14 @@
     "source": "https://commons.wikimedia.org/wiki/File:M%26StL_lives!.jpg",
     "credit": "Photo: Jerry Huddleston / CC BY 2.0, via Wikimedia Commons"
   },
+  "boone-steam-engine": {
+    "title": "File:BSVY 8419 Mikado 2-8-2.JPG",
+    "author": "Feddacheenee",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:BSVY_8419_Mikado_2-8-2.JPG",
+    "credit": "Photo: Feddacheenee / CC BY-SA 3.0, via Wikimedia Commons"
+  },
   "boone-wagon-wheel": {
     "title": "File:BooneBridge2.JPG",
     "author": "Dagwin57",
@@ -151,13 +231,21 @@
     "source": "https://commons.wikimedia.org/wiki/File:BooneBridge2.JPG",
     "credit": "Photo: Dagwin57 / CC BY-SA 3.0, via Wikimedia Commons"
   },
+  "dickinson-courthouse": {
+    "title": "File:New Dickinson County Courthouse, Spirit Lake, IA.jpg",
+    "author": "TheCatalyst31",
+    "license": "CC0",
+    "licenseUrl": "http://creativecommons.org/publicdomain/zero/1.0/deed.en",
+    "source": "https://commons.wikimedia.org/wiki/File:New_Dickinson_County_Courthouse,_Spirit_Lake,_IA.jpg",
+    "credit": "Photo: TheCatalyst31 (CC0)"
+  },
   "dickinson-gardner-cabin": {
-    "title": "File:Lake Park House, Spirit Lake, Iowa, by Frank F. Roblin.jpg",
-    "author": "Roblin, Frank F. -- Photographer",
-    "license": "Public domain",
-    "licenseUrl": null,
-    "source": "https://commons.wikimedia.org/wiki/File:Lake_Park_House,_Spirit_Lake,_Iowa,_by_Frank_F._Roblin.jpg",
-    "credit": "Photo: Roblin, Frank F. -- Photographer (Public domain)"
+    "title": "File:Gardner Cabin December 2005.jpg",
+    "author": "Dan Breyfogle",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Gardner_Cabin_December_2005.jpg",
+    "credit": "Photo: Dan Breyfogle / CC BY-SA 3.0, via Wikimedia Commons"
   },
   "dickinson-gull-point": {
     "title": "File:Dickinson County - Gull Point State Park, Area B - 20190902134750.jpg",
@@ -207,6 +295,14 @@
     "source": "https://commons.wikimedia.org/wiki/File:Sailing_West_Lake_Okoboji_IA_(476317210).jpg",
     "credit": "Photo: Jeff Wilson / CC BY 2.0, via Wikimedia Commons"
   },
+  "dickinson-spirit-lake": {
+    "title": "File:Spirit Lake, Iowa.jpg",
+    "author": "Skywayman at English Wikipedia",
+    "license": "Public domain",
+    "licenseUrl": "",
+    "source": "https://commons.wikimedia.org/wiki/File:Spirit_Lake,_Iowa.jpg",
+    "credit": "Photo: Skywayman at English Wikipedia (Public domain)"
+  },
   "dickinson-winter-games": {
     "title": "File:Houseboats in ice.JPG",
     "author": "Madereugeneandrew",
@@ -224,12 +320,20 @@
     "credit": "Photo: James Steakley / CC BY-SA 3.0, via Wikimedia Commons"
   },
   "dubuque-basilica": {
-    "title": "File:Basilica of Saint Francis Xavier (Dyersville, Iowa), exterior, cornerstone.jpg",
+    "title": "File:Basilica of Saint Francis Xavier (Dyersville, Iowa), exterior.jpg",
     "author": "Nheyob",
     "license": "CC BY-SA 3.0",
     "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
-    "source": "https://commons.wikimedia.org/wiki/File:Basilica_of_Saint_Francis_Xavier_(Dyersville,_Iowa),_exterior,_cornerstone.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Basilica_of_Saint_Francis_Xavier_(Dyersville,_Iowa),_exterior.jpg",
     "credit": "Photo: Nheyob / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "dubuque-breitbachs": {
+    "title": "File:Breitbach's Country Dining 2010.jpg",
+    "author": "Djh57",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Breitbach%27s_Country_Dining_2010.jpg",
+    "credit": "Photo: Djh57 / CC BY-SA 3.0, via Wikimedia Commons"
   },
   "dubuque-courthouse-dome": {
     "title": "File:Dubuque County Courthouse 2.jpg",
@@ -256,20 +360,20 @@
     "credit": "Photo: Dirk Hansen / CC BY-SA 3.0, via Wikimedia Commons"
   },
   "dubuque-farm-toys": {
-    "title": "File:Dyersville, IA - c. 1909.jpg",
-    "author": "Unknown authorUnknown author",
-    "license": "Public domain",
-    "licenseUrl": null,
-    "source": "https://commons.wikimedia.org/wiki/File:Dyersville,_IA_-_c._1909.jpg",
-    "credit": "Photo: Unknown authorUnknown author (Public domain)"
+    "title": "File:National Farm Toy Museum - panoramio.jpg",
+    "author": "Corey Coyle",
+    "license": "CC BY 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:National_Farm_Toy_Museum_-_panoramio.jpg",
+    "credit": "Photo: Corey Coyle / CC BY 3.0, via Wikimedia Commons"
   },
   "dubuque-fenelon-elevator": {
-    "title": "File:Dubuque IA - 4th Street Elevator.jpg",
-    "author": "Dirk",
-    "license": "CC BY 2.0",
-    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
-    "source": "https://commons.wikimedia.org/wiki/File:Dubuque_IA_-_4th_Street_Elevator.jpg",
-    "credit": "Photo: Dirk / CC BY 2.0, via Wikimedia Commons"
+    "title": "File:Fenelon Place Elevator (5999641902).jpg",
+    "author": "Teemu008 from Palatine, Illinois",
+    "license": "CC BY-SA 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Fenelon_Place_Elevator_(5999641902).jpg",
+    "credit": "Photo: Teemu008 from Palatine, Illinois / CC BY-SA 2.0, via Wikimedia Commons"
   },
   "dubuque-mines-spain": {
     "title": "File:Julien Dubuque Monument.JPG",
@@ -279,13 +383,21 @@
     "source": "https://commons.wikimedia.org/wiki/File:Julien_Dubuque_Monument.JPG",
     "credit": "Photo: Jwagg0309 / CC BY-SA 3.0, via Wikimedia Commons"
   },
+  "dubuque-river-museum": {
+    "title": "File:National Mississippi River Museum and Aquarium.jpg",
+    "author": "Billwhittaker at English Wikipedia",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:National_Mississippi_River_Museum_and_Aquarium.jpg",
+    "credit": "Photo: Billwhittaker at English Wikipedia / CC BY-SA 3.0, via Wikimedia Commons"
+  },
   "dubuque-shot-tower": {
-    "title": "File:Shot Tower - panoramio.jpg",
-    "author": "Corey Coyle",
-    "license": "CC BY 3.0",
-    "licenseUrl": "https://creativecommons.org/licenses/by/3.0",
-    "source": "https://commons.wikimedia.org/wiki/File:Shot_Tower_-_panoramio.jpg",
-    "credit": "Photo: Corey Coyle / CC BY 3.0, via Wikimedia Commons"
+    "title": "File:Dubuque Shot Tower 2025-05-25.jpg",
+    "author": "Schwerdf",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Dubuque_Shot_Tower_2025-05-25.jpg",
+    "credit": "Photo: Schwerdf / CC BY 4.0, via Wikimedia Commons"
   },
   "effigy-mounds": {
     "title": "File:Effigy Mounds National Monument - Northeast Iowa along the Upper Mississippi River.JPG",
@@ -415,6 +527,14 @@
     "source": "https://commons.wikimedia.org/wiki/File:Red_Rock_Lake_Des_Moines_River.jpg",
     "credit": "Photo: U.S. Army Corps of Engineers, photographer not specified or unknown (Public domain)"
   },
+  "marion-courthouse": {
+    "title": "File:Marion county courthouse.jpg",
+    "author": "EvilAleccat",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Marion_county_courthouse.jpg",
+    "credit": "Photo: EvilAleccat / CC BY-SA 4.0, via Wikimedia Commons"
+  },
   "marion-dutch-bakery": {
     "title": "File:Pella High School Marching Dutch.jpg",
     "author": "Paul VanDerWerf",
@@ -422,6 +542,14 @@
     "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
     "source": "https://commons.wikimedia.org/wiki/File:Pella_High_School_Marching_Dutch.jpg",
     "credit": "Photo: Paul VanDerWerf / CC BY 2.0, via Wikimedia Commons"
+  },
+  "marion-dutch-letters": {
+    "title": "File:Boterletter.jpg",
+    "author": "IraDo",
+    "license": "CC BY 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Boterletter.jpg",
+    "credit": "Photo: IraDo / CC BY 3.0, via Wikimedia Commons"
   },
   "marion-horns-ferry": {
     "title": "File:Marion county courthouse.jpg",
@@ -439,6 +567,14 @@
     "source": "https://commons.wikimedia.org/wiki/File:Pella_tulip_festival_2024_24.jpg",
     "credit": "Photo: Dirk DBQ / CC BY 2.0, via Wikimedia Commons"
   },
+  "marion-knoxville-raceway": {
+    "title": "File:Knoxvilleraceway-frontgrandstands.jpg",
+    "author": "mattofwashington (talk)",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Knoxvilleraceway-frontgrandstands.jpg",
+    "credit": "Photo: mattofwashington (talk) / CC BY-SA 3.0, via Wikimedia Commons"
+  },
   "marion-knoxville-sprint": {
     "title": "File:Knoxville, Iowa (14208245012).jpg",
     "author": "Ken Lund from Reno, Nevada, USA",
@@ -447,21 +583,29 @@
     "source": "https://commons.wikimedia.org/wiki/File:Knoxville,_Iowa_(14208245012).jpg",
     "credit": "Photo: Ken Lund from Reno, Nevada, USA / CC BY-SA 2.0, via Wikimedia Commons"
   },
+  "marion-lake-red-rock": {
+    "title": "File:Red Rock Lake Des Moines River.jpg",
+    "author": "U.S. Army Corps of Engineers, photographer not specified or unknown",
+    "license": "Public domain",
+    "licenseUrl": null,
+    "source": "https://commons.wikimedia.org/wiki/File:Red_Rock_Lake_Des_Moines_River.jpg",
+    "credit": "Photo: U.S. Army Corps of Engineers, photographer not specified or unknown (Public domain)"
+  },
   "marion-molengracht": {
-    "title": "File:Pella tulip festival 2024 18.jpg",
-    "author": "Dirk DBQ",
-    "license": "CC BY 2.0",
-    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
-    "source": "https://commons.wikimedia.org/wiki/File:Pella_tulip_festival_2024_18.jpg",
-    "credit": "Photo: Dirk DBQ / CC BY 2.0, via Wikimedia Commons"
+    "title": "File:009 9861 Molengracht Exterior Nightshot Canal ppt.jpg",
+    "author": "Dmetz61753",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:009_9861_Molengracht_Exterior_Nightshot_Canal_ppt.jpg",
+    "credit": "Photo: Dmetz61753 / CC BY-SA 3.0, via Wikimedia Commons"
   },
   "marion-pelicans": {
-    "title": "File:Red Rock Dam.jpg",
-    "author": "Kb03",
-    "license": "CC BY-SA 4.0",
-    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
-    "source": "https://commons.wikimedia.org/wiki/File:Red_Rock_Dam.jpg",
-    "credit": "Photo: Kb03 / CC BY-SA 4.0, via Wikimedia Commons"
+    "title": "File:American White Pelicans, Red Rock Reservoir, Iowa, 3 December 2013 (11206109063).jpg",
+    "author": "Caleb Putnam",
+    "license": "CC BY-SA 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:American_White_Pelicans,_Red_Rock_Reservoir,_Iowa,_3_December_2013_(11206109063).jpg",
+    "credit": "Photo: Caleb Putnam / CC BY-SA 2.0, via Wikimedia Commons"
   },
   "marion-red-rock-bridge": {
     "title": "File:Red Rock Reservoir, Near Pella, Iowa (14024019189).jpg",
@@ -470,6 +614,38 @@
     "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0",
     "source": "https://commons.wikimedia.org/wiki/File:Red_Rock_Reservoir,_Near_Pella,_Iowa_(14024019189).jpg",
     "credit": "Photo: Ken Lund from Reno, Nevada, USA / CC BY-SA 2.0, via Wikimedia Commons"
+  },
+  "marion-scholte-house": {
+    "title": "File:Pella - Dominie Henry P. Scholte House - 20220512121641.jpg",
+    "author": "Riis2602",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Pella_-_Dominie_Henry_P._Scholte_House_-_20220512121641.jpg",
+    "credit": "Photo: Riis2602 / CC BY-SA 4.0, via Wikimedia Commons"
+  },
+  "marion-vermeer-mill": {
+    "title": "File:Vermeer Mill - Pella, Iowa (24380387470).jpg",
+    "author": "Tony Webster from Portland, Oregon",
+    "license": "CC BY-SA 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Vermeer_Mill_-_Pella,_Iowa_(24380387470).jpg",
+    "credit": "Photo: Tony Webster from Portland, Oregon / CC BY-SA 2.0, via Wikimedia Commons"
+  },
+  "marion-wyatt-earp": {
+    "title": "File:Wyatt Earp House.jpg",
+    "author": "Robert Thall",
+    "license": "Public domain",
+    "licenseUrl": "",
+    "source": "https://commons.wikimedia.org/wiki/File:Wyatt_Earp_House.jpg",
+    "credit": "Photo: Robert Thall (Public domain)"
+  },
+  "pella-tulip-time": {
+    "title": "File:-24 100 Tulip Time in Iowa (49814076027).jpg",
+    "author": "Carol VanHook",
+    "license": "CC BY-SA 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:-24_100_Tulip_Time_in_Iowa_(49814076027).jpg",
+    "credit": "Photo: Carol VanHook / CC BY-SA 2.0, via Wikimedia Commons"
   },
   "pella-tulips": {
     "title": "File:Vermeer Mill - Pella, Iowa (24380387470).jpg",
@@ -879,6 +1055,14 @@
     "source": "https://commons.wikimedia.org/wiki/File:2014_Iowa_State_Fair_(14795207817).jpg",
     "credit": "Photo: Phil Roeder from Des Moines, IA, USA / CC BY 2.0, via Wikimedia Commons"
   },
+  "story-abc-computer": {
+    "title": "File:Atanasoff-Berry Computer at Durhum Center.jpg",
+    "author": "User:Manop",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "http://creativecommons.org/licenses/by-sa/3.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:Atanasoff-Berry_Computer_at_Durhum_Center.jpg",
+    "credit": "Photo: User:Manop / CC BY-SA 3.0, via Wikimedia Commons"
+  },
   "story-ada-hayden": {
     "title": "File:AdaHayden Ames Iowa.jpg",
     "author": "User:Manop",
@@ -902,6 +1086,22 @@
     "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
     "source": "https://commons.wikimedia.org/wiki/File:Oaks_Park_carousel_horse_head_-_Portland_Oregon.jpg",
     "credit": "Photo: Ian Poellet / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "story-carousel-art": {
+    "title": "Original illustration",
+    "author": "Postcards from the Midwest",
+    "license": "Original artwork",
+    "licenseUrl": "",
+    "source": "",
+    "credit": "Illustration: Postcards from the Midwest"
+  },
+  "dubuque-crystal-cave-art": {
+    "title": "Original illustration",
+    "author": "Postcards from the Midwest",
+    "license": "Original artwork",
+    "licenseUrl": "",
+    "source": "",
+    "credit": "Illustration: Postcards from the Midwest"
   },
   "story-jack-trice": {
     "title": "File:Jack Trice Stadium - South Endzone.jpg",
@@ -975,7 +1175,31 @@
     "source": "https://commons.wikimedia.org/wiki/File:Wapello_County,_Iowa_Courthouse.jpg",
     "credit": "Photo: en:User:Cburnett / CC BY-SA 3.0, via Wikimedia Commons"
   },
+  "wapello-courthouse": {
+    "title": "File:Wapello County, Iowa Courthouse.jpg",
+    "author": "en:User:Cburnett",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "http://creativecommons.org/licenses/by-sa/3.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:Wapello_County,_Iowa_Courthouse.jpg",
+    "credit": "Photo: en:User:Cburnett / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "wapello-des-moines-river": {
+    "title": "File:High Waters on Des Moines River - Bridge View Center, Ottumwa, Iowa (47446723622).jpg",
+    "author": "Tony Webster from Minneapolis, Minnesota, United States",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:High_Waters_on_Des_Moines_River_-_Bridge_View_Center,_Ottumwa,_Iowa_(47446723622).jpg",
+    "credit": "Photo: Tony Webster from Minneapolis, Minnesota, United States / CC BY 2.0, via Wikimedia Commons"
+  },
   "wapello-eldon-depot": {
+    "title": "File:Eldon Carnegie Public Library (Eldon, Iowa).jpg",
+    "author": "Mcmillin24",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Eldon_Carnegie_Public_Library_(Eldon,_Iowa).jpg",
+    "credit": "Photo: Mcmillin24 / CC BY-SA 3.0, via Wikimedia Commons"
+  },
+  "wapello-eldon-library": {
     "title": "File:Eldon Carnegie Public Library (Eldon, Iowa).jpg",
     "author": "Mcmillin24",
     "license": "CC BY-SA 3.0",
@@ -1014,6 +1238,14 @@
     "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0",
     "source": "https://commons.wikimedia.org/wiki/File:Ottumwa,_Iowa_(11004354313).jpg",
     "credit": "Photo: Ken Lund from Reno, Nevada, USA / CC BY-SA 2.0, via Wikimedia Commons"
+  },
+  "wapello-video-game-capital": {
+    "title": "File:Greetings from Ottumwa, Iowa - Large Letter Postcard (4237393882).jpg",
+    "author": "Steve Shook from Moscow, Idaho, USA",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Greetings_from_Ottumwa,_Iowa_-_Large_Letter_Postcard_(4237393882).jpg",
+    "credit": "Photo: Steve Shook from Moscow, Idaho, USA / CC BY 2.0, via Wikimedia Commons"
   },
   "warren-ahquabi-lodge": {
     "title": "File:LakeAhquabiRefectoryArea(AreaC).jpg",

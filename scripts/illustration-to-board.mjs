@@ -29,7 +29,9 @@ const option = (flag, fallback) => {
 };
 const MAX = 40;
 // --width native: detect the illustration's own painted pixel grid and use one board tile per painted pixel.
-const nativeGrid = option('--width', '') === 'native';
+// --width fit [--range 18,40]: like native, but picks the grid by cell color purity (more robust for AI art).
+const fitGrid = option('--width', '') === 'fit';
+const nativeGrid = option('--width', '') === 'native' || fitGrid;
 const nativeMax = Math.max(8, Math.min(MAX, Number(option('--max', '36'))));
 let W = nativeGrid ? 0 : Math.max(8, Math.min(MAX, Math.round(Number(option('--width', '40')))));
 let H = nativeGrid ? 0 : Math.max(8, Math.min(MAX, Math.round(Number(option('--height', String(W))))));
@@ -38,7 +40,7 @@ const mergeDistance = Number(option('--merge', '9'));
 const [focusX, focusY] = option('--focus', '0.5,0.5').split(',').map(Number);
 const meta = await sharp(input).metadata();
 const transparent = meta.hasAlpha && !(await sharp(input).stats()).isOpaque;
-const keyHex = option('--key', null) ?? (transparent ? '#ff00ff' : null);
+const keyHex = args.includes('--no-key') ? null : (option('--key', null) ?? (transparent ? '#ff00ff' : null));
 // CIELAB distance from the key color that still counts as background (lower when the subject has near-key tones).
 const keyTolerance = Number(option('--key-tolerance', '30'));
 const previewPath = option('--preview', null);
@@ -134,12 +136,55 @@ if (nativeGrid) {
     for (let x = 0; x < info.width; x += 2) sum += diff(px(x, y), px(x, y - 1));
     return sum;
   });
-  const gx = detectPitch(colProfile, Number(option('--pitch', '')) || undefined);
-  const gy = detectPitch(rowProfile, Number(option('--pitch', '')) || undefined);
+  const fixedPitch = Number(option('--pitch', '')) || undefined;
+  const gx = detectPitch(colProfile, fixedPitch);
+  const gy = detectPitch(rowProfile, fixedPitch);
   // Square pixels: use the more confident axis's pitch for both so they stay aligned.
-  const pitch = gx.score >= gy.score ? gx.pitch : gy.pitch;
+  let pitch = gx.score >= gy.score ? gx.pitch : gy.pitch;
   gx.phase = detectPitch(colProfile, pitch).phase;
   gy.phase = detectPitch(rowProfile, pitch).phase;
+  if (fitGrid && !fixedPitch) {
+    // Purity search: the right grid puts each cell inside one painted pixel, so its samples share one color.
+    // Multiples of the true grid are just as pure, so take the coarsest grid that is nearly as pure as the best.
+    const purity = (p, phx, phy) => {
+      let pure = 0;
+      let total = 0;
+      for (let y0 = phy; y0 + p <= info.height; y0 += p) {
+        for (let x0 = phx; x0 + p <= info.width; x0 += p) {
+          const counts = new Map();
+          for (let fy = 0.25; fy <= 0.75; fy += 0.125) {
+            for (let fx = 0.25; fx <= 0.75; fx += 0.125) {
+              const [r, g, b] = px(Math.round(x0 + fx * p), Math.round(y0 + fy * p));
+              const k = ((r >> 5) << 6) | ((g >> 5) << 3) | (b >> 5);
+              counts.set(k, (counts.get(k) ?? 0) + 1);
+            }
+          }
+          pure += Math.max(...counts.values()) / 25;
+          total += 1;
+        }
+      }
+      return pure / total;
+    };
+    const [lo, hi] = option('--range', '18,40').split(',').map(Number);
+    const candidates = [];
+    for (let n = lo; n <= hi; n += 1) {
+      const p = Math.min(info.width, info.height) / n;
+      let best = { n, p, score: -1, phx: 0, phy: 0 };
+      for (let phx = 0; phx < p; phx += p / 4) {
+        for (let phy = 0; phy < p; phy += p / 4) {
+          const score = purity(p, phx, phy);
+          if (score > best.score) best = { n, p, score, phx, phy };
+        }
+      }
+      candidates.push(best);
+    }
+    const top = Math.max(...candidates.map((c) => c.score));
+    const chosen = candidates.find((c) => c.score >= top - 0.015);
+    pitch = chosen.p;
+    gx.phase = chosen.phx;
+    gy.phase = chosen.phy;
+    console.log(`grid fit: ${chosen.n} cells (purity ${(chosen.score * 100).toFixed(1)}%, best ${(top * 100).toFixed(1)}%)`);
+  }
   const cols = [];
   for (let x = gx.phase - pitch * Math.ceil(gx.phase / pitch); x + pitch <= info.width + 1; x += pitch) if (x >= -pitch * 0.3) cols.push(x);
   const rowsAt = [];
@@ -171,13 +216,32 @@ if (nativeGrid) {
     const left = Math.floor((grid[0].length - side) / 2);
     grid = grid.slice(top, top + side).map((row) => row.slice(left, left + side));
   }
-  // Cap oversized grids with a nearest-neighbor shrink (keeps flat color areas flat).
-  const scale = Math.min(1, nativeMax / Math.max(grid.length, grid[0].length));
+  // Shrink oversized grids (to --max, or exactly --size) by area-majority vote: each board tile takes the most
+  // common painted color in its block, which keeps flat shapes clean instead of aliasing like point sampling.
+  const target = Number(option('--size', '')) || 0;
+  const scale = target ? Math.min(1, target / Math.max(grid.length, grid[0].length)) : Math.min(1, nativeMax / Math.max(grid.length, grid[0].length));
   H = Math.max(1, Math.round(grid.length * scale));
   W = Math.max(1, Math.round(grid[0].length * scale));
   console.log(`detected ${grid[0].length}x${grid.length} painted pixels (pitch ${pitch.toFixed(1)}px)${scale < 1 ? `, shrunk to ${W}x${H}` : ''}`);
+  const keyOf = (cell) => (cell ? ((cell.rgb[0] >> 4) << 8) | ((cell.rgb[1] >> 4) << 4) | (cell.rgb[2] >> 4) : -1);
   for (let r = 0; r < H; r += 1) {
-    for (let c = 0; c < W; c += 1) cells.push(grid[Math.floor(r / scale)]?.[Math.floor(c / scale)] ?? null);
+    for (let c = 0; c < W; c += 1) {
+      const y0 = Math.floor((r * grid.length) / H);
+      const y1 = Math.max(y0 + 1, Math.floor(((r + 1) * grid.length) / H));
+      const x0 = Math.floor((c * grid[0].length) / W);
+      const x1 = Math.max(x0 + 1, Math.floor(((c + 1) * grid[0].length) / W));
+      const votes = new Map();
+      for (let y = y0; y < y1; y += 1) {
+        for (let x = x0; x < x1; x += 1) {
+          const cell = grid[y]?.[x] ?? null;
+          const k = keyOf(cell);
+          const entry = votes.get(k) ?? { cell, n: 0 };
+          entry.n += 1;
+          votes.set(k, entry);
+        }
+      }
+      cells.push([...votes.values()].sort((a, b) => b.n - a.n)[0].cell);
+    }
   }
 } else {
   const targetRatio = W / H;

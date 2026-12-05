@@ -51,14 +51,14 @@ The system lives in [`src/countyShowcase.ts`](src/countyShowcase.ts): every stop
 |---|---|---|
 | Madison | landmark ×3, food-farm, main-street, person, culture, festival, industry, history | ✓ rebuilt December 2026 |
 | Warren | nature ×2, history ×2, only-here, food-farm, person, main-street, culture, festival | ✓ rebuilt December 2026 |
-| Marion | landmark ×4, culture ×2, festival ×2, food-farm, nature | ⚠ too many landmarks; only 5 categories |
-| Wapello | industry ×2, food-farm, main-street, landmark, nature, history, festival, only-here, culture | ✓ |
-| Polk | nature ×2, food-farm ×2, history ×2, culture, person, landmark, festival | ✓ |
-| Story | nature ×4, culture, main-street, history, festival, industry, landmark | ⚠ too much nature |
-| Boone | nature ×3, industry ×2, landmark ×2, person, food-farm, history | ✓ |
-| Dickinson | nature ×3, landmark ×2, festival ×2, history, culture, only-here | ✓ |
-| Allamakee | nature ×4, history ×2, food-farm, main-street, industry, landmark | ⚠ too much nature; no festival |
-| Dubuque | nature ×2, only-here ×2, landmark ×2, person, industry, main-street, culture | ✓ |
+| Marion | nature ×2, festival ×2, main-street, industry, food-farm, culture, person, history | ✓ rebuilt December 2026 |
+| Wapello | history ×2, landmark, industry, only-here, culture, festival, food-farm, main-street, nature | ✓ rebuilt December 2026 |
+| Polk | nature ×2, food-farm ×2, history ×2, culture, person, landmark, festival | ✓ rebuilt December 2026 |
+| Story | industry ×2, nature ×2, landmark, history, festival, person, culture, main-street | ✓ rebuilt December 2026 |
+| Boone | landmark ×2, nature ×2, festival, culture, history, person, main-street, industry | ✓ rebuilt December 2026 |
+| Dickinson | nature ×2, landmark ×2, festival, only-here, food-farm, history, culture, main-street | ✓ rebuilt December 2026 |
+| Allamakee | nature ×3, history ×2, landmark, industry, festival, main-street, food-farm | ✓ rebuilt December 2026 (nature ×3 suits the Driftless) |
+| Dubuque | culture ×2, only-here ×2, nature ×2, industry, landmark, person, food-farm | ✓ rebuilt December 2026 |
 
 ### Suggested swaps
 
@@ -69,9 +69,11 @@ Apply these when each county's boards are redrawn. Facts marked ✓ were checked
 | ~~Madison~~ | ~~Holliwell Covered Bridge (7)~~ | **Covered Bridge Festival**, every October since 1970. Done | festival | ✓ exploremadisoncounty.com festival history |
 | ~~Madison~~ | ~~Stone Arch Bridge (8)~~ | **Winterset limestone builders**: courthouse, Clark Tower, North River Stone Schoolhouse (1874–1945). Done | industry | ✓ exploremadisoncounty.com courthouse page; Commons schoolhouse record |
 | ~~Warren~~ | ~~Buxton Park Arboretum (3)~~ | **George Washington Carver at Simpson College**, plus National Balloon Museum, Courthouse, and Carnegie Library. Done; Owens Bridge (now in Polk) and St. Patrick's (in Madison) were removed | person | ✓ simpson.edu Carver Collection |
-| Marion | Cordova Park Tower (5) | **Wyatt Earp Boyhood Home**, Pella | person | needs source |
-| Marion | Horn's Ferry Bridge (8) | **Pella's windows and Vermeer machines**: local companies known nationwide | industry | needs source |
-| Story | South Skunk River Greenbelt (5) | **Atanasoff–Berry Computer**: early electronic digital computer built at Iowa State | industry | needs source |
-| Allamakee | French Creek Trout (2) | **Lansing Fish Days**: every second weekend of August since 1931, first held to celebrate the Black Hawk Bridge opening | festival | ✓ festivalsinamerica.com |
+| ~~Marion~~ | ~~Cordova Park Tower (5)~~ | **Wyatt Earp Boyhood Home**, Pella. Done | person | ✓ |
+| ~~Marion~~ | ~~Horn's Ferry Bridge (8)~~ | **Vermeer Windmill** (industry) plus Dutch Letters, Scholte House, and Knoxville Nationals. Done | industry | ✓ |
+| ~~Story~~ | ~~South Skunk River Greenbelt (5)~~ | **Atanasoff–Berry Computer**, plus Ada Hayden, Jack Trice, and wind energy. Done | industry | ✓ |
+| ~~Allamakee~~ | ~~French Creek Trout (2)~~ | **Lansing Fish Days**. Done | festival | ✓ festivalsinamerica.com |
+
+All ten launch counties are rebuilt. New counties follow the same steps in "Adding or changing a stop".
 
 Bonus thread: George Washington Carver's Iowa story runs through **Madison** (he lived in Winterset around 1888; ✓ National Park Service), **Warren** (Simpson College), and **Story** (Iowa State). It could become a "Famous Iowan" collectible across the road trip.

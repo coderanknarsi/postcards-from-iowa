@@ -55,26 +55,26 @@ export const STOP_CATEGORIES: Record<string, ShowcaseCategory> = {
   'warren-9': 'culture', // Des Moines Metro Opera
   'warren-10': 'festival', // National Balloon Classic
   // Marion County
-  'marion-1': 'culture', // Molengracht Dutch Canal
-  'marion-2': 'food-farm', // Dutch bakery
-  'marion-3': 'landmark', // Vermeer Windmill
-  'marion-4': 'landmark', // Mile-Long Bridge, Lake Red Rock
-  'marion-5': 'landmark', // Cordova Park Observation Tower
-  'marion-6': 'culture', // Klokkenspel
-  'marion-7': 'nature', // White pelicans below Red Rock Dam
-  'marion-8': 'landmark', // Horn's Ferry Truss Bridge
-  'marion-9': 'festival', // Knoxville Raceway sprint cars
+  'marion-1': 'food-farm', // Dutch letters
+  'marion-2': 'nature', // White pelicans at Lake Red Rock
+  'marion-3': 'culture', // Molengracht canal
+  'marion-4': 'person', // Wyatt Earp boyhood home
+  'marion-5': 'nature', // Lake Red Rock
+  'marion-6': 'history', // Scholte House, Pella's founding
+  'marion-7': 'main-street', // Marion County Courthouse
+  'marion-8': 'industry', // Vermeer Windmill (working grain mill)
+  'marion-9': 'festival', // Knoxville Nationals
   'marion-10': 'festival', // Tulip Time
   // Wapello County
   'wapello-1': 'food-farm', // Canteen Lunch in the Alley
-  'wapello-2': 'main-street', // Courthouse & oaks
-  'wapello-3': 'landmark', // Jefferson Street Viaduct
-  'wapello-4': 'nature', // Ottumwa Park lagoons
-  'wapello-5': 'history', // Mars Hill Log Church
-  'wapello-6': 'festival', // Antique Airfield Fly-In
-  'wapello-7': 'industry', // Burlington Union Depot
-  'wapello-8': 'only-here', // Video Game Capital of the World
-  'wapello-9': 'industry', // Eldon Rock Island Depot
+  'wapello-2': 'festival', // Antique Airfield fly-in
+  'wapello-3': 'history', // Mars Hill log church
+  'wapello-4': 'nature', // Des Moines River
+  'wapello-5': 'main-street', // Courthouse
+  'wapello-6': 'industry', // Burlington depot
+  'wapello-7': 'landmark', // Jefferson Street Viaduct
+  'wapello-8': 'history', // Eldon Carnegie Library
+  'wapello-9': 'only-here', // Video Game Capital of the World
   'wapello-10': 'culture', // American Gothic House
   // Polk County
   'polk-1': 'culture', // Pappajohn Sculpture Park
@@ -88,59 +88,59 @@ export const STOP_CATEGORIES: Record<string, ShowcaseCategory> = {
   'polk-9': 'food-farm', // Blue Ribbon Swine Barn
   'polk-10': 'festival', // Iowa State Fair
   // Story County
-  'story-1': 'nature', // Ada Hayden Heritage Park
-  'story-2': 'culture', // Story City Antique Carousel
+  'story-1': 'person', // Ada Hayden
+  'story-2': 'culture', // Story City carousel
   'story-3': 'nature', // Reiman Gardens butterflies
-  'story-4': 'main-street', // Octagon Center & Main Street
-  'story-5': 'nature', // South Skunk River Greenbelt
-  'story-6': 'history', // Lincoln Highway pillars
-  'story-7': 'festival', // Jack Trice Stadium kickoff
-  'story-8': 'industry', // Wind harvest
+  'story-4': 'main-street', // Ames Main Street
+  'story-5': 'industry', // Atanasoff-Berry Computer
+  'story-6': 'history', // Lincoln Highway
+  'story-7': 'festival', // Jack Trice Stadium game day
+  'story-8': 'industry', // Wind energy
   'story-9': 'nature', // Doolittle Prairie & goldfinch
   'story-10': 'landmark', // ISU Campanile
   // Boone County
   'boone-1': 'nature', // Ledges State Park
   'boone-2': 'nature', // Iowa Arboretum
-  'boone-3': 'person', // Mamie Doud Eisenhower Birthplace
-  'boone-4': 'nature', // Seven Oaks bluffs
-  'boone-5': 'industry', // Madrid coal mining
-  'boone-6': 'food-farm', // Cider & apple bluffs
-  'boone-7': 'industry', // Boone & Scenic Valley steam train
-  'boone-8': 'landmark', // Wagon Wheel Bridge
-  'boone-9': 'history', // Kate Shelley High Bridge
+  'boone-3': 'person', // Mamie Doud Eisenhower
+  'boone-4': 'main-street', // Courthouse
+  'boone-5': 'industry', // Madrid coal
+  'boone-6': 'history', // Kate Shelley's rescue
+  'boone-7': 'festival', // Pufferbilly Days
+  'boone-8': 'landmark', // Kate Shelley High Bridge
+  'boone-9': 'culture', // Boone & Scenic Valley Railroad
   'boone-10': 'landmark', // High Trestle Trail Bridge
   // Dickinson County
-  'dickinson-1': 'landmark', // Gull Point lighthouse
-  'dickinson-2': 'festival', // Saturday regatta
-  'dickinson-3': 'nature', // Spirit Lake Fish Hatchery
-  'dickinson-4': 'nature', // Silver Lake Fen
-  'dickinson-5': 'history', // Pioneer log cabin
-  'dickinson-6': 'culture', // Excursion steamer
-  'dickinson-7': 'nature', // Spine Trail
-  'dickinson-8': 'festival', // University of Okoboji Winter Games
-  'dickinson-9': 'only-here', // The Legend wooden coaster
-  'dickinson-10': 'landmark', // Arnolds Park
+  'dickinson-1': 'food-farm', // Walleye fishing
+  'dickinson-2': 'nature', // Sailing West Okoboji
+  'dickinson-3': 'nature', // Big Spirit Lake
+  'dickinson-4': 'history', // Abbie Gardner Cabin
+  'dickinson-5': 'culture', // Queen II excursion boat
+  'dickinson-6': 'main-street', // Courthouse
+  'dickinson-7': 'festival', // Winter Games
+  'dickinson-8': 'only-here', // The Legend coaster
+  'dickinson-9': 'landmark', // Gull Point State Park
+  'dickinson-10': 'landmark', // Arnolds Park & West Okoboji
   // Allamakee County
-  'allamakee-1': 'nature', // Yellow River State Forest
-  'allamakee-2': 'nature', // French Creek trout
-  'allamakee-3': 'history', // Driftless country church
-  'allamakee-4': 'food-farm', // Waukon barn quilt & dairy
-  'allamakee-5': 'nature', // Bald eagles at Lock & Dam 9
-  'allamakee-6': 'main-street', // Lansing riverfront
-  'allamakee-7': 'industry', // Sternwheeler
-  'allamakee-8': 'nature', // Mount Hosmer overlook
-  'allamakee-9': 'landmark', // Black Hawk Bridge
+  'allamakee-1': 'nature', // Trout streams
+  'allamakee-2': 'nature', // Bald eagles at Lock & Dam 9
+  'allamakee-3': 'food-farm', // Waukon dairy
+  'allamakee-4': 'nature', // Yellow River State Forest
+  'allamakee-5': 'main-street', // Old courthouse in Lansing
+  'allamakee-6': 'history', // Fish Farm Mounds
+  'allamakee-7': 'festival', // Lansing Fish Days
+  'allamakee-8': 'landmark', // Mount Hosmer
+  'allamakee-9': 'industry', // Black Hawk Bridge
   'allamakee-10': 'history', // Effigy Mounds
   // Dubuque County
-  'dubuque-1': 'person', // Julien Dubuque Monument
-  'dubuque-2': 'nature', // Eagle Point Park
-  'dubuque-3': 'industry', // Shot Tower
+  'dubuque-1': 'nature', // River otters
+  'dubuque-2': 'only-here', // Farm Toy Capital
+  'dubuque-3': 'person', // Julien Dubuque
   'dubuque-4': 'nature', // Crystal Lake Cave
-  'dubuque-5': 'main-street', // Balltown
-  'dubuque-6': 'only-here', // Farm Toy Capital
-  'dubuque-7': 'landmark', // Gold-domed courthouse
-  'dubuque-8': 'landmark', // Basilica
-  'dubuque-9': 'only-here', // Fenelon Place Elevator
+  'dubuque-5': 'culture', // Eagle Point Park pavilions
+  'dubuque-6': 'food-farm', // Breitbach's
+  'dubuque-7': 'industry', // Shot Tower
+  'dubuque-8': 'only-here', // Fenelon Place Elevator
+  'dubuque-9': 'landmark', // Basilica
   'dubuque-10': 'culture', // Field of Dreams
 };
 
