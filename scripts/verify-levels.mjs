@@ -6,6 +6,8 @@ import { createHash } from 'node:crypto';
 
 const bundle = buildSync({ entryPoints: ['src/game.ts'], bundle: true, format: 'esm', write: false, loader: { '.json': 'json' } });
 const engine = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const mapBundle = buildSync({ entryPoints: ['src/countyIntroMap.ts'], bundle: true, format: 'esm', write: false, loader: { '.json': 'json' } });
+const introMap = await import(`data:text/javascript;base64,${Buffer.from(mapBundle.outputFiles[0].text).toString('base64')}`);
 
 const filter = process.argv.find((arg) => arg.startsWith('--key='))?.slice(6).split(',');
 const levels = filter ? engine.LEVELS.filter((level) => filter.includes(level.key)) : engine.LEVELS;
@@ -202,6 +204,29 @@ if (!filter) {
       .join(', ');
     const flag = coverage.warnings.length ? `  <- ${coverage.warnings.join('; ')}` : '';
     console.log(`  ${chapter.county.padEnd(17)} ${spread}${flag}`);
+  }
+}
+
+// County intro map: every campaign county is on the map, and once zoomed in its own name, county seat, and at
+// least one of its landmarks are labeled (add landmarks to scripts/iowa-places.json, then node scripts/build-iowa-map.mjs).
+if (!filter) console.log('\nCounty intro map labels:');
+for (const chapter of engine.CHAPTERS) {
+  const target = introMap.findMapCounty(chapter.county);
+  assert.ok(target, `County intro: ${chapter.county} is not on the Iowa map`);
+  const { counties, places } = introMap.introLabels(target);
+  const own = places.filter(({ place }) => place.county === target.name);
+  assert.ok(counties.some((label) => label.county === target), `County intro: ${chapter.county} name label is crowded out`);
+  assert.ok(
+    own.some(({ place }) => place.kind === 'seat' || place.kind === 'capital'),
+    `County intro: ${chapter.county} seat label is missing or crowded out`,
+  );
+  assert.ok(
+    own.some(({ place }) => place.kind === 'landmark'),
+    `County intro: ${chapter.county} has no labeled landmark (add one to scripts/iowa-places.json)`,
+  );
+  if (!filter) {
+    const names = own.map(({ place }) => place.name).join(', ');
+    console.log(`  ${chapter.county.padEnd(17)} ${names}  (+${places.length - own.length} nearby, ${counties.length - 1} neighbors)`);
   }
 }
 

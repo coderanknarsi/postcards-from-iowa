@@ -2,13 +2,9 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import '@fontsource/yellowtail/latin-400.css';
 import '@fontsource/alfa-slab-one/latin-400.css';
 import iowaMap from './iowa-map.json';
+import { INTRO_ZOOM, MAP_H, MAP_W, findMapCounty, introLabels } from './countyIntroMap';
 import type { Tier } from './game';
 
-const MAP_W = iowaMap.width;
-const MAP_H = iowaMap.height;
-const ZOOM = 3.4;
-/** Only label places near the target county; the rest are off-screen once zoomed in. */
-const LABEL_RADIUS = 130;
 /** When the slow zoom and the flock finish and the postcard starts inviting a tap. */
 const INTRO_MS = 4300;
 const REDUCED_MOTION_MS = 400;
@@ -28,10 +24,6 @@ const FLOCK: ReadonlyArray<{ x: number; y: number; delay: number; size: number }
   { x: -30, y: 140, delay: 1.8, size: 18 },
   { x: 160, y: -10, delay: 1.9, size: 15 },
 ];
-
-function mapCountyName(county: string): string {
-  return county.replace(/\s+County$/i, '').trim().toLowerCase();
-}
 
 function FlyingBee({ size }: { size: number }) {
   return (
@@ -70,10 +62,7 @@ export function CountyIntro({
   photo?: string;
   onDone: () => void;
 }) {
-  const target = useMemo(
-    () => iowaMap.counties.find((item) => item.name.toLowerCase() === mapCountyName(county)) ?? null,
-    [county],
-  );
+  const target = useMemo(() => findMapCounty(county), [county]);
   const reducedMotion = useMemo(
     () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
     [],
@@ -103,43 +92,13 @@ export function CountyIntro({
   const countyWord = county.replace(/\s+County$/i, '').trim();
   // Big letters shrink for long names so the word always fits on one line.
   const letterSize = `min(${Math.min(68, Math.round(470 / Math.max(countyWord.length, 4)))}px, ${Math.min(15, Math.round(100 / Math.max(countyWord.length, 4)))}vw)`;
-  const nearby = useMemo(() => {
-    if (!target) return { counties: [], places: [] };
-    const near = (x: number, y: number) => Math.hypot(x - target.cx, (y - target.cy) * 1.4) < LABEL_RADIUS;
-    // Greedy label placement: most important first; anything whose label would overlap an earlier one is dropped.
-    const boxes: Array<[number, number, number, number]> = [];
-    const fits = (x: number, y: number, text: string, charW: number, h: number) => {
-      const w = text.length * charW + 1;
-      const box: [number, number, number, number] = [x - w / 2, y - h, x + w / 2, y + 1];
-      if (boxes.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) return false;
-      boxes.push(box);
-      return true;
-    };
-    const rank = { capital: 0, seat: 1, landmark: 2, town: 3 } as const;
-    const seatsFirst = iowaMap.places
-      .filter((place) => near(place.x, place.y))
-      .sort((a, b) => rank[a.kind as keyof typeof rank] - rank[b.kind as keyof typeof rank]);
-    const counties = iowaMap.counties.filter((item) => near(item.cx, item.cy));
-    const shownCounties = [
-      ...counties.filter((item) => item === target && fits(item.cx, item.labelY, item.name, 3.6, 4.4)),
-    ];
-    const places = seatsFirst.filter(
-      (place) => place.kind === 'capital' || place.kind === 'seat' ? fits(place.x, place.y + 4.6, place.name, 2.2, 4.6) : false,
-    );
-    shownCounties.push(...counties.filter((item) => item !== target && fits(item.cx, item.labelY, item.name, 3, 3.6)));
-    places.push(
-      ...seatsFirst.filter(
-        (place) => (place.kind === 'landmark' || place.kind === 'town') && fits(place.x, place.y + 4.6, place.name, 1.8, 4.6),
-      ),
-    );
-    return { counties: shownCounties, places };
-  }, [target]);
+  const nearby = useMemo(() => (target ? introLabels(target) : { counties: [], places: [] }), [target]);
   // Zoom so the county fills roughly a third of the map's width, centered in the frame.
   const zoomStyle = target
     ? ({
         '--cx': `${(target.cx / MAP_W) * 100}%`,
         '--cy': `${(target.cy / MAP_H) * 100}%`,
-        '--zoom': ZOOM,
+        '--zoom': INTRO_ZOOM,
       } as CSSProperties)
     : undefined;
 
@@ -211,17 +170,17 @@ export function CountyIntro({
               </g>
 
               <g className="county-intro-labels-zoom">
-                {nearby.counties.map((item) => (
+                {nearby.counties.map(({ county: item, y }) => (
                   <text
                     key={item.fips}
                     x={item.cx}
-                    y={item.labelY}
+                    y={y}
                     className={item === target ? 'county-intro-county-label is-target' : 'county-intro-county-label'}
                   >
                     {item.name}
                   </text>
                 ))}
-                {nearby.places.map((place) => (
+                {nearby.places.map(({ place, x, y, anchor }) => (
                   <g key={`${place.kind}-${place.name}`} className={`county-intro-place is-${place.kind}`}>
                     {place.kind === 'landmark' ? (
                       <path d={`M${place.x} ${place.y - 1.8}l1.8 1.8l-1.8 1.8l-1.8-1.8z`} />
@@ -230,7 +189,7 @@ export function CountyIntro({
                     ) : (
                       <circle cx={place.x} cy={place.y} r={place.kind === 'town' ? 0.8 : 1.1} />
                     )}
-                    <text x={place.x} y={place.y + 4.6}>{place.name}</text>
+                    <text x={x} y={y} style={{ textAnchor: anchor }}>{place.name}</text>
                   </g>
                 ))}
               </g>

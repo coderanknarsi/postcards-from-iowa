@@ -43,7 +43,25 @@ The system lives in [`src/countyShowcase.ts`](src/countyShowcase.ts): every stop
 1. Update the stop in `CHAPTER_DEFS` in `src/levels.ts` (name, town, two-sentence fact, photo).
 2. Tag it in `STOP_CATEGORIES` in `src/countyShowcase.ts`.
 3. Draw its board (see [ART_GUIDE.md](ART_GUIDE.md), "Illustrated campaign boards").
-4. Run `npm run levels:verify` and read the **County showcase spread** at the end.
+4. If the stop is a place people would know, add it to the county intro map (see below).
+5. Run `npm run levels:verify` and read the **County showcase spread** and **County intro map labels** at the end.
+
+## County intro map (every new county)
+
+Before each campaign level, the "Greetings from" postcard zooms from the whole state into the county. Once zoomed in, it labels the county, its seat, its landmarks and towns, and its neighbors, so players can see where they are in Iowa. The map is generated from `scripts/iowa-places.json`:
+
+- **County seats** for all 99 counties are already there (Lee County has two). Don't edit them.
+- **Landmarks:** add at least one or two per county, chosen from its stops (a park, lake, bridge, or attraction). Use `{ "name", "lat", "lon", "county" }`. Keep names short: labels longer than about 20 characters often get crowded out (for example, "Iowa State" instead of "Iowa State University"). For a big lake or park, use its center, not one end.
+- **Towns:** add a non-seat town only if a stop is there or most Iowans would know it (Pella, Dyersville, Ames).
+
+Then run:
+
+```powershell
+node scripts/build-iowa-map.mjs
+npm run levels:verify
+```
+
+The map build fails if a coordinate falls outside Iowa or in a different county than `county` says. Verification fails if a campaign county's name, its seat, or at least one of its own landmarks is crowded out once zoomed in. Labels are placed most important first (the county's own seat, landmarks, name, and towns, then its neighbors'); anything that would overlap tries the other sides of its marker and is otherwise dropped. If one of your landmarks is dropped, shorten its name or move its point to the middle of the place.
 
 ## Current audit (December 2026)
 

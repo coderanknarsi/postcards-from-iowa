@@ -3,7 +3,7 @@
 // Usage: node scripts/build-iowa-map.mjs
 import { readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { geoConicConformal, geoPath } from 'd3-geo';
+import { geoConicConformal, geoContains, geoPath } from 'd3-geo';
 import { feature } from 'topojson-client';
 
 const require = createRequire(import.meta.url);
@@ -61,6 +61,15 @@ const places = [
   ...placesData.landmarks.map((l) => ({ name: l.name, kind: 'landmark', major: false, ...project(l) })),
 ];
 const rivers = placesData.rivers.map((r) => ({ name: r.name, angle: r.angle, ...project(r) }));
+// Which county each point really falls in, so a mistyped coordinate is caught instead of drawn in the wrong place.
+const countyAt = ({ lat, lon }) => iowa.features.find((f) => geoContains(f, [lon, lat]))?.properties.name;
+for (const item of [...placesData.towns, ...placesData.landmarks]) {
+  const actual = countyAt(item);
+  if (!actual) throw new Error(`${item.name} is outside Iowa`);
+  if (item.county && item.county !== actual) throw new Error(`${item.name} is in ${actual} County, not ${item.county}`);
+  item.county = actual;
+}
+for (const place of places) place.county ??= [...placesData.towns, ...placesData.landmarks].find((p) => p.name === place.name).county;
 
 await writeFile('src/iowa-map.json', `${JSON.stringify({ width: WIDTH, height: HEIGHT, counties, places, rivers })}\n`);
 console.log(`Wrote ${counties.length} counties and ${places.length} places to src/iowa-map.json`);

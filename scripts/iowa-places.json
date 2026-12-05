@@ -654,11 +654,6 @@
    "lon": -92.9174
   },
   {
-   "name": "Okoboji",
-   "lat": 43.3881,
-   "lon": -95.1332
-  },
-  {
    "name": "Dyersville",
    "lat": 42.4815,
    "lon": -91.1166
@@ -699,11 +694,6 @@
    "lon": -91.8752
   },
   {
-   "name": "Arnolds Park",
-   "lat": 43.3604,
-   "lon": -95.1292
-  },
-  {
    "name": "Harpers Ferry",
    "lat": 43.2008,
    "lon": -91.1522
@@ -713,32 +703,38 @@
   {
    "name": "Bridges of Madison County",
    "lat": 41.2867,
-   "lon": -94.1497
+   "lon": -94.1497,
+   "county": "Madison"
   },
   {
    "name": "High Trestle Bridge",
    "lat": 41.8836,
-   "lon": -93.8572
+   "lon": -93.8572,
+   "county": "Boone"
   },
   {
    "name": "Ledges State Park",
    "lat": 41.9917,
-   "lon": -93.88
+   "lon": -93.88,
+   "county": "Boone"
   },
   {
    "name": "Lake Red Rock",
-   "lat": 41.37,
-   "lon": -92.98
+   "lat": 41.375,
+   "lon": -93.07,
+   "county": "Marion"
   },
   {
    "name": "Saylorville Lake",
    "lat": 41.72,
-   "lon": -93.7
+   "lon": -93.7,
+   "county": "Polk"
   },
   {
    "name": "American Gothic House",
    "lat": 40.9172,
-   "lon": -92.2174
+   "lon": -92.2174,
+   "county": "Wapello"
   },
   {
    "name": "Amana Colonies",
@@ -748,12 +744,14 @@
   {
    "name": "Field of Dreams",
    "lat": 42.4983,
-   "lon": -91.0556
+   "lon": -91.0556,
+   "county": "Dubuque"
   },
   {
    "name": "Effigy Mounds",
    "lat": 43.0889,
-   "lon": -91.1854
+   "lon": -91.1854,
+   "county": "Allamakee"
   },
   {
    "name": "Pikes Peak State Park",
@@ -778,12 +776,38 @@
   {
    "name": "Lake Okoboji",
    "lat": 43.38,
-   "lon": -95.13
+   "lon": -95.13,
+   "county": "Dickinson"
   },
   {
    "name": "Iowa State Fairgrounds",
    "lat": 41.596,
-   "lon": -93.555
+   "lon": -93.555,
+   "county": "Polk"
+  },
+  {
+   "name": "Lake Ahquabi State Park",
+   "lat": 41.292,
+   "lon": -93.591,
+   "county": "Warren"
+  },
+  {
+   "name": "Iowa State",
+   "lat": 42.0267,
+   "lon": -93.6465,
+   "county": "Story"
+  },
+  {
+   "name": "Mines of Spain",
+   "lat": 42.462,
+   "lon": -90.649,
+   "county": "Dubuque"
+  },
+  {
+   "name": "Yellow River State Forest",
+   "lat": 43.163,
+   "lon": -91.26,
+   "county": "Allamakee"
   }
  ],
  "rivers": [
