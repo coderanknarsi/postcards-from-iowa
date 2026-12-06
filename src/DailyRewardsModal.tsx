@@ -1,4 +1,4 @@
-import { Check, Clapperboard, Gift, Lock, Sparkles, X } from 'lucide-react';
+import { Check, Clapperboard, Lock, Sparkles, X } from 'lucide-react';
 import { BOOSTER_ICONS, boosterById, type BoosterId } from './boosters';
 import { useNow } from './diesel';
 import {
@@ -97,6 +97,57 @@ function TierArtwork({
   return <CoinStackArt tier={tier.step} />;
 }
 
+function GiftMedallionSvg() {
+  return (
+    <svg className="daily-gift-svg" viewBox="0 0 64 64" width="56" height="56" aria-hidden="true">
+      <defs>
+        <radialGradient id="giftMedallionBg" cx="50%" cy="32%" r="68%">
+          <stop offset="0%" stopColor="#fffdf4" />
+          <stop offset="68%" stopColor="#fde6b6" />
+          <stop offset="100%" stopColor="#ebb865" />
+        </radialGradient>
+        <linearGradient id="giftBoxRed" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#f05a3a" />
+          <stop offset="100%" stopColor="#b92616" />
+        </linearGradient>
+        <linearGradient id="giftRibbonGold" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#fff099" />
+          <stop offset="100%" stopColor="#e5940c" />
+        </linearGradient>
+      </defs>
+      {/* Cream-and-amber circular medallion */}
+      <circle cx="32" cy="32" r="29" fill="#fff6df" stroke="#9b5b26" strokeWidth="2.4" />
+      <circle cx="32" cy="32" r="24.5" fill="url(#giftMedallionBg)" stroke="#d9912b" strokeWidth="1.6" />
+      {/* Ribbon bow loops */}
+      <path
+        d="M 32 23 C 27 14 19 15.5 21 21 C 22.5 24 27.5 24 32 23 Z"
+        fill="url(#giftRibbonGold)"
+        stroke="#7c3d08"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M 32 23 C 37 14 45 15.5 43 21 C 41.5 24 36.5 24 32 23 Z"
+        fill="url(#giftRibbonGold)"
+        stroke="#7c3d08"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      {/* Box base */}
+      <rect x="19" y="29" width="26" height="19" rx="3.5" fill="url(#giftBoxRed)" stroke="#6e160c" strokeWidth="1.8" />
+      {/* Box lid */}
+      <rect x="16.5" y="22.5" width="31" height="7.5" rx="3" fill="#ff734f" stroke="#6e160c" strokeWidth="1.8" />
+      {/* Vertical gold ribbon */}
+      <rect x="29" y="22.5" width="6" height="25.5" fill="url(#giftRibbonGold)" stroke="#7c3d08" strokeWidth="1.3" />
+      {/* Center knot */}
+      <circle cx="32" cy="23" r="3" fill="#ffe678" stroke="#7c3d08" strokeWidth="1.4" />
+      {/* Warm sparkle accents */}
+      <circle cx="15" cy="18" r="1.8" fill="#ffffff" />
+      <circle cx="49" cy="20" r="1.5" fill="#fff3b0" />
+    </svg>
+  );
+}
+
 export function DailyRewardsButton({
   hasUnclaimed,
   hasFree,
@@ -122,7 +173,7 @@ export function DailyRewardsButton({
       }
     >
       <span className="daily-gift-emblem">
-        <Gift size={24} strokeWidth={2.4} />
+        <GiftMedallionSvg />
         {hasUnclaimed && (
           <span className="daily-gift-alert" aria-hidden="true">
             !

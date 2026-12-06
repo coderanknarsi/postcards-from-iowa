@@ -1293,39 +1293,48 @@ const TILLY_QUIPS = [
 
 function ShowdownCrestSvg() {
   return (
-    <svg className="showdown-home-svg" viewBox="0 0 36 36" width="30" height="30" aria-hidden="true">
+    <svg className="showdown-home-svg" viewBox="0 0 64 64" width="56" height="56" aria-hidden="true">
       <defs>
-        <linearGradient id="showdownShieldGold" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#fff3b0" />
-          <stop offset="50%" stopColor="#fbbf24" />
-          <stop offset="100%" stopColor="#d97706" />
+        <radialGradient id="showdownMedallionBg" cx="50%" cy="35%" r="65%">
+          <stop offset="0%" stopColor="#3b82f6" />
+          <stop offset="65%" stopColor="#1d4ed8" />
+          <stop offset="100%" stopColor="#102a6b" />
+        </radialGradient>
+        <linearGradient id="showdownRingGold" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#fff4b8" />
+          <stop offset="50%" stopColor="#f5b82e" />
+          <stop offset="100%" stopColor="#b86b0b" />
         </linearGradient>
         <linearGradient id="showdownShieldCore" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#1e40af" />
-          <stop offset="100%" stopColor="#0f172a" />
+          <stop offset="0%" stopColor="#1e3a8a" />
+          <stop offset="100%" stopColor="#0b1736" />
         </linearGradient>
       </defs>
-      {/* Crossed duel blades behind the Blue Ribbon crest */}
-      <g stroke="#fffbeb" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
-        <line x1="6" y1="29" x2="29" y2="6" />
-        <line x1="5.5" y1="24.5" x2="10.5" y2="29.5" />
-        <line x1="30" y1="29" x2="7" y2="6" />
-        <line x1="25.5" y1="29.5" x2="30.5" y2="24.5" />
+      {/* Cream outer rim + golden inner bezel */}
+      <circle cx="32" cy="32" r="29" fill="#fff6df" stroke="#9b5b26" strokeWidth="2.4" />
+      <circle cx="32" cy="32" r="25" fill="url(#showdownRingGold)" />
+      <circle cx="32" cy="32" r="21.5" fill="url(#showdownMedallionBg)" stroke="#fff3c4" strokeWidth="1.4" />
+      {/* Crossed golden duel sabers */}
+      <g stroke="#fff8dc" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+        <line x1="16" y1="47" x2="47" y2="16" />
+        <line x1="15.5" y1="41" x2="22" y2="47.5" />
+        <line x1="48" y1="47" x2="17" y2="16" />
+        <line x1="42" y1="47.5" x2="48.5" y2="41" />
       </g>
       {/* Blue Ribbon Arena shield */}
       <path
-        d="M 18 5.5 L 28.5 9.5 V 18.2 C 28.5 24.4 23.9 29.2 18 31.4 C 12.1 29.2 7.5 24.4 7.5 18.2 V 9.5 Z"
+        d="M 32 14.5 L 44.5 19.5 V 30.8 C 44.5 38.6 39 44.6 32 47.4 C 25 44.6 19.5 38.6 19.5 30.8 V 19.5 Z"
         fill="url(#showdownShieldCore)"
-        stroke="url(#showdownShieldGold)"
-        strokeWidth="2.4"
+        stroke="url(#showdownRingGold)"
+        strokeWidth="2.8"
         strokeLinejoin="round"
       />
-      {/* Crisp golden duel lightning bolt */}
+      {/* Gleaming golden lightning bolt */}
       <path
-        d="M 19.6 10.2 L 13.4 19.1 H 17.7 L 16.3 26.2 L 22.8 17.1 H 18.4 Z"
-        fill="url(#showdownShieldGold)"
+        d="M 34 20.5 L 26.2 31.8 H 31.6 L 29.8 40.8 L 38 29.2 H 32.5 Z"
+        fill="url(#showdownRingGold)"
         stroke="#78350f"
-        strokeWidth="0.9"
+        strokeWidth="1"
         strokeLinejoin="round"
       />
     </svg>
@@ -1376,7 +1385,10 @@ function HomeTab({
   const collected = postcardsCollected(progress);
   const chapter = chapterOf(levelId);
   const nextPostcard = LEVELS.find((item) => chapter.postcardIds.includes(item.id) && !progress.cleared.includes(item.id));
-  const nextPhoto = nextPostcard ? photoUrl(nextPostcard) : null;
+  const countyFeature = nextPostcard ?? LEVELS.find((item) => chapter.postcardIds.includes(item.id)) ?? level;
+  const nextPhoto = photoUrl(countyFeature) ?? photoUrl(level);
+  const countyDoneCount = chapter.levelIds.filter((id) => progress.cleared.includes(id)).length;
+  const countyProgress = Math.max(0.08, Math.min(1, countyDoneCount / Math.max(1, chapter.levelIds.length)));
 
   const [displayedPopCans, setDisplayedPopCans] = useState(() =>
     harvestDrop && harvestDrop.popCansEarned > 0 ? harvestDrop.popCansBefore : progress.popCans,
@@ -1538,8 +1550,25 @@ function HomeTab({
           onClick={onOpenPostcards}
           aria-label={`Now touring ${chapter.county}, level ${level.chapterStep} of ${chapter.levelIds.length}. Open the Iowa map.`}
         >
-          <span className="next-stop-photo" style={nextPhoto ? { backgroundImage: `url(${nextPhoto})` } : undefined}>
-            <Lock size={14} />
+          <span className="next-stop-medallion">
+            <svg className="next-stop-ring" viewBox="0 0 64 64" aria-hidden="true">
+              <circle cx="32" cy="32" r="28" fill="none" stroke="rgba(255, 246, 223, 0.72)" strokeWidth="4.5" />
+              <circle
+                cx="32"
+                cy="32"
+                r="28"
+                fill="none"
+                stroke="#f59e0b"
+                strokeWidth="4.5"
+                strokeLinecap="round"
+                strokeDasharray={`${(countyProgress * 175.93).toFixed(1)} 176`}
+                transform="rotate(-90 32 32)"
+              />
+            </svg>
+            <span
+              className="next-stop-photo"
+              style={nextPhoto ? { backgroundImage: `url(${nextPhoto})` } : undefined}
+            />
           </span>
           <span className="next-stop-label">
             {chapter.county.replace(/ County$/, '')} {level.chapterStep}/{chapter.levelIds.length}

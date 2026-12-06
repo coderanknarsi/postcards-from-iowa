@@ -2237,28 +2237,63 @@ select {
   display: grid;
   justify-items: center;
   gap: 2px;
+  transition: transform 0.14s ease;
+}
+
+.next-stop:hover,
+.next-stop:focus-visible {
+  transform: translateY(-2px) scale(1.04);
+  outline: none;
+}
+
+.next-stop:active {
+  transform: translateY(1px) scale(0.97);
+}
+
+.next-stop-medallion {
+  position: relative;
+  width: 58px;
+  height: 58px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #fff6df;
+  box-shadow:
+    0 4px 0 #9b5b26,
+    0 7px 14px rgba(58, 25, 4, 0.34);
+}
+
+.next-stop-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 
 .next-stop-photo {
-  width: 76px;
-  height: 76px;
+  width: 46px;
+  height: 46px;
   display: grid;
   place-items: center;
   border-radius: 50%;
   color: #fff;
-  background: #c9c9c9 center / cover;
-  filter: grayscale(1) brightness(0.85);
-  box-shadow: 0 0 0 4px #fff, 0 6px 12px rgba(0, 0, 0, 0.25);
+  background: #f5dc9c center / cover no-repeat;
+  box-shadow: inset 0 0 0 1.5px rgba(120, 62, 14, 0.35);
 }
 
 .next-stop-label {
-  margin-top: 6px;
-  padding: 1px 10px;
-  border-radius: 99px;
-  font-size: 12px;
-  font-weight: 700;
-  color: #fff;
-  background: #3d4a66;
+  margin-top: 2px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  color: #5b3112;
+  background: linear-gradient(180deg, #fff5d6 0%, #f5dc9c 100%);
+  border: 1.5px solid #b57b2e;
+  box-shadow: 0 2px 0 rgba(102, 56, 12, 0.32);
+  white-space: nowrap;
 }
 
 .next-stop-name {
@@ -2335,13 +2370,13 @@ select {
   font-weight: 700;
   color: #fff;
   cursor: pointer;
-  text-shadow: 0 3px 0 #2a7f2c;
-  background: linear-gradient(180deg, #a6ec6a 0%, #4cbb44 55%, #3aa236 100%);
+  text-shadow: 0 3px 0 #8c3b09;
+  background: linear-gradient(180deg, #ffe259 0%, #f59e0b 54%, #d97706 100%);
   box-shadow:
-    inset 0 3px 0 rgba(255, 255, 255, 0.6),
-    0 7px 0 #2a7f2c,
+    inset 0 3px 0 rgba(255, 255, 255, 0.65),
+    0 7px 0 #8c3b09,
     0 0 0 6px #fff6e6,
-    0 16px 22px rgba(30, 70, 10, 0.35);
+    0 16px 24px rgba(58, 28, 4, 0.42);
   animation: play-pulse 1.8s ease-in-out infinite;
 }
 
@@ -3903,7 +3938,7 @@ select {
 
 .daily-gift-pin {
   position: absolute;
-  top: calc(214px + var(--safe-top, 0px));
+  top: calc(222px + var(--safe-top, 0px));
   right: 14px;
   z-index: 4;
   display: grid;
@@ -3933,18 +3968,17 @@ select {
 
 .daily-gift-emblem {
   position: relative;
-  width: 52px;
-  height: 52px;
+  width: 58px;
+  height: 58px;
   display: grid;
   place-items: center;
-  border-radius: 16px;
-  color: #fffaf0;
-  background: linear-gradient(180deg, #ff7a3d 0%, #d93b18 100%);
-  border: 2.5px solid #fff6df;
-  box-shadow:
-    0 5px 0 #8a240e,
-    0 8px 16px rgba(58, 25, 4, 0.34),
-    0 1px 0 rgba(255, 255, 255, 0.45) inset;
+  filter: drop-shadow(0 5px 7px rgba(58, 25, 4, 0.34));
+}
+
+.daily-gift-svg {
+  display: block;
+  width: 56px;
+  height: 56px;
 }
 
 .daily-gift-pin.has-free .daily-gift-emblem {
@@ -3998,7 +4032,7 @@ select {
 
 .showdown-home-pin {
   position: absolute;
-  top: calc(214px + var(--safe-top, 0px));
+  top: calc(222px + var(--safe-top, 0px));
   left: 14px;
   z-index: 4;
   display: grid;
@@ -4028,22 +4062,17 @@ select {
 
 .showdown-home-emblem {
   position: relative;
-  width: 52px;
-  height: 52px;
+  width: 58px;
+  height: 58px;
   display: grid;
   place-items: center;
-  border-radius: 16px;
-  color: #fffaf0;
-  background: linear-gradient(180deg, #3b82f6 0%, #1d4ed8 58%, #1e3a8a 100%);
-  border: 2.5px solid #fff6df;
-  box-shadow:
-    0 5px 0 #132760,
-    0 8px 16px rgba(18, 35, 84, 0.36),
-    0 1px 0 rgba(255, 255, 255, 0.45) inset;
+  filter: drop-shadow(0 5px 7px rgba(18, 35, 84, 0.36));
 }
 
 .showdown-home-svg {
-  filter: drop-shadow(0 2px 3px rgba(10, 22, 58, 0.45));
+  display: block;
+  width: 56px;
+  height: 56px;
 }
 
 .showdown-home-tickets {
