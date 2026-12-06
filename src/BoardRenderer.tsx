@@ -158,13 +158,13 @@ const CANVAS_W = 420;
 /** Taller than the card so the hive has room under the board. */
 const CANVAS_H = 476;
 // The picture fills ~91% of the board width (like Colony Flow), with a slim road and frame around it.
-const GRID_LEFT = 31;
-const GRID_TOP = 31;
-const GRID_PX = 358;
-const ROAD_LEFT_X = 20;
-const ROAD_RIGHT_X = 400;
-const ROAD_TOP_Y = 20;
-const ROAD_BOTTOM_Y = 400;
+const GRID_LEFT = 27;
+const GRID_TOP = 27;
+const GRID_PX = 366;
+const ROAD_LEFT_X = 17;
+const ROAD_RIGHT_X = 403;
+const ROAD_TOP_Y = 17;
+const ROAD_BOTTOM_Y = 403;
 const ROAD_WIDTH = 13;
 const CARD = { x: 1, y: 1, w: 418, h: 418, r: 20, depth: 9 };
 

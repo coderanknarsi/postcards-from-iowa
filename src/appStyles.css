@@ -317,7 +317,7 @@ select {
 /* ---------- board ---------- */
 
 .board-zone {
-  margin: 0 -4px;
+  margin: 0 -11px;
 }
 
 .board-stage {
@@ -489,8 +489,8 @@ select {
   gap: 10px;
   width: 100%;
   max-width: 358px;
-  padding: 4px 10px 6px;
-  margin: 2px auto 0;
+  padding: 2px 10px 3px;
+  margin: 0 auto;
   background: transparent;
   box-shadow: none;
 }
@@ -621,7 +621,7 @@ select {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: 14px;
-  padding: 8px 28px 8px;
+  padding: 4px 28px 4px;
 }
 
 .tray::before,
