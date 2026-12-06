@@ -1,3 +1,4 @@
+import '@fontsource/oswald/latin-600.css';
 import {
   useEffect,
   useLayoutEffect,
@@ -1662,8 +1663,9 @@ function HomeTab({
           className="home-plate-img"
           aria-hidden="true"
         />
-        <span className="home-plate-main" style={{ fontSize: '18px', letterSpacing: '0.05em' }}>
-          ROADTRIP
+        <span className="home-plate-main">
+          <span>ROAD</span>
+          <span>TRIP</span>
         </span>
         <span className="home-plate-county">
           {allDone ? 'ALL COUNTIES' : `COUNTY ${chapter.index + 1} OF ${CHAPTERS.length}`}

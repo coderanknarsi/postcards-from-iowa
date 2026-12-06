@@ -2358,19 +2358,22 @@ select {
 
 .home-plate-main {
   position: absolute;
-  left: 8%;
-  right: 8%;
-  top: 34%;
-  height: 40%;
-  display: grid;
-  place-items: center;
-  font-family: 'Trebuchet MS', 'Arial Narrow', 'Fredoka', sans-serif;
-  font-size: 21px;
-  font-weight: 900;
-  letter-spacing: 0.06em;
+  left: 5%;
+  right: 5%;
+  top: 29%;
+  height: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-family: 'Oswald', 'Arial Narrow', sans-serif;
+  font-size: 31px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
   line-height: 1;
-  color: #1f2421;
-  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.65);
+  color: #161816;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.75);
+  transform: scaleY(1.12);
   white-space: nowrap;
   pointer-events: none;
 }
@@ -2379,14 +2382,14 @@ select {
   position: absolute;
   left: 16%;
   right: 16%;
-  bottom: 9%;
+  bottom: 7.5%;
   text-align: center;
-  font-family: 'Trebuchet MS', 'Arial Narrow', sans-serif;
-  font-size: 8.5px;
-  font-weight: 900;
-  letter-spacing: 0.08em;
+  font-family: 'Oswald', 'Arial Narrow', sans-serif;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
   line-height: 1;
-  color: #1c2c16;
+  color: #141c10;
   white-space: nowrap;
   pointer-events: none;
 }
