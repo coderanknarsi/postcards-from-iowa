@@ -9,6 +9,7 @@ import {
   type Collector,
   type GameAction,
   type GameState,
+  type Point,
   type SlotStatus,
   type Tile,
 } from './game';
@@ -851,6 +852,140 @@ interface PerimeterFlightSample {
 }
 
 /**
+ * The route a bee is drawn flying (the engine's own route is only used for timing). Bees stay on the road as long
+ * as possible: they ride it from the hive to the road spot with the shortest open-air hop to their tile, then fly
+ * straight in through the cleared area instead of weaving along tile edges. Returning bees fly the same way back.
+ * The result has the same number of points as the engine route, evenly spaced, so the bee's progress and timing
+ * along it are unchanged.
+ */
+function displayRoute(collector: Collector, board: Tile[][]): Point[] {
+  const size = board.length;
+  const enginePath = collector.path;
+  const steps = enginePath.length - 1;
+  if (steps < 1) return enginePath;
+  const target = collector.target;
+  const w = size + 2;
+  const idx = (x: number, y: number) => (y + 1) * w + (x + 1);
+  const onRoad = (x: number, y: number) => x === -1 || y === -1 || x === size || y === size;
+  const inBounds = (x: number, y: number) => x >= -1 && y >= -1 && x <= size && y <= size;
+  const open = (x: number, y: number) =>
+    onRoad(x, y) || (inBounds(x, y) && board[y]?.[x]?.state === 'EMPTY');
+
+  // Road distance from the hive around the ring.
+  const home = { x: Math.floor(size / 2), y: size };
+  const roadDist = new Int32Array(w * w).fill(-1);
+  const roadParent = new Int32Array(w * w).fill(-1);
+  const ring: number[] = [idx(home.x, home.y)];
+  roadDist[ring[0]] = 0;
+  for (let h = 0; h < ring.length; h += 1) {
+    const u = ring[h];
+    const ux = (u % w) - 1;
+    const uy = Math.floor(u / w) - 1;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const vx = ux + dx;
+      const vy = uy + dy;
+      if (!inBounds(vx, vy) || !onRoad(vx, vy)) continue;
+      const v = idx(vx, vy);
+      if (roadDist[v] >= 0) continue;
+      roadDist[v] = roadDist[u] + 1;
+      roadParent[v] = u;
+      ring.push(v);
+    }
+  }
+
+  // Fewest open-air cells from the tile out to the road; ties go to the road spot nearest the hive.
+  const airDist = new Int32Array(w * w).fill(-1);
+  const airParent = new Int32Array(w * w).fill(-1);
+  const queue: number[] = [];
+  for (const [dx, dy] of [[0, 1], [-1, 0], [1, 0], [0, -1]]) {
+    const x = target.x + dx;
+    const y = target.y + dy;
+    if (!open(x, y)) continue;
+    const v = idx(x, y);
+    if (airDist[v] >= 0) continue;
+    airDist[v] = 0;
+    queue.push(v);
+  }
+  let exit = -1;
+  for (let h = 0; h < queue.length; h += 1) {
+    const u = queue[h];
+    const ux = (u % w) - 1;
+    const uy = Math.floor(u / w) - 1;
+    if (exit >= 0 && airDist[u] > airDist[exit]) break;
+    if (onRoad(ux, uy)) {
+      if (exit < 0 || roadDist[u] < roadDist[exit]) exit = u;
+      continue;
+    }
+    for (const [dx, dy] of [[0, 1], [-1, 0], [1, 0], [0, -1]]) {
+      const vx = ux + dx;
+      const vy = uy + dy;
+      if (!open(vx, vy)) continue;
+      const v = idx(vx, vy);
+      if (airDist[v] >= 0) continue;
+      airDist[v] = airDist[u] + 1;
+      airParent[v] = u;
+      queue.push(v);
+    }
+  }
+  if (exit < 0 || roadDist[exit] < 0) return enginePath;
+
+  const toPoint = (v: number): Point => ({ x: (v % w) - 1, y: Math.floor(v / w) - 1 });
+  const road: Point[] = [];
+  for (let v = exit; v >= 0; v = roadParent[v]) road.push(toPoint(v));
+  road.reverse();
+  const air: Point[] = [];
+  for (let v = airParent[exit]; v >= 0; v = airParent[v]) air.push(toPoint(v));
+  air.push({ x: target.x, y: target.y });
+
+  // Fly straight wherever the line between two points only crosses open air.
+  const clear = (a: Point, b: Point) => {
+    const n = Math.max(2, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) * 4));
+    for (let i = 1; i < n; i += 1) {
+      const x = Math.round(a.x + ((b.x - a.x) * i) / n);
+      const y = Math.round(a.y + ((b.y - a.y) * i) / n);
+      if ((x !== target.x || y !== target.y) && !open(x, y)) return false;
+    }
+    return true;
+  };
+  const straight: Point[] = [road[road.length - 1]];
+  let from = road[road.length - 1];
+  let k = 0;
+  while (k < air.length) {
+    let far = k;
+    for (let j = air.length - 1; j > k; j -= 1) {
+      if (clear(from, air[j])) {
+        far = j;
+        break;
+      }
+    }
+    from = air[far];
+    straight.push(from);
+    k = far + 1;
+  }
+  const outbound = [...road, ...straight.slice(1)];
+  const line = collector.phase === 'returning' ? outbound.slice().reverse() : outbound;
+
+  // Resample to the engine's point count so progress maps one-to-one.
+  const lengths = [0];
+  for (let i = 1; i < line.length; i += 1) {
+    lengths.push(lengths[i - 1] + Math.hypot(line[i].x - line[i - 1].x, line[i].y - line[i - 1].y));
+  }
+  const total = lengths[lengths.length - 1];
+  if (total <= 0) return enginePath;
+  const out: Point[] = [];
+  let seg = 1;
+  for (let i = 0; i <= steps; i += 1) {
+    const d = (total * i) / steps;
+    while (seg < line.length - 1 && lengths[seg] < d) seg += 1;
+    const t = (d - lengths[seg - 1]) / Math.max(1e-6, lengths[seg] - lengths[seg - 1]);
+    const a = line[seg - 1];
+    const b = line[seg];
+    out.push({ x: a.x + (b.x - a.x) * Math.min(1, t), y: a.y + (b.y - a.y) * Math.min(1, t) });
+  }
+  return out;
+}
+
+/**
  * Evaluates smooth Colony Flow-style flight along `collector.path`:
  * - Starts from and returns to the wooden Beehive entrance (`hive.x, hive.entranceY`) at bottom center
  * - Glides smoothly around the outer perimeter track (and open cleared channels) with quadratic Bezier
@@ -1539,6 +1674,7 @@ export function GameBoard({
     let lastTilePickupAt = 0;
     const particles: Particle[] = [];
     const flightStates = new Map<number, BeeFlightState>();
+    const displayRoutes = new Map<string, Point[]>();
     const hivePulses = new Map<number, HivePulseState>();
     let previous = performance.now();
     let accum = 0;
@@ -1832,7 +1968,14 @@ export function GameBoard({
       }
 
       const poses = current.game.collectors
-        .map((collector) => {
+        .map((engineCollector) => {
+          const routeKey = `${engineCollector.id}:${engineCollector.phase}`;
+          let route = displayRoutes.get(routeKey);
+          if (!route) {
+            route = displayRoute(engineCollector, board);
+            displayRoutes.set(routeKey, route);
+          }
+          const collector: Collector = { ...engineCollector, path: route };
           const hive = resolveHiveForCollector(collector, hiveAnchors);
           const rawProg = collector.progress + renderOffset;
           const targetSpacedProg = spacedProgById.get(collector.id) ?? rawProg;
@@ -2026,6 +2169,9 @@ export function GameBoard({
       if (flightStates.size > 200) {
         for (const id of flightStates.keys()) {
           if (!activeIds.has(id)) flightStates.delete(id);
+        }
+        for (const key of displayRoutes.keys()) {
+          if (!activeIds.has(Number(key.split(':')[0]))) displayRoutes.delete(key);
         }
       }
       if (seenCollectorIds.size > 600) {
