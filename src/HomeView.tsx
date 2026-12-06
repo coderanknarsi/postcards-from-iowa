@@ -1669,20 +1669,24 @@ function HomeTab({
             onTap();
             onOpenNeighborPhoto();
           }}
-          aria-label={`Neighbor Snapshot: ${pinnedNeighborPhoto.title} (${pinnedNeighborPhoto.county}). Tap to view postcard.`}
+          aria-label={`Neighbor Photo: ${pinnedNeighborPhoto.title} (${pinnedNeighborPhoto.county}). Tap to view postcard.`}
         >
-          <span className="neighbor-polaroid-tape" aria-hidden="true" />
-          <span
-            className="neighbor-polaroid-thumb"
-            style={{ backgroundImage: `url(${pinnedNeighborPhoto.photo})` }}
-          >
-            <span className="neighbor-polaroid-cam" aria-hidden="true">
-              <Camera size={10} />
+          <span className="neighbor-polaroid-card">
+            <span className="neighbor-polaroid-tape" aria-hidden="true" />
+            <span
+              className="neighbor-polaroid-thumb"
+              style={{ backgroundImage: `url(${pinnedNeighborPhoto.photo})` }}
+            >
+              <span className="neighbor-polaroid-cam" aria-hidden="true">
+                <Camera size={10} />
+              </span>
+            </span>
+            <span className="neighbor-polaroid-caption">
+              {pinnedNeighborPhoto.town ||
+                pinnedNeighborPhoto.county.replace(/ County$/i, '').replace(/^Unknown$/i, 'Iowa')}
             </span>
           </span>
-          <span className="neighbor-polaroid-caption">
-            {pinnedNeighborPhoto.town || pinnedNeighborPhoto.county.replace(/ County$/i, '')}
-          </span>
+          <span className="neighbor-polaroid-label">Neighbor Photo</span>
         </button>
       )}
 
