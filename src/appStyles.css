@@ -2318,24 +2318,19 @@ select {
 
 .home-region-sign {
   position: absolute;
-  top: calc(214px + var(--safe-top, 0px));
+  top: calc(210px + var(--safe-top, 0px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 3;
-  display: grid;
-  justify-items: center;
-  gap: 2px;
-  padding: 6px 13px 7px;
-  border: 2px solid #b57b2e;
-  border-radius: 16px;
+  width: 152px;
+  aspect-ratio: 512 / 291;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
   cursor: pointer;
   font-family: inherit;
-  color: #5b3112;
-  background: linear-gradient(180deg, rgba(255, 252, 240, 0.96) 0%, rgba(248, 229, 179, 0.96) 100%);
-  box-shadow:
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.9),
-    0 3px 0 rgba(120, 62, 14, 0.35),
-    0 6px 14px rgba(45, 24, 6, 0.16);
+  filter: drop-shadow(0 4px 6px rgba(32, 24, 12, 0.34));
   transition: transform 0.14s ease;
 }
 
@@ -2353,28 +2348,47 @@ select {
   transform: translateX(-50%) translateY(1px) scale(0.98);
 }
 
-.home-region-kicker {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 13px;
-  font-weight: 900;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  color: #5b3112;
-  white-space: nowrap;
-}
-
-.home-region-iowa {
+.home-plate-img {
   display: block;
-  flex-shrink: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
 }
 
-.home-region-sub {
-  font-size: 10.5px;
-  font-weight: 800;
-  color: #8a4b14;
+.home-plate-main {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  top: 34%;
+  height: 40%;
+  display: grid;
+  place-items: center;
+  font-family: 'Trebuchet MS', 'Arial Narrow', 'Fredoka', sans-serif;
+  font-size: 21px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  color: #1f2421;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.65);
   white-space: nowrap;
+  pointer-events: none;
+}
+
+.home-plate-county {
+  position: absolute;
+  left: 16%;
+  right: 16%;
+  bottom: 9%;
+  text-align: center;
+  font-family: 'Trebuchet MS', 'Arial Narrow', sans-serif;
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  color: #1c2c16;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .mascot {

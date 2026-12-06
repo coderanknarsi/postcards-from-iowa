@@ -1656,22 +1656,24 @@ function HomeTab({
             : `Iowa Levels: touring ${chapter.county}, county ${chapter.index + 1} of ${CHAPTERS.length}. Open the Iowa map.`
         }
       >
-        <span className="home-region-kicker">
-          <svg className="home-region-iowa" viewBox="0 0 36 24" width="20" height="14" aria-hidden="true">
-            <path
-              d="M 2 3 L 30 3 L 33 7 L 31 12 L 34 15 L 30 19 L 27 22 L 7 22 L 5 15 L 2 9 Z"
-              fill="#f59e0b"
-              stroke="#78350f"
-              strokeWidth="2.2"
-              strokeLinejoin="round"
-            />
-          </svg>
-          <span>Iowa Counties</span>
+        <img
+          src={`${import.meta.env.BASE_URL}iowa-plate.webp`}
+          alt=""
+          className="home-plate-img"
+          aria-hidden="true"
+        />
+        <span
+          className="home-plate-main"
+          style={
+            !allDone && chapter.county.replace(/\s+County$/i, '').length >= 8
+              ? { fontSize: '17px', letterSpacing: '0.03em' }
+              : undefined
+          }
+        >
+          {allDone ? 'IOWA 10/10' : chapter.county.replace(/\s+County$/i, '').toUpperCase()}
         </span>
-        <span className="home-region-sub">
-          {allDone
-            ? `All ${CHAPTERS.length} Counties Explored`
-            : `Iowa Levels · County ${chapter.index + 1} of ${CHAPTERS.length}`}
+        <span className="home-plate-county">
+          {allDone ? 'ALL COUNTIES' : `COUNTY ${chapter.index + 1} OF ${CHAPTERS.length}`}
         </span>
       </button>
 
