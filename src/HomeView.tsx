@@ -1504,7 +1504,7 @@ function HomeTab({
         data-reward-target="postcards"
         className={`collection-banner ${postcardRolling ? 'is-rolling' : ''}`}
         onClick={onOpenPostcards}
-        aria-label={`Postcards ${collected} of ${POSTCARD_LEVELS.length}. Open the Iowa map.`}
+        aria-label={`Iowa Postcards ${collected} of ${POSTCARD_LEVELS.length}. Open the Iowa map.`}
       >
         <span className="banner-icon">
           <Mail size={16} />
@@ -1512,7 +1512,7 @@ function HomeTab({
         <span className="banner-track">
           <span className="banner-fill" style={{ width: `${(displayedPostcards / POSTCARD_LEVELS.length) * 100}%` }} />
           <span className="banner-text">
-            Postcards {displayedPostcards} / {POSTCARD_LEVELS.length}
+            Iowa Postcards {displayedPostcards} / {POSTCARD_LEVELS.length}
           </span>
         </span>
         {postcardGain !== null && postcardGain > 0 && (
@@ -1643,6 +1643,38 @@ function HomeTab({
         <span className="showdown-home-label">Showdown</span>
       </button>
 
+      <button
+        type="button"
+        className={`home-region-sign ${weeklyPresenter ? 'has-sponsor-above' : ''}`}
+        onClick={() => {
+          onTap();
+          onOpenPostcards();
+        }}
+        aria-label={
+          allDone
+            ? `Iowa Counties: all ${CHAPTERS.length} counties explored. Open the Iowa map.`
+            : `Iowa Levels: touring ${chapter.county}, county ${chapter.index + 1} of ${CHAPTERS.length}. Open the Iowa map.`
+        }
+      >
+        <span className="home-region-kicker">
+          <svg className="home-region-iowa" viewBox="0 0 36 24" width="20" height="14" aria-hidden="true">
+            <path
+              d="M 2 3 L 30 3 L 33 7 L 31 12 L 34 15 L 30 19 L 27 22 L 7 22 L 5 15 L 2 9 Z"
+              fill="#f59e0b"
+              stroke="#78350f"
+              strokeWidth="2.2"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <span>Iowa Counties</span>
+        </span>
+        <span className="home-region-sub">
+          {allDone
+            ? `All ${CHAPTERS.length} Counties Explored`
+            : `Iowa Levels · County ${chapter.index + 1} of ${CHAPTERS.length}`}
+        </span>
+      </button>
+
       {ENABLE_SPONSORS && (
         <SponsorLockup
           flight={weeklyPresenter}
@@ -1719,7 +1751,7 @@ function HomeTab({
         </button>
         {!allDone && (
           <span className="play-level-meta">
-            {chapter.county}
+            {chapter.county}, Iowa
             <span className={`tier-badge tier-${level.difficulty.tier.toLowerCase().replace(' ', '-')}`}>
               {level.difficulty.tier}
             </span>
