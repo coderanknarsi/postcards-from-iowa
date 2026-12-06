@@ -214,7 +214,7 @@ export function OfficialRulesModal({
               <p>
                 {ENABLE_SPONSORS
                   ? 'Local sponsors present Weekly, Monthly, and End-of-Year prizes on the '
-                  : `${APP_NAME} self-funds cash prizes—${SELF_FUNDED_PRIZES.week.amountLabel} Weekly, ${SELF_FUNDED_PRIZES.month.amountLabel} Monthly, and a ${SELF_FUNDED_PRIZES.year.amountLabel} Yearly Grand Prize—until local sponsors join on the `}
+                  : `Compete for cash prizes—${SELF_FUNDED_PRIZES.week.amountLabel} Weekly, ${SELF_FUNDED_PRIZES.month.amountLabel} Monthly, and a ${SELF_FUNDED_PRIZES.year.amountLabel} Yearly Grand Prize—on the `}
                 <b>Prize Board (Iowa 18+)</b>. Weekly winners have a 4-week prize cooldown and Monthly winners have a
                 60-day prize cooldown so more neighbors win (they keep their leaderboard rank and Yearly standing while
                 the prize rolls down). Players anywhere (13+) can climb <b>Everyone</b>!
@@ -266,7 +266,7 @@ export function OfficialRulesModal({
               </p>
             ) : (
               <p>
-                <b>Active Self-Funded Cash Prizes (Until Local Sponsors Join):</b>
+                <b>Active Cash Prizes:</b>
                 <br />• <b>Weekly Prize:</b> {SELF_FUNDED_PRIZES.week.title} (ARV: ${SELF_FUNDED_PRIZES.week.arvUsd} USD
                 · {SELF_FUNDED_PRIZES.week.resetDate}).
                 <br />• <b>Monthly Prize:</b> {SELF_FUNDED_PRIZES.month.title} (ARV: ${SELF_FUNDED_PRIZES.month.arvUsd}{' '}
@@ -1162,7 +1162,7 @@ export function RanksTab({
           </span>
           <p>Reach Level {LEADERBOARD_UNLOCK} to unlock the Prize Board</p>
           {!ENABLE_SPONSORS && (
-            <div className="ranks-prize-strip" aria-label="Self-funded cash prizes">
+            <div className="ranks-prize-strip" aria-label="Cash prizes">
               <div className="ranks-prize-pill">
                 <b>{SELF_FUNDED_PRIZES.week.amountLabel}</b>
                 <span>Weekly</span>
@@ -1180,7 +1180,7 @@ export function RanksTab({
           <span className="ranks-locked-sub">
             {ENABLE_SPONSORS
               ? 'Collect Pop Cans from puzzles to climb the Weekly, Monthly & End-of-Year Grand Prize boards — no purchase necessary!'
-              : 'Self-funded cash prizes while we welcome local sponsors! Collect Pop Cans from puzzles to climb the Iowa 18+ Prize Board — no purchase necessary.'}
+              : 'Collect Pop Cans from puzzles to climb the Iowa 18+ Prize Board and compete for Weekly, Monthly, and Yearly cash prizes — no purchase necessary.'}
           </span>
           <div className="ranks-locked-actions">
             <button type="button" className="ranks-rules-pill" onClick={() => openGuide('guide')}>

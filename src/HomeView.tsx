@@ -2629,9 +2629,9 @@ function WelcomeIntro({ onClose }: { onClose: () => void }) {
             <div>
               <h3>Contests &amp; cash prizes</h3>
               <p>
-                Compete for self-funded cash prizes—<b>$50 Weekly</b>, <b>$100 Monthly</b>, and a{' '}
-                <b>$1,000 Yearly Grand Prize</b>—until local sponsors join! Subject to Iowa 18+ eligibility &amp;
-                official rules. No purchase necessary, and purchases never improve your rank.
+                Compete for cash prizes—<b>$50 Weekly</b>, <b>$100 Monthly</b>, and a{' '}
+                <b>$1,000 Yearly Grand Prize</b>! Subject to Iowa 18+ eligibility &amp; official rules. No purchase
+                necessary, and purchases never improve your rank.
               </p>
             </div>
           </section>

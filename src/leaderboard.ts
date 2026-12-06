@@ -45,7 +45,7 @@ export const SELF_FUNDED_PRIZES: Record<LeaderboardPeriod, SelfFundedPrize> = {
     arvUsd: 50,
     title: '$50 Weekly Cash Prize',
     prizeDescription:
-      'Self-funded while we welcome local sponsors: the #1 eligible player of the week on the Iowa 18+ Prize Board wins $50 cash (4-week winner cooldown applies).',
+      'The #1 eligible player of the week on the Iowa 18+ Prize Board wins $50 cash (4-week winner cooldown applies).',
     resetDate: 'Resets Monday 12:00 AM (CT)',
   },
   month: {
@@ -53,7 +53,7 @@ export const SELF_FUNDED_PRIZES: Record<LeaderboardPeriod, SelfFundedPrize> = {
     arvUsd: 100,
     title: '$100 Monthly Cash Prize',
     prizeDescription:
-      'Self-funded while we welcome local sponsors: the #1 eligible player of the month on the Iowa 18+ Prize Board wins $100 cash (60-day winner cooldown applies).',
+      'The #1 eligible player of the month on the Iowa 18+ Prize Board wins $100 cash (60-day winner cooldown applies).',
     resetDate: 'Resets the 1st of every month (CT)',
   },
   year: {
@@ -61,7 +61,7 @@ export const SELF_FUNDED_PRIZES: Record<LeaderboardPeriod, SelfFundedPrize> = {
     arvUsd: 1000,
     title: '$1,000 Yearly Grand Prize',
     prizeDescription:
-      'Self-funded while we welcome local sponsors: the #1 eligible player of the year on the Iowa 18+ Prize Board wins our $1,000 End-of-Year Cash Grand Prize.',
+      'The #1 eligible player of the year on the Iowa 18+ Prize Board wins our $1,000 End-of-Year Cash Grand Prize.',
     resetDate: 'Resets January 1 (CT)',
   },
 };
