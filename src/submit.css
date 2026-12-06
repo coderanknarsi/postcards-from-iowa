@@ -1291,7 +1291,7 @@
 
 .neighbor-polaroid-pin {
   position: absolute;
-  top: calc(304px + var(--safe-top, 0px));
+  top: calc(322px + var(--safe-top, 0px));
   left: 14px;
   z-index: 4;
   width: 68px;
@@ -1312,15 +1312,15 @@
 }
 
 .neighbor-polaroid-pin.has-sponsor-above {
-  top: calc(356px + var(--safe-top, 0px));
+  top: calc(372px + var(--safe-top, 0px));
 }
 
 @media (max-height: 720px) {
   .neighbor-polaroid-pin {
-    top: calc(292px + var(--safe-top, 0px));
+    top: calc(310px + var(--safe-top, 0px));
   }
   .neighbor-polaroid-pin.has-sponsor-above {
-    top: calc(342px + var(--safe-top, 0px));
+    top: calc(358px + var(--safe-top, 0px));
   }
 }
 
