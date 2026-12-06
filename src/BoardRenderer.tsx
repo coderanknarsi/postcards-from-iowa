@@ -2252,9 +2252,9 @@ interface SlotLaunch {
 }
 
 /** Most launch bees on screen at once; extras are skipped (the board canvas still shows every bee). */
-const MAX_SLOT_LAUNCHES = 24;
-/** Rack-to-hive flight at 1x speed; the canvas bee fades in at the hive entrance as this one arrives. */
-const SLOT_LAUNCH_SECONDS = 0.16;
+const MAX_SLOT_LAUNCHES = 60;
+/** Rack-to-hive trip at 1x speed. Bees spawn every ~0.15s per block, so this shows a steady line of 4-5. */
+const SLOT_LAUNCH_SECONDS = 0.7;
 
 /**
  * Like Colony Flow's ants, each bee visibly leaves the block in its holding slot and flies into the hive
@@ -2302,8 +2302,10 @@ export function SlotLaunchLayer({
       if (!slot || !well) continue;
       const wellRect = well.getBoundingClientRect();
       const hive = resolveHiveForCollector(collector, anchors);
-      const startX = (wellRect.left + wellRect.width / 2 - rootRect.left) / scale;
-      const startY = (wellRect.top + wellRect.height * 0.4 - rootRect.top) / scale;
+      // Leave from the block's top edge; a small per-bee sideways offset keeps the line from looking like one dot.
+      const lane = ((collector.id * 37) % 7) - 3;
+      const startX = (wellRect.left + wellRect.width / 2 - rootRect.left) / scale + lane;
+      const startY = (wellRect.top + wellRect.height * 0.2 - rootRect.top) / scale;
       const hiveX = (stageRect.left + (hive.x / CANVAS_W) * stageRect.width - rootRect.left) / scale;
       const hiveY = (stageRect.top + (hive.entranceY / CANVAS_H) * stageRect.height - rootRect.top) / scale;
       added.push({ id: collector.id, x: startX, y: startY, dx: hiveX - startX, dy: hiveY - startY, color: palette[slot.colorId] });
@@ -2325,11 +2327,16 @@ export function SlotLaunchLayer({
               '--dx': `${launch.dx}px`,
               '--dy': `${launch.dy}px`,
               '--bee-color': launch.color,
+              '--heading': `${Math.atan2(launch.dy, launch.dx)}rad`,
               animationDuration: `${SLOT_LAUNCH_SECONDS / Math.max(speed, 0.5)}s`,
             } as CSSProperties
           }
-          onAnimationEnd={() => setLaunches((current) => current.filter((item) => item.id !== launch.id))}
-        />
+          onAnimationEnd={(event) => {
+            if (event.target === event.currentTarget) setLaunches((current) => current.filter((item) => item.id !== launch.id));
+          }}
+        >
+          <span className="slot-launch-body" />
+        </span>
       ))}
     </div>
   );
