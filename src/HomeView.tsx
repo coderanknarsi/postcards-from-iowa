@@ -1662,15 +1662,8 @@ function HomeTab({
           className="home-plate-img"
           aria-hidden="true"
         />
-        <span
-          className="home-plate-main"
-          style={
-            !allDone && chapter.county.replace(/\s+County$/i, '').length >= 8
-              ? { fontSize: '17px', letterSpacing: '0.03em' }
-              : undefined
-          }
-        >
-          {allDone ? 'IOWA 10/10' : chapter.county.replace(/\s+County$/i, '').toUpperCase()}
+        <span className="home-plate-main" style={{ fontSize: '18px', letterSpacing: '0.05em' }}>
+          ROADTRIP
         </span>
         <span className="home-plate-county">
           {allDone ? 'ALL COUNTIES' : `COUNTY ${chapter.index + 1} OF ${CHAPTERS.length}`}
