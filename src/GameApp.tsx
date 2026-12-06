@@ -46,7 +46,7 @@ import {
   type Level,
   type ScoreBreakdown,
 } from './game';
-import { Cube, cubeVars, GameBoard, HitchLinks, SlotTornadoLayer, type Sprite } from './BoardRenderer';
+import { Cube, cubeVars, GameBoard, HitchLinks, SlotLaunchLayer, SlotTornadoLayer, type Sprite } from './BoardRenderer';
 import { NeighborPostcardCard, PixelPostcard, PostcardPhoto, PostmarkStamp, photoUrl } from './Postcard';
 import { CleanWaterPassCard, HomeScreen, WELCOME_INTRO_FEATURE, type HomeHarvestDrop } from './HomeView';
 import { DieselCan, DieselSheet, dieselStatus } from './diesel';
@@ -2598,6 +2598,7 @@ function App() {
           aria-label="Holding slots"
         >
           <SlotTornadoLayer game={game} palette={level.palette} />
+          <SlotLaunchLayer game={game} palette={level.palette} speed={isShowdown ? 1 : speed} slotsRef={slotsRef} />
           <HitchLinks rootRef={slotsRef} watch={game.slots} palette={level.palette} />
           {Array.from({ length: game.slotCapacity }, (_, index) => {
             const slot = game.slots.find((item) => item.boxIndex === index);

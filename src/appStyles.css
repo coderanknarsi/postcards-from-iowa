@@ -501,6 +501,67 @@ select {
   z-index: 8;
 }
 
+/* Bees leaving a block in the rack and flying up into their hive (see SlotLaunchLayer). */
+.slot-launch-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9;
+}
+
+.slot-launch-bee {
+  position: absolute;
+  width: 11px;
+  height: 9px;
+  margin: -4.5px 0 0 -5.5px;
+  border-radius: 50%;
+  background:
+    linear-gradient(90deg, transparent 32%, #1f2229 32% 44%, transparent 44% 60%, #1f2229 60% 70%, transparent 70%),
+    var(--bee-color, #ffd21f);
+  box-shadow:
+    0 0 0 1.2px #1f2229,
+    0 0 6px var(--bee-color, #ffd21f);
+  animation-name: slot-launch-fly;
+  animation-timing-function: cubic-bezier(0.35, 0, 0.6, 1);
+  animation-fill-mode: both;
+}
+
+/* Wings */
+.slot-launch-bee::before,
+.slot-launch-bee::after {
+  content: '';
+  position: absolute;
+  top: -4px;
+  width: 5px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 0 0 0.8px rgba(31, 34, 41, 0.6);
+}
+
+.slot-launch-bee::before {
+  left: 0;
+  transform: rotate(-24deg);
+}
+
+.slot-launch-bee::after {
+  right: 0;
+  transform: rotate(24deg);
+}
+
+@keyframes slot-launch-fly {
+  0% { opacity: 0; transform: translate(0, 0) scale(0.6); }
+  15% { opacity: 1; transform: translate(calc(var(--dx) * 0.08), calc(var(--dy) * 0.18 - 6px)) scale(1.1); }
+  60% { opacity: 1; transform: translate(calc(var(--dx) * 0.62), calc(var(--dy) * 0.7 - 8px)) scale(1); }
+  100% { opacity: 0.2; transform: translate(var(--dx), var(--dy)) scale(0.45); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slot-launch-layer {
+    display: none;
+  }
+}
+
 .slot-exit-position {
   position: absolute;
   top: 0;

@@ -985,7 +985,9 @@ function samplePerimeterTrackFlight(
   const altitude = (cruiseAlt * (1 - dip) + 0.06 * dip) * smoothstep(0, 0.35, fromHive);
   const hiveScale = 0.58 + (1.04 - 0.58) * smoothstep(0, 0.45, fromHive);
   const scaleMult = hiveScale - (1.04 - 0.94) * dip * smoothstep(0, 0.45, fromHive);
-  const alpha = smoothstep(0.01, 0.14, fromHive);
+  // Outbound bees fade in slightly later so they emerge from the hive as the rack's launch bee arrives.
+  const alpha =
+    collector.phase === 'outbound' ? smoothstep(hiveSpan * 0.3, hiveSpan * 0.7, fromHive) : smoothstep(0.01, 0.14, fromHive);
   const isLandingHover = collector.phase === 'outbound' && distFromTile < 0.65;
   const landingRingAlpha =
     collector.phase === 'outbound' && distFromTile < 0.8
@@ -2237,6 +2239,100 @@ export function SlotTornadoLayer({ game, palette }: { game: GameState; palette: 
       }}
     ><SlotTornado color={exit.color} /></div>)}
   </div>;
+}
+
+/** One bee in flight from its block in the holding rack to the hive it launches from. */
+interface SlotLaunch {
+  id: number;
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+  color: string;
+}
+
+/** Most launch bees on screen at once; extras are skipped (the board canvas still shows every bee). */
+const MAX_SLOT_LAUNCHES = 24;
+/** Rack-to-hive flight at 1x speed; the canvas bee fades in at the hive entrance as this one arrives. */
+const SLOT_LAUNCH_SECONDS = 0.16;
+
+/**
+ * Like Colony Flow's ants, each bee visibly leaves the block in its holding slot and flies into the hive
+ * (the nearer of the twin hives on big boards) before heading out along the track. Purely visual: the engine
+ * still launches collectors from the hive, so timing, tuning, and replays are unchanged.
+ */
+export function SlotLaunchLayer({
+  game,
+  palette,
+  speed,
+  slotsRef,
+}: {
+  game: GameState;
+  palette: Record<number, string>;
+  speed: number;
+  slotsRef: RefObject<HTMLElement | null>;
+}) {
+  const previous = useRef(game);
+  const [launches, setLaunches] = useState<SlotLaunch[]>([]);
+
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = game;
+    if (game.levelId !== before.levelId || game.simSteps < before.simSteps) {
+      setLaunches([]);
+      return;
+    }
+    if (game.simSteps <= before.simSteps) return;
+    const known = new Set(before.collectors.map((collector) => collector.id));
+    const fresh = game.collectors.filter((collector) => collector.phase === 'outbound' && !known.has(collector.id));
+    const root = slotsRef.current;
+    const stage = root?.ownerDocument.querySelector('.board-stage');
+    if (fresh.length === 0 || !root || !stage) return;
+
+    const rootRect = root.getBoundingClientRect();
+    const stageRect = stage.getBoundingClientRect();
+    // Convert screen pixels to the rack's own CSS pixels in case an ancestor is scaled.
+    const scale = root.offsetWidth > 0 ? rootRect.width / root.offsetWidth : 1;
+    const wells = root.querySelectorAll<HTMLElement>('.slot-well');
+    const anchors = computeHiveAnchors(levelHomePoints(activeLevel(game)), game.board.length);
+    const added: SlotLaunch[] = [];
+    for (const collector of fresh) {
+      const slot = game.slots.find((item) => item.id === collector.slotId);
+      const well = slot ? wells[slot.boxIndex] : undefined;
+      if (!slot || !well) continue;
+      const wellRect = well.getBoundingClientRect();
+      const hive = resolveHiveForCollector(collector, anchors);
+      const startX = (wellRect.left + wellRect.width / 2 - rootRect.left) / scale;
+      const startY = (wellRect.top + wellRect.height * 0.4 - rootRect.top) / scale;
+      const hiveX = (stageRect.left + (hive.x / CANVAS_W) * stageRect.width - rootRect.left) / scale;
+      const hiveY = (stageRect.top + (hive.entranceY / CANVAS_H) * stageRect.height - rootRect.top) / scale;
+      added.push({ id: collector.id, x: startX, y: startY, dx: hiveX - startX, dy: hiveY - startY, color: palette[slot.colorId] });
+    }
+    if (added.length === 0) return;
+    setLaunches((current) => [...current, ...added].slice(-MAX_SLOT_LAUNCHES));
+  }, [game, palette, slotsRef]);
+
+  return (
+    <div className="slot-launch-layer" aria-hidden="true">
+      {launches.map((launch) => (
+        <span
+          key={launch.id}
+          className="slot-launch-bee"
+          style={
+            {
+              left: `${launch.x}px`,
+              top: `${launch.y}px`,
+              '--dx': `${launch.dx}px`,
+              '--dy': `${launch.dy}px`,
+              '--bee-color': launch.color,
+              animationDuration: `${SLOT_LAUNCH_SECONDS / Math.max(speed, 0.5)}s`,
+            } as CSSProperties
+          }
+          onAnimationEnd={() => setLaunches((current) => current.filter((item) => item.id !== launch.id))}
+        />
+      ))}
+    </div>
+  );
 }
 
 interface HitchLine {
