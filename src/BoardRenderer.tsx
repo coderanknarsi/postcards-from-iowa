@@ -154,7 +154,8 @@ export function cubeVars(hex: string): CSSProperties {
 
 const SCALE = 2;
 const CANVAS_W = 420;
-const CANVAS_H = 446;
+/** Taller than the card so the hive has room under the board. */
+const CANVAS_H = 476;
 const GRID_LEFT = 42;
 const GRID_TOP = 34;
 const GRID_PX = 336;
@@ -194,9 +195,15 @@ function makeLayer(dpr = SCALE): HTMLCanvasElement {
   return layer;
 }
 
-function syncCanvasDpr(canvas: HTMLCanvasElement, dpr: number): boolean {
+/**
+ * The bee canvas reaches below the board over the holding rack, so bees can fly straight out of their block
+ * onto the board on the same canvas (one sprite, one size, the whole trip).
+ */
+const BEE_CANVAS_H = CANVAS_H + 240;
+
+function syncCanvasDpr(canvas: HTMLCanvasElement, dpr: number, height = CANVAS_H): boolean {
   const targetW = Math.round(CANVAS_W * dpr);
-  const targetH = Math.round(CANVAS_H * dpr);
+  const targetH = Math.round(height * dpr);
   if (canvas.width === targetW && canvas.height === targetH) return false;
   canvas.width = targetW;
   canvas.height = targetH;
@@ -556,8 +563,9 @@ interface HiveAnchor {
 }
 
 function computeHiveAnchors(homes: Array<{ x: number; y: number }>, size: number): HiveAnchor[] {
-  const hiveScale = homes.length > 1 ? 0.86 : 1;
-  const baseY = 433;
+  const hiveScale = homes.length > 1 ? 0.86 : 1.12;
+  // The hive sits in its own strip under the board card (the canvas is taller than the card for this).
+  const baseY = 466;
   // Dark arched entrance slot sits 11.5 * scale above the stand base.
   const entranceY = baseY - 11.5 * hiveScale;
   if (homes.length === 1) {
@@ -847,12 +855,35 @@ interface PerimeterFlightSample {
 }
 
 /**
- * Evaluates smooth Colony Flow-style perimeter-track gliding along `collector.path`:
- * - Starts from and returns to the wooden Beehive entrance (`hive.x, hive.entranceY`) at bottom center
+ * How far along its engine route (in grid steps) an outbound bee is when it has finished its bottom-road run:
+ * the last route point on the bottom road before it turns toward its tile (at least 1 step). 0 = no launch leg.
+ */
+function launchHandoffSteps(collector: Collector, size: number): { turn: number; handoff: number } {
+  const path = collector.path;
+  const maxS = path.length - 1;
+  let turn = 0;
+  while (turn + 1 < path.length && path[turn + 1].y === size) turn += 1;
+  const handoff = Math.min(Math.max(turn, 1), maxS - 0.6);
+  return handoff >= 0.5 ? { turn: Math.min(turn, handoff), handoff } : { turn: 0, handoff: 0 };
+}
+
+/** Canvas-space point `steps` grid steps along a bee's path (straight-line interpolation between path nodes). */
+function pathPointAt(collector: Collector, steps: number, size: number): { x: number; y: number } {
+  const seg = Math.max(0, Math.min(Math.floor(steps), collector.path.length - 2));
+  const a = boardPointToCanvas(collector.path[seg].x, collector.path[seg].y, size);
+  const b = boardPointToCanvas(collector.path[seg + 1].x, collector.path[seg + 1].y, size);
+  const t = steps - seg;
+  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+}
+
+/**
+ * Evaluates smooth Colony Flow-style flight along `collector.path`:
+ * - Outbound bees lift straight up out of their block in the holding rack (`launchFrom`) onto the bottom road,
+ *   run along it to where their route turns toward the tile (timed to the engine's progress), then follow the route
  * - Glides smoothly around the outer perimeter track (and open cleared channels) with quadratic Bezier
  *   corner rounding (`cornerR = 0.46`) and analytical curve tangents — zero 90-degree snaps
  * - Performs a quick, crisp inward dip/hover right at the exposed outer-edge cube to harvest it,
- *   then glides smoothly around the perimeter track carrying a color-matched nectar orb home
+ *   then glides around the perimeter track carrying a color-matched nectar orb home into the beehive
  */
 function samplePerimeterTrackFlight(
   collector: Collector,
@@ -861,10 +892,60 @@ function samplePerimeterTrackFlight(
   cell: number,
   hoverStandOffPx: number,
   hive: HiveAnchor,
+  launchFrom: { x: number; y: number } | null = null,
 ): PerimeterFlightSample {
   const path = collector.path;
   const cubeX = GRID_LEFT + (collector.target.x + 0.5) * cell;
   const cubeTopY = GRID_TOP + (collector.target.y + 0.41) * cell;
+
+  const launch =
+    launchFrom && collector.phase === 'outbound' && path.length >= 2 ? launchHandoffSteps(collector, size) : null;
+  if (launchFrom && launch && launch.handoff > 0 && progressAt < launch.handoff) {
+    // Straight up from the block onto the bottom road, along the road to where the route turns toward the tile,
+    // then onto the route itself. Never over the picture.
+    const roadY = boardPointToCanvas(0, size, size).y;
+    const turnPoint = pathPointAt(collector, launch.turn, size);
+    // Bees from the block right under the hive step around it (toward their route) instead of rising through it.
+    const hiveClear = 34 * hive.scale;
+    const riseX =
+      Math.abs(launchFrom.x - hive.x) < hiveClear
+        ? hive.x + Math.sign(turnPoint.x - hive.x || 1) * hiveClear
+        : launchFrom.x;
+    const points = [
+      launchFrom,
+      ...(riseX !== launchFrom.x ? [{ x: riseX, y: launchFrom.y - 8 }] : []),
+      { x: riseX, y: roadY },
+      turnPoint,
+      pathPointAt(collector, launch.handoff, size),
+    ];
+    const lengths = points.slice(1).map((p, i) => Math.hypot(p.x - points[i].x, p.y - points[i].y));
+    const total = lengths.reduce((sum, len) => sum + len, 0) || 1;
+    const u = Math.max(0, progressAt) / launch.handoff;
+    let along = u * total;
+    let seg = 0;
+    while (seg < lengths.length - 1 && along > lengths[seg]) {
+      along -= lengths[seg];
+      seg += 1;
+    }
+    const a = points[seg];
+    const b = points[seg + 1];
+    const t = lengths[seg] > 0 ? Math.min(1, along / lengths[seg]) : 1;
+    return {
+      x: a.x + (b.x - a.x) * t,
+      y: a.y + (b.y - a.y) * t,
+      tx: b.x - a.x || 0,
+      ty: b.y - a.y || -1,
+      fromHive: progressAt,
+      distFromTile: path.length,
+      altitude: 0.34,
+      scaleMult: 1.04,
+      alpha: smoothstep(0, 0.06, u),
+      isLandingHover: false,
+      landingRingAlpha: 0,
+      cubeX,
+      cubeTopY,
+    };
+  }
 
   if (path.length < 2) {
     const pt = path[0] ? boardPointToCanvas(path[0].x, path[0].y, size) : { x: hive.x, y: hive.entranceY };
@@ -985,11 +1066,7 @@ function samplePerimeterTrackFlight(
   const altitude = (cruiseAlt * (1 - dip) + 0.06 * dip) * smoothstep(0, 0.35, fromHive);
   const hiveScale = 0.58 + (1.04 - 0.58) * smoothstep(0, 0.45, fromHive);
   const scaleMult = hiveScale - (1.04 - 0.94) * dip * smoothstep(0, 0.45, fromHive);
-  // Outbound bees are drawn by SlotLaunchLayer flying straight from their rack block onto the track, so the
-  // canvas bee stays hidden until it reaches the handoff point where the rack bee lands.
-  const handoff = collector.phase === 'outbound' ? launchHandoffSteps(collector) : 0;
-  const alpha =
-    handoff > 0 ? smoothstep(handoff, handoff + 0.12, fromHive) : smoothstep(0.01, 0.14, fromHive);
+  const alpha = smoothstep(0.01, 0.14, fromHive);
   const isLandingHover = collector.phase === 'outbound' && distFromTile < 0.65;
   const landingRingAlpha =
     collector.phase === 'outbound' && distFromTile < 0.8
@@ -1195,6 +1272,31 @@ function drawHoneybee(
   ctx.scale(scale, scale * (1 - Math.abs(bank) * 0.06));
   ctx.translate(0, bank * 0.65);
 
+  // Six little legs dangling under the body, swinging gently as the bee flies.
+  ctx.strokeStyle = '#1c0f08';
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (let pair = 0; pair < 3; pair += 1) {
+    const baseX = 2.5 - pair * 1.15;
+    for (const side of [-1, 1] as const) {
+      const swing = Math.sin(time * 0.013 + id * 1.7 + pair * 1.25 + (side > 0 ? 0 : Math.PI)) * 0.55;
+      const kneeX = baseX - 0.5 - pair * 0.55 + swing;
+      const kneeY = side * (3.5 + pair * 0.35);
+      const footX = kneeX - 1.3 - pair * 0.45 + swing * 0.6;
+      const footY = side * (4.4 + pair * 0.45);
+      ctx.lineWidth = 0.62;
+      ctx.beginPath();
+      ctx.moveTo(baseX, side * 1.5);
+      ctx.lineTo(kneeX, kneeY);
+      ctx.lineTo(footX, footY);
+      ctx.stroke();
+      ctx.fillStyle = '#1c0f08';
+      ctx.beginPath();
+      ctx.arc(footX, footY, 0.34, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   // Returning payload: tiny color-matched nectar orb carried at the front of the bee.
   if (carry) {
     drawCarriedCubeOrb(ctx, profile);
@@ -1228,7 +1330,7 @@ function drawHoneybee(
   ctx.ellipse(1.65, 0, 2.65, 2.75, 0, 0, Math.PI * 2);
   ctx.stroke();
   ctx.beginPath();
-  ctx.ellipse(4.25, 0, 1.68, 2.08, 0, 0, Math.PI * 2);
+  ctx.ellipse(4.35, 0, 1.95, 2.35, 0, 0, Math.PI * 2);
   ctx.stroke();
 
   // 3. Plump color-matched pollen baskets on both hind sides.
@@ -1318,7 +1420,16 @@ function drawHoneybee(
   ctx.stroke();
   ctx.restore();
 
-  // 6. Thorax + bold assigned-color collar/vest with clean dark outline.
+  // 6. Fuzzy thorax: soft golden tufts peeking out around it.
+  ctx.fillStyle = 'rgba(255, 224, 150, 0.7)';
+  for (let tuft = 0; tuft < 12; tuft += 1) {
+    const angle = (tuft / 12) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.arc(1.65 + Math.cos(angle) * 2.55, Math.sin(angle) * 2.65, 0.62, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Thorax + bold assigned-color collar/vest with clean dark outline.
   ctx.fillStyle = '#3b1f0e';
   ctx.strokeStyle = silhouetteInk;
   ctx.lineWidth = 0.78;
@@ -1352,14 +1463,25 @@ function drawHoneybee(
   ctx.strokeStyle = silhouetteInk;
   ctx.lineWidth = 0.76;
   ctx.beginPath();
-  ctx.ellipse(4.25, 0, 1.68, 2.08, 0, 0, Math.PI * 2);
+  ctx.ellipse(4.35, 0, 1.95, 2.35, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
+  // Big glossy cartoon eyes with sparkle highlights.
   for (const side of [-1, 1] as const) {
-    ctx.fillStyle = '#fff8e1';
+    ctx.fillStyle = '#0b0603';
+    ctx.strokeStyle = '#fff3d6';
+    ctx.lineWidth = 0.28;
     ctx.beginPath();
-    ctx.arc(4.65, side * 1.06, 0.38, 0, Math.PI * 2);
+    ctx.ellipse(4.75, side * 1.12, 0.95, 0.82, side * 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(5.05, side * 0.9, 0.34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(4.5, side * 1.38, 0.15, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -1477,7 +1599,9 @@ export function GameBoard({
 
     let activeDpr = getDpr();
     syncCanvasDpr(boardCanvas, activeDpr);
-    syncCanvasDpr(beeCanvas, activeDpr);
+    syncCanvasDpr(beeCanvas, activeDpr, BEE_CANVAS_H);
+    let slotPoints: Array<{ x: number; y: number }> = [];
+    let slotPointsAt = -Infinity;
 
     const backdrop = makeLayer(activeDpr);
     const tiles = makeLayer(activeDpr);
@@ -1586,13 +1710,31 @@ export function GameBoard({
       const cell = GRID_PX / size;
       const renderOffset = paused ? 0 : accum * collectorSpeedForState(current.game);
       const hiveAnchors = computeHiveAnchors(levelHomePoints(level), size);
+      // Where each holding-rack block sits, in canvas units (re-measured a few times a second for layout changes).
+      if (now - slotPointsAt > 250) {
+        slotPointsAt = now;
+        slotPoints = [];
+        const canvasRect = beeCanvas.getBoundingClientRect();
+        if (canvasRect.width > 0) {
+          const unit = CANVAS_W / canvasRect.width;
+          beeCanvas.ownerDocument.querySelectorAll<HTMLElement>('.slots .slot-well').forEach((well) => {
+            const r = well.getBoundingClientRect();
+            slotPoints.push({ x: (r.left + r.width / 2 - canvasRect.left) * unit, y: (r.top + r.height * 0.3 - canvasRect.top) * unit });
+          });
+        }
+      }
+      const slotBoxById = new Map(current.game.slots.map((slot) => [slot.id, slot.boxIndex]));
+      const launchFor = (collector: Collector) => {
+        const box = slotBoxById.get(collector.slotId);
+        return box === undefined ? null : slotPoints[box] ?? null;
+      };
 
       // Keep both canvases razor-sharp on high-DPI mobile WebViews (Android + iOS).
       const nextDpr = getDpr();
       if (nextDpr !== activeDpr) {
         activeDpr = nextDpr;
         syncCanvasDpr(boardCanvas, activeDpr);
-        syncCanvasDpr(beeCanvas, activeDpr);
+        syncCanvasDpr(beeCanvas, activeDpr, BEE_CANVAS_H);
       }
 
       if (backdropSize !== size || backdropDpr !== activeDpr) {
@@ -1675,7 +1817,7 @@ export function GameBoard({
 
       // Clear and paint the lightweight 60fps HTML5 `<canvas>` Beehive + Airborne Honeybee overlay.
       beeCtx.setTransform(activeDpr, 0, 0, activeDpr, 0, 0);
-      beeCtx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+      beeCtx.clearRect(0, 0, CANVAS_W, BEE_CANVAS_H);
 
       // Subtle color-coordinated highlight on exposed 3D cubes currently targeted by airborne bees.
       const pulse = 0.44 + Math.sin(now / 145) * 0.24;
@@ -1753,7 +1895,10 @@ export function GameBoard({
       }
 
       const scale = Math.min(1.16, Math.max(0.68, cell / 14.5));
-      const baseBeeScale = scale * (size >= 30 ? 0.98 : size >= 26 ? 1.02 : 1.08);
+      // Big enough to see legs, eyes, and wingbeats (December 2026: 1.6x the original size).
+      const BEE_SIZE = 1.6;
+      const baseBeeScale = scale * (size >= 30 ? 0.98 : size >= 26 ? 1.02 : 1.08) * BEE_SIZE;
+      const trailScale = baseBeeScale / BEE_SIZE;
       const hoverStandOffPx =
         current.sprite === 'goldfinch' ? 7.0 * scale : Math.max(2.8, cell * 0.28);
 
@@ -1771,7 +1916,7 @@ export function GameBoard({
       }
 
       const spacedProgById = new Map<number, number>();
-      const minStreamGap = size >= 28 ? 0.84 : 0.9;
+      const minStreamGap = size >= 28 ? 1.05 : 1.1;
       for (const group of streamGroups.values()) {
         group.sort((a, b) => b.rawProg - a.rawProg);
         let leaderProg = Infinity;
@@ -1798,6 +1943,7 @@ export function GameBoard({
               cell,
               hoverStandOffPx,
               hive,
+              launchFor(collector),
             );
             const initAngle =
               Math.hypot(initSample.tx, initSample.ty) > 0.001
@@ -1822,7 +1968,7 @@ export function GameBoard({
           }
 
           const prog = paused ? targetSpacedProg : state.visualProg;
-          const sample = samplePerimeterTrackFlight(collector, prog, size, cell, hoverStandOffPx, hive);
+          const sample = samplePerimeterTrackFlight(collector, prog, size, cell, hoverStandOffPx, hive, launchFor(collector));
 
           const targetAngle =
             Math.hypot(sample.tx, sample.ty) > 0.001 ? Math.atan2(sample.ty, sample.tx) : state.angle;
@@ -1909,7 +2055,7 @@ export function GameBoard({
           // Outer contrast ribbon
           beeCtx.globalAlpha = fade;
           beeCtx.strokeStyle = profile.trailUnder;
-          beeCtx.lineWidth = Math.max(1.2, 4.4 * baseBeeScale * tFrac);
+          beeCtx.lineWidth = Math.max(1.2, 4.4 * trailScale * tFrac);
           beeCtx.beginPath();
           beeCtx.moveTo(p0.x, p0.y);
           beeCtx.lineTo(p1.x, p1.y);
@@ -1918,7 +2064,7 @@ export function GameBoard({
           // Softly glowing color-matched inner ribbon core
           beeCtx.globalAlpha = 0.58 * fade;
           beeCtx.strokeStyle = profile.trailCore;
-          beeCtx.lineWidth = Math.max(0.75, 2.35 * baseBeeScale * tFrac);
+          beeCtx.lineWidth = Math.max(0.75, 2.35 * trailScale * tFrac);
           beeCtx.beginPath();
           beeCtx.moveTo(p0.x, p0.y);
           beeCtx.lineTo(p1.x, p1.y);
@@ -1926,7 +2072,7 @@ export function GameBoard({
 
           if (current.hasSupporterPass && i % 3 === 0) {
             beeCtx.strokeStyle = 'rgba(130, 236, 255, 0.55)';
-            beeCtx.lineWidth = Math.max(0.55, 1.2 * baseBeeScale * tFrac);
+            beeCtx.lineWidth = Math.max(0.55, 1.2 * trailScale * tFrac);
             beeCtx.beginPath();
             beeCtx.moveTo(p0.x, p0.y);
             beeCtx.lineTo(p1.x, p1.y);
@@ -2086,8 +2232,9 @@ export function GameBoard({
         <canvas
           ref={beeCanvasRef}
           className="board-bee-canvas"
+          style={{ height: `${(BEE_CANVAS_H / CANVAS_H) * 100}%` }}
           role="img"
-          aria-label="Puzzle board: Prairie Honeybees glide around the outer perimeter track from the cozy wooden beehive to harvest matching exposed 3D puzzle cubes"
+          aria-label="Puzzle board: honeybees fly out of their block in the holding rack, around the track to their matching cubes, and carry them home to the beehive"
         />
       </div>
     </>
@@ -2241,134 +2388,6 @@ export function SlotTornadoLayer({ game, palette }: { game: GameState; palette: 
       }}
     ><SlotTornado color={exit.color} /></div>)}
   </div>;
-}
-
-/** One bee in flight from its block in the holding rack straight onto the board's track. */
-interface SlotLaunch {
-  id: number;
-  x: number;
-  y: number;
-  dx: number;
-  dy: number;
-  color: string;
-  seconds: number;
-}
-
-/** Most launch bees on screen at once; extras are skipped (their canvas bee still appears at the handoff). */
-const MAX_SLOT_LAUNCHES = 80;
-/** How far along its track (in grid steps) a bee is when the rack bee hands it off to the board canvas. */
-const LAUNCH_HANDOFF_STEPS = 2.6;
-
-/** Handoff point for an outbound bee, kept short of its target so it never skips the pickup; 0 = no rack flight. */
-function launchHandoffSteps(collector: Collector): number {
-  const handoff = Math.min(LAUNCH_HANDOFF_STEPS, collector.path.length - 1.6);
-  return handoff >= 0.8 ? handoff : 0;
-}
-
-/** Canvas-space point `steps` grid steps along a bee's path (straight-line interpolation between path nodes). */
-function pathPointAt(collector: Collector, steps: number, size: number): { x: number; y: number } {
-  const seg = Math.min(Math.floor(steps), collector.path.length - 2);
-  const a = boardPointToCanvas(collector.path[seg].x, collector.path[seg].y, size);
-  const b = boardPointToCanvas(collector.path[seg + 1].x, collector.path[seg + 1].y, size);
-  const t = steps - seg;
-  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
-}
-
-/**
- * Like Colony Flow's ants, each bee visibly leaves the block in its holding slot and flies straight onto the
- * board's track, landing exactly where the board canvas picks it up (`launchHandoffSteps`) at the moment it gets
- * there. Bees only go into the hive on the way home. Purely visual: the engine still starts collectors at the
- * hive, so timing, tuning, and replays are unchanged.
- */
-export function SlotLaunchLayer({
-  game,
-  palette,
-  speed,
-  slotsRef,
-}: {
-  game: GameState;
-  palette: Record<number, string>;
-  speed: number;
-  slotsRef: RefObject<HTMLElement | null>;
-}) {
-  const previous = useRef(game);
-  const [launches, setLaunches] = useState<SlotLaunch[]>([]);
-
-  useLayoutEffect(() => {
-    const before = previous.current;
-    previous.current = game;
-    if (game.levelId !== before.levelId || game.simSteps < before.simSteps) {
-      setLaunches([]);
-      return;
-    }
-    if (game.simSteps <= before.simSteps) return;
-    const known = new Set(before.collectors.map((collector) => collector.id));
-    const fresh = game.collectors.filter((collector) => collector.phase === 'outbound' && !known.has(collector.id));
-    const root = slotsRef.current;
-    const stage = root?.ownerDocument.querySelector('.board-stage');
-    if (fresh.length === 0 || !root || !stage) return;
-
-    const rootRect = root.getBoundingClientRect();
-    const stageRect = stage.getBoundingClientRect();
-    // Convert screen pixels to the rack's own CSS pixels in case an ancestor is scaled.
-    const scale = root.offsetWidth > 0 ? rootRect.width / root.offsetWidth : 1;
-    const wells = root.querySelectorAll<HTMLElement>('.slot-well');
-    const size = game.board.length;
-    const cellsPerSecond = collectorSpeedForState(game) * Math.max(speed, 0.5);
-    const added: SlotLaunch[] = [];
-    for (const collector of fresh) {
-      const slot = game.slots.find((item) => item.id === collector.slotId);
-      const well = slot ? wells[slot.boxIndex] : undefined;
-      const handoff = launchHandoffSteps(collector);
-      if (!slot || !well || handoff <= collector.progress) continue;
-      const wellRect = well.getBoundingClientRect();
-      // Leave from the block's top edge; a small per-bee sideways offset keeps the line from looking like one dot.
-      const lane = ((collector.id * 37) % 7) - 3;
-      const startX = (wellRect.left + wellRect.width / 2 - rootRect.left) / scale + lane;
-      const startY = (wellRect.top + wellRect.height * 0.2 - rootRect.top) / scale;
-      const land = pathPointAt(collector, handoff, size);
-      const landX = (stageRect.left + (land.x / CANVAS_W) * stageRect.width - rootRect.left) / scale;
-      const landY = (stageRect.top + (land.y / CANVAS_H) * stageRect.height - rootRect.top) / scale;
-      added.push({
-        id: collector.id,
-        x: startX,
-        y: startY,
-        dx: landX - startX,
-        dy: landY - startY,
-        color: palette[slot.colorId],
-        seconds: (handoff - collector.progress) / cellsPerSecond,
-      });
-    }
-    if (added.length === 0) return;
-    setLaunches((current) => [...current, ...added].slice(-MAX_SLOT_LAUNCHES));
-  }, [game, palette, slotsRef, speed]);
-
-  return (
-    <div className="slot-launch-layer" aria-hidden="true">
-      {launches.map((launch) => (
-        <span
-          key={launch.id}
-          className="slot-launch-bee"
-          style={
-            {
-              left: `${launch.x}px`,
-              top: `${launch.y}px`,
-              '--dx': `${launch.dx}px`,
-              '--dy': `${launch.dy}px`,
-              '--bee-color': launch.color,
-              '--heading': `${Math.atan2(launch.dy, launch.dx)}rad`,
-              animationDuration: `${launch.seconds}s`,
-            } as CSSProperties
-          }
-          onAnimationEnd={(event) => {
-            if (event.target === event.currentTarget) setLaunches((current) => current.filter((item) => item.id !== launch.id));
-          }}
-        >
-          <span className="slot-launch-body" />
-        </span>
-      ))}
-    </div>
-  );
 }
 
 interface HitchLine {

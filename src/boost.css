@@ -809,7 +809,7 @@
 
 /* The board shrinks (keeping its shape) so header + board + slots + tray + booster bar always fit on screen. */
 .board-stage {
-  width: min(100%, calc((100dvh - 462px) * 420 / 446));
+  width: min(100%, calc((100dvh - 462px) * 420 / 476));
   min-width: 220px;
   margin: 0 auto;
 }
@@ -1534,17 +1534,4 @@
   background: linear-gradient(180deg, #c9f7c3, #8be582) !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 3px 0 #3d9a38 !important;
 }
-
-.dual-barns-demo {
-  display: inline-flex;
-  align-items: center;
-  gap: 22px;
-  padding: 14px 22px;
-  border-radius: 18px;
-  color: #d23c32;
-  background: #fff9eb;
-  box-shadow: 0 4px 0 #d9b27c;
-}
-
-
 

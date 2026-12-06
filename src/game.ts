@@ -153,11 +153,10 @@ export interface GameState extends Snapshot {
 }
 
 export const MAX_SLOTS = 7;
-export const DUAL_BARN_UNLOCK_LEVEL = 18;
 export const SPEED_BONUS_COINS = 0;
 export const REVIVE_COIN_COST = 120;
 export const SIM_STEP_SECONDS = 0.02;
-export const SIM_STEPS_PER_SPAWN = 10;
+export const SIM_STEPS_PER_SPAWN = 18;
 
 export interface ScoreBreakdown {
   /** 3 stars for a clean booster-free clear, 2 stars if any booster/rescue was used. */
@@ -195,28 +194,27 @@ export type GameAction =
   | { type: 'DEV_FINISH' };
 
 export const SLOT_COUNT = 5;
-export const COLLECTOR_SPEED = 5.4;
+export const COLLECTOR_SPEED = 3.24;
 
 /**
- * Deterministic board-size tractor speed (in cells/second).
- * Keeps <=24x24 identical for existing replay proofs and Daily Challenge anti-cheat bounds,
- * while matching the crisp ~90 px/s physical screen speed on 28x28 and 32x32 showcase boards.
+ * Deterministic board-size bee speed (in cells/second): a calm ~55 px/s on screen so players can watch each bee
+ * (December 2026: slowed to 60% of the original speed; all campaign tuning was redone at this speed).
  */
 export function collectorSpeedForSize(size: number): number {
-  if (size >= 36) return 10.4;
-  if (size >= 30) return 8.8;
-  if (size >= 26) return 7.4;
+  if (size >= 36) return 6.24;
+  if (size >= 30) return 5.28;
+  if (size >= 26) return 4.44;
   return COLLECTOR_SPEED;
 }
 
 /**
- * Deterministic 50 Hz steps per tractor dispatch from holding slots.
- * Keeps <=24x24 at 10 steps (0.20s) while dispatching briskly on 28x28 (0.16s), 32x32 (0.14s) and 40x40 (0.12s).
+ * Deterministic 50 Hz steps per bee dispatch from holding slots, so bees in a stream fly about 1.2 cells apart:
+ * 18 steps (0.36s) up to 24x24, 13 on 26x26+, 12 on 30x30+, 10 on 36x36.
  */
 export function spawnStepsForSize(size: number): number {
-  if (size >= 36) return 6;
-  if (size >= 30) return 7;
-  if (size >= 26) return 8;
+  if (size >= 36) return 10;
+  if (size >= 30) return 12;
+  if (size >= 26) return 13;
   return SIM_STEPS_PER_SPAWN;
 }
 
@@ -226,7 +224,7 @@ function finishingFlight(state: GameState): boolean {
 
 export function collectorSpeedForState(state: GameState): number {
   const speed = collectorSpeedForSize(state.board.length);
-  return finishingFlight(state) ? speed * 2.5 : speed;
+  return finishingFlight(state) ? speed * 3.5 : speed;
 }
 
 const DIRECTIONS = [
@@ -236,9 +234,9 @@ const DIRECTIONS = [
   [0, -1],
 ] as const;
 
-export function levelHasDualBarns(level: Pick<Level, 'id' | 'board'>): boolean {
-  if (level.id >= 9000 || level.id < 0) return level.board.length >= 20;
-  return level.id >= DUAL_BARN_UNLOCK_LEVEL && level.board.length >= 16;
+/** Every board has one centered hive (twin hives were removed in December 2026). */
+export function levelHasDualBarns(_level: Pick<Level, 'id' | 'board'>): boolean {
+  return false;
 }
 
 export function homePoints(size: number, dual = false): Point[] {

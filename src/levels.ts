@@ -1351,7 +1351,7 @@ const CAMPAIGN_ART = campaignArtLibrary as Record<string, ArtFile>;
 const ILLUSTRATED: Record<string, { art: string; tier: Tier; contour?: boolean; frame?: boolean }> = {
   'madison-1': { art: 'madison-cutler-bridge', tier: 'Easy' },
   'madison-2': { art: 'madison-delicious-apple', tier: 'Easy' },
-  'madison-3': { art: 'madison-courthouse', tier: 'Normal' },
+  'madison-3': { art: 'madison-courthouse', tier: 'Normal', frame: true },
   'madison-4': { art: 'madison-hogback-bridge', tier: 'Normal', frame: true },
   'madison-5': { art: 'madison-john-wayne', tier: 'Normal' },
   // Every quilt patch touches the diamond's edge, so a dark stitched contour seals them in.
@@ -1386,7 +1386,7 @@ const ILLUSTRATED: Record<string, { art: string; tier: Tier; contour?: boolean; 
   'wapello-3': { art: 'wapello-mars-hill', tier: 'Normal', contour: true },
   'wapello-4': { art: 'wapello-des-moines-river', tier: 'Normal', frame: true },
   'wapello-5': { art: 'wapello-courthouse', tier: 'Normal' },
-  'wapello-6': { art: 'wapello-depot', tier: 'Normal' },
+  'wapello-6': { art: 'wapello-depot', tier: 'Normal', frame: true },
   'wapello-7': { art: 'wapello-viaduct', tier: 'Hard', frame: true },
   'wapello-8': { art: 'wapello-eldon-library', tier: 'Hard', frame: true },
   'wapello-9': { art: 'wapello-video-games', tier: 'Super Hard', frame: true },
@@ -1395,7 +1395,7 @@ const ILLUSTRATED: Record<string, { art: string; tier: Tier; contour?: boolean; 
   'polk-2': { art: 'polk-grays-lake', tier: 'Easy' },
   'polk-3': { art: 'polk-women-bridge', tier: 'Normal', frame: true },
   'polk-4': { art: 'polk-botanical-dome', tier: 'Normal', frame: true },
-  'polk-5': { art: 'polk-farmers-market', tier: 'Normal' },
+  'polk-5': { art: 'polk-farmers-market', tier: 'Normal', frame: true },
   'polk-6': { art: 'polk-salisbury-house', tier: 'Normal' },
   'polk-7': { art: 'polk-living-history', tier: 'Hard', frame: true },
   'polk-8': { art: 'polk-capitol', tier: 'Hard', frame: true },

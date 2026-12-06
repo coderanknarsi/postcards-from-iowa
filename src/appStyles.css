@@ -324,24 +324,24 @@ select {
   position: relative;
   display: block;
   width: 100%;
-  aspect-ratio: 420 / 446;
+  aspect-ratio: 420 / 476;
 }
 
 .board-canvas {
   display: block;
   width: 100%;
   height: 100%;
-  aspect-ratio: 420 / 446;
+  aspect-ratio: 420 / 476;
 }
 
 .board-bee-canvas {
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: 0;
   display: block;
   width: 100%;
-  height: 100%;
   pointer-events: none;
-  z-index: 2;
+  z-index: 20;
 }
 
 /* ---------- cubes ---------- */
@@ -499,82 +499,6 @@ select {
   inset: 4px 10px 6px;
   pointer-events: none;
   z-index: 8;
-}
-
-/* Bees streaming out of a block in the rack straight onto the board's track, like Colony Flow's ants (see SlotLaunchLayer). */
-.slot-launch-layer {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 9;
-}
-
-.slot-launch-bee {
-  position: absolute;
-  width: 0;
-  height: 0;
-  animation-name: slot-launch-march;
-  animation-timing-function: linear;
-  animation-fill-mode: both;
-}
-
-/* Body in the block's color with dark stripes and a dark head, facing the direction of travel. */
-.slot-launch-body {
-  position: absolute;
-  left: -8px;
-  top: -5px;
-  width: 16px;
-  height: 10px;
-  border-radius: 50% 45% 45% 50%;
-  background:
-    radial-gradient(circle at 88% 50%, #1f2229 0 3.2px, transparent 3.4px),
-    linear-gradient(90deg, transparent 22%, #1f2229 22% 33%, transparent 33% 48%, #1f2229 48% 59%, transparent 59%),
-    var(--bee-color, #ffd21f);
-  box-shadow:
-    0 0 0 1.3px #1f2229,
-    0 2px 3px rgba(40, 20, 0, 0.35);
-  transform: rotate(var(--heading));
-}
-
-.slot-launch-body::before,
-.slot-launch-body::after {
-  content: '';
-  position: absolute;
-  left: 4px;
-  width: 7px;
-  height: 6px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: 0 0 0 0.8px rgba(31, 34, 41, 0.55);
-  animation: slot-launch-flap 0.07s linear infinite alternate;
-}
-
-.slot-launch-body::before {
-  top: -5px;
-  transform-origin: 50% 100%;
-}
-
-.slot-launch-body::after {
-  bottom: -5px;
-  transform-origin: 50% 0%;
-}
-
-@keyframes slot-launch-flap {
-  from { transform: scaleY(1); }
-  to { transform: scaleY(0.35); }
-}
-
-@keyframes slot-launch-march {
-  0% { opacity: 0; transform: translate(0, 0) scale(0.7); }
-  10% { opacity: 1; transform: translate(calc(var(--dx) * 0.1), calc(var(--dy) * 0.1)) scale(1); }
-  92% { opacity: 1; transform: translate(calc(var(--dx) * 0.92), calc(var(--dy) * 0.92)) scale(1); }
-  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(1); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .slot-launch-layer {
-    display: none;
-  }
 }
 
 .slot-exit-position {

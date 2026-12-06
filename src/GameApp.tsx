@@ -35,7 +35,6 @@ import {
   gameReducer,
   isComplete,
   isJam,
-  levelHasDualBarns,
   LEVELS,
   MAX_SLOTS,
   remainingPollen,
@@ -46,7 +45,7 @@ import {
   type Level,
   type ScoreBreakdown,
 } from './game';
-import { Cube, cubeVars, GameBoard, HitchLinks, SlotLaunchLayer, SlotTornadoLayer, type Sprite } from './BoardRenderer';
+import { Cube, cubeVars, GameBoard, HitchLinks, SlotTornadoLayer, type Sprite } from './BoardRenderer';
 import { NeighborPostcardCard, PixelPostcard, PostcardPhoto, PostmarkStamp, photoUrl } from './Postcard';
 import { CleanWaterPassCard, HomeScreen, WELCOME_INTRO_FEATURE, type HomeHarvestDrop } from './HomeView';
 import { DieselCan, DieselSheet, dieselStatus } from './diesel';
@@ -850,11 +849,6 @@ function App() {
     screen === 'game' &&
     !progress.seenFeatures.includes('hitched-box') &&
     game.columns.some((column) => column.slice(0, 3).some((block) => Boolean(block.linkId)));
-  const showDualBarnsIntro =
-    screen === 'game' &&
-    !isCustom &&
-    !progress.seenFeatures.includes('dual-barns') &&
-    levelHasDualBarns(level);
   const showHiddenTileIntro =
     screen === 'game' &&
     !progress.seenFeatures.includes('hidden-tile') &&
@@ -874,11 +868,9 @@ function App() {
           ? 'locked-crate'
           : showHitchedIntro
             ? 'hitched-box'
-            : showDualBarnsIntro
-              ? 'dual-barns'
-              : showHiddenTileIntro
-                ? 'hidden-tile'
-                : null;
+            : showHiddenTileIntro
+              ? 'hidden-tile'
+              : null;
   const frozen =
     paused ||
     countyIntroActive ||
@@ -2598,7 +2590,6 @@ function App() {
           aria-label="Holding slots"
         >
           <SlotTornadoLayer game={game} palette={level.palette} />
-          <SlotLaunchLayer game={game} palette={level.palette} speed={isShowdown ? 1 : speed} slotsRef={slotsRef} />
           <HitchLinks rootRef={slotsRef} watch={game.slots} palette={level.palette} />
           {Array.from({ length: game.slotCapacity }, (_, index) => {
             const slot = game.slots.find((item) => item.boxIndex === index);
@@ -3065,31 +3056,6 @@ function App() {
                   <p className="feature-text">
                     Coupled together — side-by-side or stacked! Tapping sends both blocks into 2 holding slots at
                     once.
-                  </p>
-                </>
-              )}
-              {activeFeatureIntro === 'dual-barns' && (
-                <>
-                  <div className="feature-art">
-                    <span className="dual-barns-demo" aria-hidden="true">
-                      {[0, 1].map((idx) => (
-                        <svg key={idx} viewBox="0 0 64 64" width="44" height="44">
-                          <ellipse cx="32" cy="58" rx="22" ry="4" fill="rgba(68,34,8,0.22)" />
-                          <rect x="13" y="51" width="38" height="5" rx="2.2" fill="#7c4a1d" stroke="#451a03" strokeWidth="1.8" />
-                          <rect x="15" y="36" width="34" height="15" rx="3.2" fill="#fffdf4" stroke="#92400e" strokeWidth="1.8" />
-                          <rect x="15" y="23" width="34" height="14" rx="3.2" fill="#fde68a" stroke="#92400e" strokeWidth="1.8" />
-                          <polygon points="9,25 32,9 55,25" fill="#d97706" stroke="#78350f" strokeWidth="2" strokeLinejoin="round" />
-                          <circle cx="32" cy="19" r="3.2" fill="#fde047" stroke="#78350f" strokeWidth="1.1" />
-                          <rect x="21" y="49.5" width="22" height="3.5" rx="1.6" fill="#f59e0b" stroke="#451a03" strokeWidth="1.2" />
-                          <ellipse cx="32" cy="48" rx="6" ry="3.4" fill="#3b1504" />
-                        </svg>
-                      ))}
-                    </span>
-                    <b>Twin Beehives</b>
-                  </div>
-                  <p className="feature-text">
-                    Bigger pastures get two cozy wooden beehives along the bottom! Honeybees soar straight across the
-                    board from whichever hive entrance is closer to their matching cubes.
                   </p>
                 </>
               )}
