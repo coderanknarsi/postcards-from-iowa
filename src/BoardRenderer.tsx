@@ -985,9 +985,11 @@ function samplePerimeterTrackFlight(
   const altitude = (cruiseAlt * (1 - dip) + 0.06 * dip) * smoothstep(0, 0.35, fromHive);
   const hiveScale = 0.58 + (1.04 - 0.58) * smoothstep(0, 0.45, fromHive);
   const scaleMult = hiveScale - (1.04 - 0.94) * dip * smoothstep(0, 0.45, fromHive);
-  // Outbound bees fade in slightly later so they emerge from the hive as the rack's launch bee arrives.
+  // Outbound bees are drawn by SlotLaunchLayer flying straight from their rack block onto the track, so the
+  // canvas bee stays hidden until it reaches the handoff point where the rack bee lands.
+  const handoff = collector.phase === 'outbound' ? launchHandoffSteps(collector) : 0;
   const alpha =
-    collector.phase === 'outbound' ? smoothstep(hiveSpan * 0.3, hiveSpan * 0.7, fromHive) : smoothstep(0.01, 0.14, fromHive);
+    handoff > 0 ? smoothstep(handoff, handoff + 0.12, fromHive) : smoothstep(0.01, 0.14, fromHive);
   const isLandingHover = collector.phase === 'outbound' && distFromTile < 0.65;
   const landingRingAlpha =
     collector.phase === 'outbound' && distFromTile < 0.8
@@ -2241,7 +2243,7 @@ export function SlotTornadoLayer({ game, palette }: { game: GameState; palette: 
   </div>;
 }
 
-/** One bee in flight from its block in the holding rack to the hive it launches from. */
+/** One bee in flight from its block in the holding rack straight onto the board's track. */
 interface SlotLaunch {
   id: number;
   x: number;
@@ -2249,17 +2251,34 @@ interface SlotLaunch {
   dx: number;
   dy: number;
   color: string;
+  seconds: number;
 }
 
-/** Most launch bees on screen at once; extras are skipped (the board canvas still shows every bee). */
-const MAX_SLOT_LAUNCHES = 60;
-/** Rack-to-hive trip at 1x speed. Bees spawn every ~0.15s per block, so this shows a steady line of 4-5. */
-const SLOT_LAUNCH_SECONDS = 0.7;
+/** Most launch bees on screen at once; extras are skipped (their canvas bee still appears at the handoff). */
+const MAX_SLOT_LAUNCHES = 80;
+/** How far along its track (in grid steps) a bee is when the rack bee hands it off to the board canvas. */
+const LAUNCH_HANDOFF_STEPS = 2.6;
+
+/** Handoff point for an outbound bee, kept short of its target so it never skips the pickup; 0 = no rack flight. */
+function launchHandoffSteps(collector: Collector): number {
+  const handoff = Math.min(LAUNCH_HANDOFF_STEPS, collector.path.length - 1.6);
+  return handoff >= 0.8 ? handoff : 0;
+}
+
+/** Canvas-space point `steps` grid steps along a bee's path (straight-line interpolation between path nodes). */
+function pathPointAt(collector: Collector, steps: number, size: number): { x: number; y: number } {
+  const seg = Math.min(Math.floor(steps), collector.path.length - 2);
+  const a = boardPointToCanvas(collector.path[seg].x, collector.path[seg].y, size);
+  const b = boardPointToCanvas(collector.path[seg + 1].x, collector.path[seg + 1].y, size);
+  const t = steps - seg;
+  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+}
 
 /**
- * Like Colony Flow's ants, each bee visibly leaves the block in its holding slot and flies into the hive
- * (the nearer of the twin hives on big boards) before heading out along the track. Purely visual: the engine
- * still launches collectors from the hive, so timing, tuning, and replays are unchanged.
+ * Like Colony Flow's ants, each bee visibly leaves the block in its holding slot and flies straight onto the
+ * board's track, landing exactly where the board canvas picks it up (`launchHandoffSteps`) at the moment it gets
+ * there. Bees only go into the hive on the way home. Purely visual: the engine still starts collectors at the
+ * hive, so timing, tuning, and replays are unchanged.
  */
 export function SlotLaunchLayer({
   game,
@@ -2294,25 +2313,35 @@ export function SlotLaunchLayer({
     // Convert screen pixels to the rack's own CSS pixels in case an ancestor is scaled.
     const scale = root.offsetWidth > 0 ? rootRect.width / root.offsetWidth : 1;
     const wells = root.querySelectorAll<HTMLElement>('.slot-well');
-    const anchors = computeHiveAnchors(levelHomePoints(activeLevel(game)), game.board.length);
+    const size = game.board.length;
+    const cellsPerSecond = collectorSpeedForState(game) * Math.max(speed, 0.5);
     const added: SlotLaunch[] = [];
     for (const collector of fresh) {
       const slot = game.slots.find((item) => item.id === collector.slotId);
       const well = slot ? wells[slot.boxIndex] : undefined;
-      if (!slot || !well) continue;
+      const handoff = launchHandoffSteps(collector);
+      if (!slot || !well || handoff <= collector.progress) continue;
       const wellRect = well.getBoundingClientRect();
-      const hive = resolveHiveForCollector(collector, anchors);
       // Leave from the block's top edge; a small per-bee sideways offset keeps the line from looking like one dot.
       const lane = ((collector.id * 37) % 7) - 3;
       const startX = (wellRect.left + wellRect.width / 2 - rootRect.left) / scale + lane;
       const startY = (wellRect.top + wellRect.height * 0.2 - rootRect.top) / scale;
-      const hiveX = (stageRect.left + (hive.x / CANVAS_W) * stageRect.width - rootRect.left) / scale;
-      const hiveY = (stageRect.top + (hive.entranceY / CANVAS_H) * stageRect.height - rootRect.top) / scale;
-      added.push({ id: collector.id, x: startX, y: startY, dx: hiveX - startX, dy: hiveY - startY, color: palette[slot.colorId] });
+      const land = pathPointAt(collector, handoff, size);
+      const landX = (stageRect.left + (land.x / CANVAS_W) * stageRect.width - rootRect.left) / scale;
+      const landY = (stageRect.top + (land.y / CANVAS_H) * stageRect.height - rootRect.top) / scale;
+      added.push({
+        id: collector.id,
+        x: startX,
+        y: startY,
+        dx: landX - startX,
+        dy: landY - startY,
+        color: palette[slot.colorId],
+        seconds: (handoff - collector.progress) / cellsPerSecond,
+      });
     }
     if (added.length === 0) return;
     setLaunches((current) => [...current, ...added].slice(-MAX_SLOT_LAUNCHES));
-  }, [game, palette, slotsRef]);
+  }, [game, palette, slotsRef, speed]);
 
   return (
     <div className="slot-launch-layer" aria-hidden="true">
@@ -2328,7 +2357,7 @@ export function SlotLaunchLayer({
               '--dy': `${launch.dy}px`,
               '--bee-color': launch.color,
               '--heading': `${Math.atan2(launch.dy, launch.dx)}rad`,
-              animationDuration: `${SLOT_LAUNCH_SECONDS / Math.max(speed, 0.5)}s`,
+              animationDuration: `${launch.seconds}s`,
             } as CSSProperties
           }
           onAnimationEnd={(event) => {

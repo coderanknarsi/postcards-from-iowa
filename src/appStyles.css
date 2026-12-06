@@ -501,7 +501,7 @@ select {
   z-index: 8;
 }
 
-/* Bees streaming out of a block in the rack up into their hive, like Colony Flow's ant line (see SlotLaunchLayer). */
+/* Bees streaming out of a block in the rack straight onto the board's track, like Colony Flow's ants (see SlotLaunchLayer). */
 .slot-launch-layer {
   position: absolute;
   inset: 0;
@@ -566,9 +566,9 @@ select {
 
 @keyframes slot-launch-march {
   0% { opacity: 0; transform: translate(0, 0) scale(0.7); }
-  8% { opacity: 1; transform: translate(calc(var(--dx) * 0.08), calc(var(--dy) * 0.08)) scale(1); }
-  88% { opacity: 1; transform: translate(calc(var(--dx) * 0.88), calc(var(--dy) * 0.88)) scale(0.9); }
-  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(0.55); }
+  10% { opacity: 1; transform: translate(calc(var(--dx) * 0.1), calc(var(--dy) * 0.1)) scale(1); }
+  92% { opacity: 1; transform: translate(calc(var(--dx) * 0.92), calc(var(--dy) * 0.92)) scale(1); }
+  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(1); }
 }
 
 @media (prefers-reduced-motion: reduce) {
