@@ -809,7 +809,7 @@
 
 /* The board shrinks (keeping its shape) so header + board + slots + tray + booster bar always fit on screen. */
 .board-stage {
-  width: min(100%, calc((100dvh - 462px) * 420 / 476));
+  width: min(100%, calc((100dvh - 448px) * 420 / 476));
   min-width: 220px;
   margin: 0 auto;
 }

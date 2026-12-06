@@ -317,7 +317,7 @@ select {
 /* ---------- board ---------- */
 
 .board-zone {
-  margin: 0 -4px;
+  margin: 0 -10px;
 }
 
 .board-stage {
@@ -593,14 +593,22 @@ select {
 /* ---------- supply tray ---------- */
 
 .pollination-goal {
+  position: absolute;
+  left: 1%;
+  bottom: 1.5%;
+  z-index: 3;
+  max-width: 37%;
   margin: 0;
   padding: 3px 8px;
-  border-radius: 12px;
+  border-radius: 10px;
   background: #fff3cc;
+  box-shadow: 0 2px 0 rgba(120, 70, 20, 0.25);
   color: #643814;
   text-align: center;
-  font-size: 0.75rem;
+  font-size: 0.66rem;
   font-weight: 700;
+  line-height: 1.2;
+  pointer-events: none;
 }
 
 .tray-block.is-field-cache .cube {
@@ -612,7 +620,7 @@ select {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: 14px;
-  padding: 12px 28px 10px;
+  padding: 8px 28px 8px;
 }
 
 .tray::before,
@@ -643,7 +651,7 @@ select {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 13px;
+  gap: 9px;
   min-width: 0;
 }
 

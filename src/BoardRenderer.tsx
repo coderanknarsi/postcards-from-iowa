@@ -156,15 +156,16 @@ const SCALE = 2;
 const CANVAS_W = 420;
 /** Taller than the card so the hive has room under the board. */
 const CANVAS_H = 476;
-const GRID_LEFT = 42;
-const GRID_TOP = 34;
-const GRID_PX = 336;
-const ROAD_LEFT_X = 23;
-const ROAD_RIGHT_X = 397;
-const ROAD_TOP_Y = 19;
-const ROAD_BOTTOM_Y = 387;
-const ROAD_WIDTH = 19;
-const CARD = { x: 6, y: 4, w: 408, h: 404, r: 26, depth: 11 };
+// The picture fills ~91% of the board width (like Colony Flow), with a slim road and frame around it.
+const GRID_LEFT = 18;
+const GRID_TOP = 18;
+const GRID_PX = 384;
+const ROAD_LEFT_X = 10;
+const ROAD_RIGHT_X = 410;
+const ROAD_TOP_Y = 10;
+const ROAD_BOTTOM_Y = 410;
+const ROAD_WIDTH = 13;
+const CARD = { x: 1, y: 1, w: 418, h: 418, r: 20, depth: 9 };
 
 /** Maps logical grid/road coordinates (-1..size) so perimeter lane (-1 or size) rides the center of the gravel road. */
 function boardAxisToCanvas(coord: number, size: number, gridStart: number, roadLow: number, roadHigh: number): number {
@@ -2220,15 +2221,16 @@ export function GameBoard({
   const pollen = pollination ? remainingPollen(game.board) : 0;
   return (
     <>
-      {pollination && (
-        <p className="pollination-goal" role="status">
-          {pollen > 0
-            ? `Clear ${pollen} marked ${pollen === 1 ? 'flower' : 'flowers'} to open the wax seal${pollination.cache ? ' and Field Cache' : ''}.`
-            : `Prairie Pollination: wax seal${pollination.cache ? ' and Field Cache' : ''} open!`}
-        </p>
-      )}
       <div className="board-stage">
         <canvas ref={boardCanvasRef} className="board-canvas" aria-hidden="true" />
+        {/* Sits in the open strip beside the hive under the board, so it doesn't take a row of screen height. */}
+        {pollination && (
+          <p className="pollination-goal" role="status">
+            {pollen > 0
+              ? `Clear ${pollen} marked ${pollen === 1 ? 'flower' : 'flowers'} to open the seal${pollination.cache ? ' & Field Cache' : ''}`
+              : `Seal${pollination.cache ? ' & Field Cache' : ''} open!`}
+          </p>
+        )}
         <canvas
           ref={beeCanvasRef}
           className="board-bee-canvas"
