@@ -73,7 +73,14 @@ import { OffersModal, OurIowaSponsorsPanel } from './OffersModal';
 import { PopCan } from './PopCan';
 import { sfx } from './sfx';
 import { NeighborInviteCard } from './NeighborInviteCard';
-import { LEADERBOARD_UNLOCK, OfficialRulesModal, RanksTab, SupporterWaterDropBadge, type RanksSubTab } from './RanksTab';
+import {
+  LEADERBOARD_UNLOCK,
+  OfficialRulesModal,
+  RanksTab,
+  ShowdownTab,
+  SupporterWaterDropBadge,
+  type RanksSubTab,
+} from './RanksTab';
 import {
   buildLandmarkShareText,
   buildNeighborSnapshotShareText,
@@ -110,7 +117,7 @@ import {
   type Settings,
 } from './progress';
 
-export type Tab = 'shop' | 'ranks' | 'home' | 'postcards';
+export type Tab = 'shop' | 'ranks' | 'home' | 'postcards' | 'showdown';
 
 export const WELCOME_INTRO_FEATURE = 'welcome-intro';
 
@@ -3020,15 +3027,13 @@ export function HomeScreen({
   /** Optional ref allowing Android hardware back button to dismiss open Home modals/tabs cleanly. */
   backActionRef?: MutableRefObject<(() => boolean) | null>;
 }) {
-  const [tab, setTab] = useState<Tab>(() => (openRanksSignal ? 'ranks' : 'home'));
-  const [ranksTarget, setRanksTarget] = useState<{ subTab: RanksSubTab; nonce: number } | null>(
-    openRanksSignal ?? null,
+  const [tab, setTab] = useState<Tab>(() =>
+    openRanksSignal ? (openRanksSignal.subTab === 'showdown' ? 'showdown' : 'ranks') : 'home',
   );
 
   useEffect(() => {
     if (!openRanksSignal) return;
-    setRanksTarget(openRanksSignal);
-    setTab('ranks');
+    setTab(openRanksSignal.subTab === 'showdown' ? 'showdown' : 'ranks');
   }, [openRanksSignal]);
   const hadSeenWelcomeOnMount = useRef(progress.seenFeatures.includes(WELCOME_INTRO_FEATURE));
   const [welcomeOpen, setWelcomeOpen] = useState(() => !progress.seenFeatures.includes(WELCOME_INTRO_FEATURE));
@@ -3054,14 +3059,7 @@ export function HomeScreen({
   const [sendCounty, setSendCounty] = useState<string | undefined>(undefined);
   const go = (next: Tab) => {
     onTap();
-    if (next === 'ranks') {
-      setRanksTarget(null);
-    }
     setTab(next);
-  };
-  const openRanksSubTab = (subTab: RanksSubTab) => {
-    setRanksTarget((prev) => ({ subTab, nonce: (prev?.nonce ?? 0) + 1 }));
-    setTab('ranks');
   };
 
   useEffect(() => {
@@ -3189,10 +3187,7 @@ export function HomeScreen({
           <button
             type="button"
             className="avatar avatar-button"
-            onClick={() => {
-              onTap();
-              openRanksSubTab('leaderboard');
-            }}
+            onClick={() => go('ranks')}
             aria-label="Open Leaderboard"
           >
             <TractorBadge />
@@ -3236,11 +3231,8 @@ export function HomeScreen({
               onDailyRewardsShown?.();
             }}
             onOpenPostcards={() => go('postcards')}
-            onOpenRanks={() => {
-              onTap();
-              openRanksSubTab('leaderboard');
-            }}
-            onOpenShowdown={() => openRanksSubTab('showdown')}
+            onOpenRanks={() => go('ranks')}
+            onOpenShowdown={() => go('showdown')}
             onTap={onTap}
             featuredToday={featuredToday}
             pinnedNeighborPhoto={homePhotos[0] ?? null}
@@ -3260,8 +3252,13 @@ export function HomeScreen({
             onProfileSaved={onProfileSaved}
             onRedeemInviteCode={onRedeemInviteCode}
             onTap={onTap}
-            initialSubTab={ranksTarget?.subTab}
-            subTabSignalNonce={ranksTarget?.nonce}
+          />
+        )}
+        {tab === 'showdown' && (
+          <ShowdownTab
+            progress={progress}
+            onTap={onTap}
+            onBack={() => go('home')}
             onStartShowdown={onStartShowdown}
             showdownMatching={showdownMatching}
             onWatchAdShowdownTicket={onWatchAdShowdownTicket}

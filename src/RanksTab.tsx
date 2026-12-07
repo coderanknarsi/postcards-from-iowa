@@ -6,6 +6,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Award,
   Check,
   Clock,
@@ -669,6 +670,7 @@ function ShowdownArenaPanel({
   progress,
   now,
   matching,
+  onBack,
   onStartShowdown,
   onWatchAdTicket,
   onBuyCoinTicket,
@@ -677,6 +679,7 @@ function ShowdownArenaPanel({
   progress: Progress;
   now: number;
   matching: boolean;
+  onBack?: () => void;
   onStartShowdown: () => void;
   onWatchAdTicket: () => void;
   onBuyCoinTicket: () => void;
@@ -703,8 +706,19 @@ function ShowdownArenaPanel({
 
   return (
     <div className="showdown-panel">
-      <div className="ranks-header-row">
-        <h2 className="tab-title">Iowa Showdown</h2>
+      <div className="showdown-top-bar">
+        {onBack ? (
+          <button
+            type="button"
+            className="ranks-rules-icon-btn"
+            onClick={onBack}
+            aria-label="Back to Home"
+          >
+            <ArrowLeft size={14} /> Home
+          </button>
+        ) : (
+          <span />
+        )}
         <button
           type="button"
           className="ranks-rules-icon-btn"
@@ -714,6 +728,7 @@ function ShowdownArenaPanel({
           <HelpCircle size={14} /> Rules &amp; Cans
         </button>
       </div>
+      <h2 className="tab-title">Iowa Showdown</h2>
 
       {/* League Badge + Weekly Trophies Hero */}
       <div className={`showdown-hero league-${currentLeague.id}`}>
@@ -903,26 +918,20 @@ function ShowdownArenaPanel({
   );
 }
 
-/* ---------- Main Ranks Tab ---------- */
+/* ---------- Standalone Showdown Page ---------- */
 
-export function RanksTab({
+export function ShowdownTab({
   progress,
-  onProfileSaved,
-  onRedeemInviteCode,
   onTap,
-  initialSubTab,
-  subTabSignalNonce,
+  onBack,
   onStartShowdown,
   showdownMatching = false,
   onWatchAdShowdownTicket,
   onBuyCoinShowdownTicket,
 }: {
   progress: Progress;
-  onProfileSaved: (profile: LeaderboardProfile) => void;
-  onRedeemInviteCode?: (rawCode: string) => { ok: boolean; error?: string; unlockedCoins: number };
   onTap: () => void;
-  initialSubTab?: RanksSubTab;
-  subTabSignalNonce?: number;
+  onBack: () => void;
   onStartShowdown: () => void;
   showdownMatching?: boolean;
   onWatchAdShowdownTicket: () => void;
@@ -930,10 +939,59 @@ export function RanksTab({
 }) {
   const now = useNow(1000);
   const settled = settleXpPeriods(progress, now);
-  const unlocked = settled.unlockedLevel >= LEADERBOARD_UNLOCK;
-  const [subTab, setSubTab] = useState<RanksSubTab>(
-    initialSubTab ?? (unlocked ? 'leaderboard' : 'showdown'),
+  const [guideTab, setGuideTab] = useState<'guide' | 'rules' | null>(null);
+
+  return (
+    <div className="ranks-tab showdown-tab">
+      <ShowdownArenaPanel
+        progress={settled}
+        now={now}
+        matching={showdownMatching}
+        onBack={onBack}
+        onStartShowdown={() => {
+          onTap();
+          onStartShowdown();
+        }}
+        onWatchAdTicket={() => {
+          onTap();
+          onWatchAdShowdownTicket();
+        }}
+        onBuyCoinTicket={() => {
+          onTap();
+          onBuyCoinShowdownTicket();
+        }}
+        onOpenGuide={() => {
+          onTap();
+          setGuideTab('guide');
+        }}
+      />
+      {guideTab && (
+        <OfficialRulesModal
+          currentPopCans={settled.popCans}
+          initialTab={guideTab}
+          onClose={() => setGuideTab(null)}
+        />
+      )}
+    </div>
   );
+}
+
+/* ---------- Main Ranks Tab (Leaderboard & Prize Board) ---------- */
+
+export function RanksTab({
+  progress,
+  onProfileSaved,
+  onRedeemInviteCode,
+  onTap,
+}: {
+  progress: Progress;
+  onProfileSaved: (profile: LeaderboardProfile) => void;
+  onRedeemInviteCode?: (rawCode: string) => { ok: boolean; error?: string; unlockedCoins: number };
+  onTap: () => void;
+}) {
+  const now = useNow(1000);
+  const settled = settleXpPeriods(progress, now);
+  const unlocked = settled.unlockedLevel >= LEADERBOARD_UNLOCK;
   const sponsorBundle = useLiveSponsors();
   const [period, setPeriod] = useState<LeaderboardPeriod>('week');
   const [scope, setScope] = useState<LeaderboardScope>('prize');
@@ -945,12 +1003,6 @@ export function RanksTab({
   const [guideTab, setGuideTab] = useState<'guide' | 'rules' | null>(null);
   const [claiming, setClaiming] = useState<PrizeAward | null>(null);
   const autoPrompted = useRef(false);
-
-  useEffect(() => {
-    if (initialSubTab) {
-      setSubTab(initialSubTab);
-    }
-  }, [initialSubTab, subTabSignalNonce]);
 
   useEffect(() => {
     let cancelled = false;
@@ -965,11 +1017,11 @@ export function RanksTab({
   }, [awards.length]);
 
   useEffect(() => {
-    if (subTab === 'leaderboard' && unlocked && !settled.leaderboardProfile && !autoPrompted.current) {
+    if (unlocked && !settled.leaderboardProfile && !autoPrompted.current) {
       autoPrompted.current = true;
       setJoinOpen(true);
     }
-  }, [subTab, unlocked, settled.leaderboardProfile]);
+  }, [unlocked, settled.leaderboardProfile]);
 
   useEffect(() => {
     if (!unlocked) return undefined;
@@ -1027,76 +1079,9 @@ export function RanksTab({
     setGuideTab(tab);
   };
 
-  const modeToggle = (
-    <div className="ranks-mode-toggle" role="tablist" aria-label="Ranks mode">
-      <button
-        type="button"
-        role="tab"
-        aria-selected={subTab === 'showdown'}
-        className={`ranks-mode-btn ${subTab === 'showdown' ? 'is-active' : ''}`}
-        onClick={() => {
-          onTap();
-          setSubTab('showdown');
-        }}
-      >
-        <span>⚔️ Showdown (1v1)</span>
-        {settled.showdown.tickets > 0 && (
-          <span className="ranks-mode-badge">{settled.showdown.tickets}🎟️</span>
-        )}
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={subTab === 'leaderboard'}
-        className={`ranks-mode-btn ${subTab === 'leaderboard' ? 'is-active' : ''}`}
-        onClick={() => {
-          onTap();
-          setSubTab('leaderboard');
-        }}
-      >
-        <span>🏆 Leaderboard</span>
-      </button>
-    </div>
-  );
-
-  if (subTab === 'showdown') {
-    return (
-      <div className="ranks-tab">
-        {modeToggle}
-        <ShowdownArenaPanel
-          progress={settled}
-          now={now}
-          matching={showdownMatching}
-          onStartShowdown={() => {
-            onTap();
-            onStartShowdown();
-          }}
-          onWatchAdTicket={() => {
-            onTap();
-            onWatchAdShowdownTicket();
-          }}
-          onBuyCoinTicket={() => {
-            onTap();
-            onBuyCoinShowdownTicket();
-          }}
-          onOpenGuide={() => openGuide('guide')}
-        />
-        {guideTab && (
-          <OfficialRulesModal
-            prize={snapshot?.prize}
-            currentPopCans={settled.popCans}
-            initialTab={guideTab}
-            onClose={() => setGuideTab(null)}
-          />
-        )}
-      </div>
-    );
-  }
-
   if (!unlocked) {
     return (
       <div className="ranks-tab">
-        {modeToggle}
         <div className="ranks-header-row">
           <h2 className="tab-title">Prize Board</h2>
           <button
@@ -1340,7 +1325,6 @@ export function RanksTab({
 
   return (
     <div className="ranks-tab">
-      {modeToggle}
       <div className="ranks-header-row">
         <h2 className="tab-title">Leaderboard</h2>
         <div className="ranks-header-actions">

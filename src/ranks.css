@@ -122,26 +122,30 @@
   color: #ffe29a;
 }
 
-/* Ranks Tab layout */
-.phone-home:has(.tab-ranks) {
+/* Ranks & Showdown Tab layout */
+.phone-home:has(.tab-ranks),
+.phone-home:has(.tab-showdown) {
   height: 100dvh;
   max-height: 100dvh;
 }
 
 @media (min-width: 480px) {
-  .phone-home:has(.tab-ranks) {
+  .phone-home:has(.tab-ranks),
+  .phone-home:has(.tab-showdown) {
     height: calc(100dvh - 36px);
     max-height: calc(100dvh - 36px);
   }
 }
 
-.home-screen.tab-ranks {
+.home-screen.tab-ranks,
+.home-screen.tab-showdown {
   height: 100%;
   min-height: 0;
   overflow: hidden;
 }
 
-.home-screen.tab-ranks .tab-body {
+.home-screen.tab-ranks .tab-body,
+.home-screen.tab-showdown .tab-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -151,7 +155,8 @@
   scrollbar-width: none;
 }
 
-.home-screen.tab-ranks .tab-body::-webkit-scrollbar {
+.home-screen.tab-ranks .tab-body::-webkit-scrollbar,
+.home-screen.tab-showdown .tab-body::-webkit-scrollbar {
   display: none;
 }
 
@@ -1640,9 +1645,19 @@
   padding: 0 12px 18px;
 }
 
-.showdown-panel .ranks-header-row {
-  margin: 0 0 -2px;
-  padding: 0 2px;
+.showdown-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 2px 0;
+}
+
+.showdown-top-bar .ranks-rules-icon-btn {
+  position: static;
+}
+
+.showdown-panel .tab-title {
+  margin: 2px 0 4px;
 }
 
 /* League + Weekly Trophies Hero */

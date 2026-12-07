@@ -2529,11 +2529,13 @@ select {
 
 .tab-shop .tab-body,
 .tab-ranks .tab-body,
+.tab-showdown .tab-body,
 .tab-postcards .tab-body {
   background: radial-gradient(ellipse at 50% 0%, #4f69cf 0%, #2b3a80 70%);
 }
 
 .tab-ranks .tab-body,
+.tab-showdown .tab-body,
 .tab-postcards .tab-body {
   padding-top: var(--safe-top);
 }
