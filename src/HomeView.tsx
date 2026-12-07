@@ -1644,18 +1644,9 @@ function HomeTab({
         <span className="showdown-home-label">Showdown</span>
       </button>
 
-      <button
-        type="button"
+      <div
         className={`home-region-sign ${weeklyPresenter ? 'has-sponsor-above' : ''}`}
-        onClick={() => {
-          onTap();
-          onOpenPostcards();
-        }}
-        aria-label={
-          allDone
-            ? `Iowa Counties: all ${CHAPTERS.length} counties explored. Open the Iowa map.`
-            : `Iowa Levels: touring ${chapter.county}, county ${chapter.index + 1} of ${CHAPTERS.length}. Open the Iowa map.`
-        }
+        aria-label="Now visiting Iowa"
       >
         <img
           src={`${import.meta.env.BASE_URL}iowa-plate.webp`}
@@ -1663,14 +1654,11 @@ function HomeTab({
           className="home-plate-img"
           aria-hidden="true"
         />
-        <span className="home-plate-main">
+        <span className="home-plate-main" aria-hidden="true">
           <span>ROAD</span>
           <span>TRIP</span>
         </span>
-        <span className="home-plate-county">
-          {allDone ? 'ALL COUNTIES' : `COUNTY ${chapter.index + 1} OF ${CHAPTERS.length}`}
-        </span>
-      </button>
+      </div>
 
       {ENABLE_SPONSORS && (
         <SponsorLockup
