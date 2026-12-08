@@ -2705,7 +2705,7 @@ function SettingsModal({
                   ? 'Photo Credits'
                   : panel === 'sponsors'
                     ? 'Our Iowa Sponsors'
-                    : 'Reset?'}
+                    : 'Reset Progress & Delete Data'}
           </h2>
           <button className="sheet-close" onClick={panel === 'main' ? onClose : () => onPanelChange('main')} aria-label="Close">
             <X size={18} />
@@ -2805,7 +2805,7 @@ function SettingsModal({
                 </button>
               )}
               <button className="chunky chunky-orange" onClick={() => onPanelChange('reset')}>
-                <RotateCcw size={18} /> Reset Progress
+                <RotateCcw size={18} /> Reset Progress &amp; Delete Data
               </button>
             </div>
             {restoreNote && (

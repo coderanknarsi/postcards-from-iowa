@@ -3836,7 +3836,7 @@ select {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: max(12px, env(safe-area-inset-top)) 16px 10px;
+  padding: max(12px, var(--safe-top)) 16px 10px;
   background: linear-gradient(180deg, rgba(0, 0, 0, 0.65) 0%, rgba(0, 0, 0, 0) 100%);
 }
 
@@ -3920,7 +3920,7 @@ select {
   display: grid;
   justify-items: center;
   gap: 6px;
-  padding: 8px 16px max(16px, env(safe-area-inset-bottom));
+  padding: 8px 16px max(16px, var(--safe-bottom));
   background: linear-gradient(0deg, rgba(0, 0, 0, 0.68) 0%, rgba(0, 0, 0, 0) 100%);
 }
 

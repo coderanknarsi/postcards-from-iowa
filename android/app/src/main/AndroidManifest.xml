@@ -25,10 +25,10 @@
 
         </activity>
 
-        <!-- Google AdMob official test App ID (replace with production App ID before public launch) -->
+        <!-- Google AdMob production App ID (Postcards from the Midwest — Android) -->
         <meta-data
             android:name="com.google.android.gms.ads.APPLICATION_ID"
-            android:value="ca-app-pub-3940256099942544~3347511713" />
+            android:value="ca-app-pub-6967071505015717~2160072438" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -4,7 +4,7 @@ export const APP_NAME = 'Postcards from the Midwest';
 export const STORE_TITLE = 'Postcards from the Midwest';
 /** Android application ID. Permanent once published to Google Play. */
 export const PACKAGE_ID = 'com.postcardsfromthemidwest.game';
-export const APP_VERSION = '0.1';
+export const APP_VERSION = '1.0.1';
 /** Prefix for localStorage keys and the IndexedDB database. */
 export const STORAGE_PREFIX = 'postcards-from-the-midwest';
 /** Previous storage prefix migrated forward automatically so existing local/dev testers keep their progress. */

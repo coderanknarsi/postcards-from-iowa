@@ -1453,6 +1453,21 @@ function stepSimulation(state: GameState, steps = 1): GameState {
 }
 
 export function gameReducer(state: GameState, action: GameAction): GameState {
+  if (typeof import.meta.env !== 'undefined' && import.meta.env.DEV && action.type === 'DEV_FINISH') {
+    const level = activeLevel(state);
+    return {
+      ...state,
+      board: state.board.map((row) =>
+        row.map((tile) => ({ ...tile, state: 'EMPTY' as const, isAccessible: false, isHidden: false })),
+      ),
+      columns: state.columns.map(() => []),
+      slots: [],
+      collectors: [],
+      clockStarted: true,
+      devFinished: true,
+      elapsedSeconds: state.clockStarted && state.elapsedSeconds >= 1 ? state.elapsedSeconds : Math.round(parSeconds(level) * 0.72),
+    };
+  }
   switch (action.type) {
     case 'SELECT': {
       const next = selectBlock(state, action.column);
@@ -1497,21 +1512,6 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       const previous = state.undoStack[state.undoStack.length - 1];
       if (!previous) return state;
       return { ...state, ...previous, undoStack: state.undoStack.slice(0, -1) };
-    }
-    case 'DEV_FINISH': {
-      const level = activeLevel(state);
-      return {
-        ...state,
-        board: state.board.map((row) =>
-          row.map((tile) => ({ ...tile, state: 'EMPTY' as const, isAccessible: false, isHidden: false })),
-        ),
-        columns: state.columns.map(() => []),
-        slots: [],
-        collectors: [],
-        clockStarted: true,
-        devFinished: true,
-        elapsedSeconds: state.clockStarted && state.elapsedSeconds >= 1 ? state.elapsedSeconds : Math.round(parSeconds(level) * 0.72),
-      };
     }
     case 'RESTART': {
       const nextCustom = action.customLevel ?? (state.customLevel?.id === action.levelId ? state.customLevel : undefined);

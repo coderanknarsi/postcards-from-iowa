@@ -11,6 +11,7 @@ import { APP_NAME, PACKAGE_ID } from './brand';
 import { trackEvent } from './analytics';
 
 export const PLAY_STORE_URL = `https://play.google.com/store/apps/details?id=${PACKAGE_ID}`;
+export const APP_STORE_URL = 'https://apps.apple.com/app/id6840385676';
 
 export type ShareOutcome = 'shared' | 'copied' | 'cancelled';
 
@@ -23,6 +24,9 @@ export interface SharePayload {
 }
 
 export function shareLinkWithInvite(inviteCode?: string | null): string {
+  if (typeof window !== 'undefined' && Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'ios') {
+    return APP_STORE_URL;
+  }
   const clean = inviteCode?.trim();
   if (!clean) return PLAY_STORE_URL;
   return `${PLAY_STORE_URL}&referrer=${encodeURIComponent(`invite_${clean}`)}`;
