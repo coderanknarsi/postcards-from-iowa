@@ -498,7 +498,7 @@ export function NeighborThanksButton({
         aria-pressed={thanked}
       >
         <Heart size={15} fill={thanked ? 'currentColor' : 'none'} />
-        <span>{thanked ? 'Thanks Sent ♥' : 'Send Thanks ♥'}</span>
+        <span>{thanked ? 'Loved' : 'Love This'}</span>
         {count > 0 && <span className="neighbor-thanks-pill">{count.toLocaleString()}</span>}
       </button>
       {count > 0 && (
