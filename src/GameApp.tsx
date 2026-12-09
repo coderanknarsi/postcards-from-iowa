@@ -4022,6 +4022,27 @@ function App() {
               stampSublabel="ROADSIDE"
               className="roadside-snapshot-card"
             >
+              <NeighborThanksButton
+                targetKind={
+                  roadsideSnapshot.match.photo.id.startsWith('featured-') && !roadsideSnapshot.match.photo.submissionId
+                    ? 'featured_puzzle'
+                    : 'community_photo'
+                }
+                targetKey={
+                  roadsideSnapshot.match.photo.submissionId
+                    ? roadsideSnapshot.match.photo.submissionId
+                    : roadsideSnapshot.match.photo.id.startsWith('featured-')
+                      ? roadsideSnapshot.match.photo.id.replace(/^featured-/, '')
+                      : roadsideSnapshot.match.photo.id
+                }
+                localKey={
+                  roadsideSnapshot.match.photo.submissionId
+                    ? `sub:${roadsideSnapshot.match.photo.submissionId}`
+                    : `photo:${roadsideSnapshot.match.photo.id}`
+                }
+                initialCount={roadsideSnapshot.match.photo.thanksCount ?? 0}
+                onTap={() => sfx.tap(progress.settings)}
+              />
               <button className="chunky chunky-green roadside-continue-btn" onClick={continueFromRoadside}>
                 Continue to Level {roadsideSnapshot.nextLevelId} <ArrowRight size={18} />
               </button>
