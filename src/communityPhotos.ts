@@ -32,6 +32,8 @@ export interface CommunityPhoto {
   showOnHome: boolean;
   showBetweenLevels: boolean;
   publishedAt: string;
+  /** Number of neighbor thanks hearts received on this postcard. */
+  thanksCount?: number;
 }
 
 interface CommunityRow {
@@ -49,6 +51,7 @@ interface CommunityRow {
   show_between_levels: boolean;
   active: boolean;
   published_at: string;
+  thanks_count?: number | null;
 }
 
 interface CommunitySource {
@@ -132,6 +135,7 @@ class SupabaseCommunitySource implements CommunitySource {
       showOnHome: row.show_on_home,
       showBetweenLevels: row.show_between_levels,
       publishedAt: row.published_at,
+      thanksCount: typeof row.thanks_count === 'number' ? row.thanks_count : 0,
     };
   }
 
@@ -253,6 +257,7 @@ export function mergeCommunityWithFeatured(
       showOnHome: true,
       showBetweenLevels: true,
       publishedAt: `${puzzle.day}T12:00:00.000Z`,
+      thanksCount: puzzle.thanksCount ?? 0,
     }));
 
   return dedupeCommunityPhotos([...galleryPhotos, ...fromFeatured]);

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Camera, MapPin, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Camera, Heart, MapPin, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { CommunityPhoto } from './communityPhotos';
 import type { Level } from './game';
+import { hasThankedPhoto, resolvedThanksCount, sendNeighborThanks } from './neighborThanks';
 import { PostcardArt } from './PostcardArt';
 import photoCredits from './photo-credits.json';
 
@@ -440,6 +441,72 @@ export function IowaPostageStamp() {
         <rect x="6" y="7" width="48" height="58" rx="2" fill="none" stroke="#8a5a2d" strokeWidth="1" />
       </g>
     </svg>
+  );
+}
+
+export function NeighborThanksButton({
+  targetKind,
+  targetKey,
+  localKey,
+  initialCount = 0,
+  onTap,
+  compact = false,
+}: {
+  targetKind: 'community_photo' | 'featured_puzzle';
+  targetKey: string;
+  localKey: string;
+  initialCount?: number;
+  onTap?: () => void;
+  compact?: boolean;
+}) {
+  const [thanked, setThanked] = useState(() => hasThankedPhoto(localKey));
+  const [count, setCount] = useState(() => resolvedThanksCount(localKey, initialCount));
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setThanked(hasThankedPhoto(localKey));
+    setCount(resolvedThanksCount(localKey, initialCount));
+  }, [localKey, initialCount]);
+
+  const handleThanks = async () => {
+    if (thanked || busy) return;
+    onTap?.();
+    setBusy(true);
+    setThanked(true);
+    setCount((prev) => prev + 1);
+    try {
+      const res = await sendNeighborThanks({
+        targetKind,
+        targetKey,
+        localKey,
+        currentCount: initialCount,
+      });
+      setThanked(res.thanked);
+      setCount(res.count);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className={`neighbor-thanks-wrap ${compact ? 'is-compact' : ''}`}>
+      <button
+        type="button"
+        className={`neighbor-thanks-btn ${thanked ? 'is-thanked' : ''}`}
+        onClick={() => void handleThanks()}
+        disabled={thanked || busy}
+        aria-pressed={thanked}
+      >
+        <Heart size={15} fill={thanked ? 'currentColor' : 'none'} />
+        <span>{thanked ? 'Thanks Sent ♥' : 'Send Thanks ♥'}</span>
+        {count > 0 && <span className="neighbor-thanks-pill">{count.toLocaleString()}</span>}
+      </button>
+      {count > 0 && (
+        <span className="neighbor-thanks-caption">
+          {count === 1 ? '1 neighbor loved this photo' : `${count.toLocaleString()} neighbors loved this photo`}
+        </span>
+      )}
+    </div>
   );
 }
 

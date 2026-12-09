@@ -253,7 +253,7 @@ export function SponsorLockup({
           <div className="sp-fuel-text">
             <span className="sp-eyebrow-row">
               <span className="sp-eyebrow-label">
-                <Sparkles size={11} /> {prefixLabel ?? 'Honey stand presented by'} <b>{flight.sponsorName}</b>
+                <Sparkles size={11} /> {prefixLabel ?? 'Sweet Corn stand presented by'} <b>{flight.sponsorName}</b>
               </span>
               <span className="sp-badge">Sponsored</span>
             </span>

@@ -68,8 +68,8 @@ export const SHOWDOWN_STREAK_LADDER: ReadonlyArray<ShowdownStreakStepInfo> = [
   {
     step: 4,
     title: 'Win 4',
-    shortReward: '+100 Coins + 1 Honey Jar',
-    detailReward: '+100 Coins · +1 Honey Jar · +10 Trophies',
+    shortReward: '+100 Coins + 1 Sweet Corn',
+    detailReward: '+100 Coins · +1 Sweet Corn · +10 Trophies',
     coins: 100,
     popCans: 0,
     boosters: 0,

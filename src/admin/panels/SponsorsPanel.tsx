@@ -555,7 +555,7 @@ export function SponsorsPanel({ onToast }: { onToast: (msg: string) => void }) {
                   <option value="prize_presenter">Prize Presenter (Home + Ranks + Victory)</option>
                   <option value="fuel_stop">Fuel Stop Sponsor (Exclusive)</option>
                   <option value="county_postage">County Postcard Postage</option>
-                  <option value="sponsored_puzzle">Sponsored Daily Puzzle Slot</option>
+                  <option value="sponsored_puzzle">Sponsored Weekly Puzzle Slot</option>
                   <option value="supporting">Supporting Roster Listing</option>
                 </select>
               </label>

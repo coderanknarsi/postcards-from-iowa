@@ -1084,7 +1084,7 @@
   transform: translateX(-50%);
   pointer-events: none;
   z-index: 2;
-  animation: chug 0.52s ease-in-out infinite alternate;
+  animation: chug 1.6s ease-in-out infinite alternate;
   filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.28));
 }
 

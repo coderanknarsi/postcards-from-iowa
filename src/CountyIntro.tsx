@@ -12,27 +12,33 @@ const REDUCED_MOTION_MS = 400;
 const TAP_GUARD_MS = 500;
 const EXIT_MS = 260;
 
-// Each bee starts off-screen around the edges and converges on the highlighted county while the map zooms.
+// Raccoon icons start around the edges and converge on the highlighted county while the map zooms.
 const FLOCK: ReadonlyArray<{ x: number; y: number; delay: number; size: number }> = [
-  { x: -120, y: -60, delay: 1.25, size: 22 },
-  { x: 130, y: -80, delay: 1.35, size: 18 },
-  { x: -140, y: 40, delay: 1.45, size: 20 },
-  { x: 150, y: 30, delay: 1.4, size: 24 },
-  { x: -90, y: 110, delay: 1.6, size: 17 },
-  { x: 110, y: 120, delay: 1.7, size: 19 },
-  { x: 10, y: -130, delay: 1.55, size: 16 },
-  { x: -30, y: 140, delay: 1.8, size: 18 },
-  { x: 160, y: -10, delay: 1.9, size: 15 },
+  { x: -120, y: -60, delay: 1.25, size: 24 },
+  { x: 130, y: -80, delay: 1.35, size: 20 },
+  { x: -140, y: 40, delay: 1.45, size: 22 },
+  { x: 150, y: 30, delay: 1.4, size: 26 },
+  { x: -90, y: 110, delay: 1.6, size: 19 },
+  { x: 110, y: 120, delay: 1.7, size: 21 },
+  { x: 10, y: -130, delay: 1.55, size: 18 },
+  { x: -30, y: 140, delay: 1.8, size: 20 },
+  { x: 160, y: -10, delay: 1.9, size: 18 },
 ];
 
-function FlyingBee({ size }: { size: number }) {
+function RoadTripRaccoon({ size }: { size: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <ellipse className="county-intro-wing" cx="7.2" cy="11.2" rx="5.2" ry="3.1" transform="rotate(-24 7.2 11.2)" fill="rgba(255,255,255,0.9)" stroke="#7c98ad" strokeWidth="1" />
-      <ellipse className="county-intro-wing" cx="16.8" cy="11.2" rx="5.2" ry="3.1" transform="rotate(24 16.8 11.2)" fill="rgba(255,255,255,0.9)" stroke="#7c98ad" strokeWidth="1" />
-      <ellipse cx="12" cy="14.5" rx="4.6" ry="5.6" fill="#fbbf24" stroke="#3b200c" strokeWidth="1.4" />
-      <path d="M8.1 13.2 Q12 14.2 15.9 13.2 M8.2 16.1 Q12 17.1 15.8 16.1" stroke="#3b200c" strokeWidth="1.8" strokeLinecap="round" fill="none" />
-      <circle cx="12" cy="8.2" r="3.1" fill="#5c3415" />
+      <path d="M5.5 9.5 L4.8 3.6 L10.2 6.4 Z" fill="#6f6a64" stroke="#2c221b" strokeWidth="1.2" strokeLinejoin="round" />
+      <path d="M18.5 9.5 L19.2 3.6 L13.8 6.4 Z" fill="#6f6a64" stroke="#2c221b" strokeWidth="1.2" strokeLinejoin="round" />
+      <ellipse cx="12" cy="13.2" rx="8.4" ry="7.2" fill="#9c968e" stroke="#2c221b" strokeWidth="1.3" />
+      <path d="M5.2 14.8 Q12 20.4 18.8 14.8 Q15.5 12.6 12 13.1 Q8.5 12.6 5.2 14.8 Z" fill="#f7f2ea" />
+      <ellipse cx="8.5" cy="12.2" rx="3.2" ry="2.3" transform="rotate(-14 8.5 12.2)" fill="#2d2520" />
+      <ellipse cx="15.5" cy="12.2" rx="3.2" ry="2.3" transform="rotate(14 15.5 12.2)" fill="#2d2520" />
+      <circle cx="8.9" cy="12.1" r="1.2" fill="#ffffff" />
+      <circle cx="15.1" cy="12.1" r="1.2" fill="#ffffff" />
+      <circle cx="9.1" cy="12.2" r="0.65" fill="#17110d" />
+      <circle cx="14.9" cy="12.2" r="0.65" fill="#17110d" />
+      <ellipse cx="12" cy="14.9" rx="1.5" ry="1.05" fill="#1d1510" />
     </svg>
   );
 }
@@ -40,8 +46,8 @@ function FlyingBee({ size }: { size: number }) {
 /**
  * Campaign level opener styled as a vintage large-letter "Greetings from" postcard: the county name in big
  * block letters filled with the stop's photo, over a map of Iowa that slowly zooms into the county while a
- * flock of honeybees flies in. Labels (big cities first, then nearby county seats, towns, and landmarks) show
- * players where the county is. Stays up until the player taps to start.
+ * crew of raccoons converges on the stop. Labels (big cities first, then nearby county seats, towns, and
+ * landmarks) show players where the county is. Stays up until the player taps to start.
  */
 export function CountyIntro({
   levelNumber,
@@ -197,19 +203,19 @@ export function CountyIntro({
           </div>
           {!reducedMotion && (
             <div className="county-intro-flock" aria-hidden="true">
-              {FLOCK.map((bee, index) => (
+              {FLOCK.map((raccoon, index) => (
                 <span
                   key={index}
                   className="county-intro-bee"
                   style={
                     {
-                      '--fx': `${bee.x * 1.7}px`,
-                      '--fy': `${bee.y}px`,
-                      '--delay': `${bee.delay}s`,
+                      '--fx': `${raccoon.x * 1.7}px`,
+                      '--fy': `${raccoon.y}px`,
+                      '--delay': `${raccoon.delay}s`,
                     } as CSSProperties
                   }
                 >
-                  <FlyingBee size={bee.size} />
+                  <RoadTripRaccoon size={raccoon.size} />
                 </span>
               ))}
             </div>

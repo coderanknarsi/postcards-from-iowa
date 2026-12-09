@@ -1,5 +1,5 @@
 import { useMemo, useReducer, useRef, useState, type CSSProperties } from 'react';
-import { Cube, GameBoard, HitchLinks, type Sprite } from '../../BoardRenderer';
+import { Cube, GameBoard, HitchLinks } from '../../BoardRenderer';
 import {
   activeLevel,
   createGame,
@@ -37,7 +37,6 @@ export function AdminPlaytestModal({
   const [game, dispatch] = useReducer(gameReducer, level, (lvl) => createGame(lvl));
   const [speed, setSpeed] = useState<1 | 2>(1);
   const [showAccessible, setShowAccessible] = useState(true);
-  const [sprite, setSprite] = useState<Sprite>('bee');
   const slotsRef = useRef<HTMLElement | null>(null);
   const trayRef = useRef<HTMLElement | null>(null);
 
@@ -103,13 +102,6 @@ export function AdminPlaytestModal({
           <button type="button" className="adm-btn adm-btn-ghost adm-btn-sm" onClick={() => setShowAccessible((v) => !v)}>
             {showAccessible ? 'Dots On' : 'Dots Off'}
           </button>
-          <button
-            type="button"
-            className="adm-btn adm-btn-ghost adm-btn-sm"
-            onClick={() => setSprite((s) => (s === 'goldfinch' ? 'bee' : 'goldfinch'))}
-          >
-            {sprite === 'goldfinch' ? 'Goldfinch' : 'Honeybee'}
-          </button>
           <button type="button" className="adm-btn adm-btn-ghost adm-btn-sm" onClick={() => dispatch({ type: 'UNDO' })}>
             Undo
           </button>
@@ -153,7 +145,6 @@ export function AdminPlaytestModal({
             <GameBoard
               game={game}
               showAccessible={showAccessible}
-              sprite={sprite}
               speed={speed}
               paused={complete || jammed}
               dispatch={dispatch}

@@ -233,23 +233,27 @@ assert.equal(xp.rankForPopCans(75_000).nextTitle, null);
   assert.equal(p.popCans, 165);
   assert.equal(p.coins, startCoins + 20);
 
-  // Photo approved (+50 Coins) then featured (+100 Coins -> +150 Coins total), 0 Pop Cans to keep Prize Boards 100% puzzle skill
-  let res = prog.reconcilePhotoSubmissionXp(p, [{ id: 'sub-1', title: 'Covered Bridge', status: 'approved' }], now);
+  // Photo approved (+100 Coins + 1 Sweet Corn) then featured (+250 Coins -> +350 Coins total), 0 Pop Cans to keep Prize Boards 100% puzzle skill
+  const startDiesel = p.diesel;
+  let res = prog.reconcilePhotoSubmissionXp(p, [{ id: 'sub-1', title: 'Covered Bridge', county: 'Madison County', status: 'approved' }], now);
   p = res.progress;
-  assert.equal(res.notices[0].coins, 50);
+  assert.equal(res.notices[0].coins, 100);
+  assert.equal(res.notices[0].diesel, 1);
   assert.equal(res.notices[0].xp, 0);
-  assert.equal(p.coins, startCoins + 20 + 50);
+  assert.equal(p.coins, startCoins + 20 + 100);
+  assert.equal(p.diesel, Math.min(prog.MAX_DIESEL, startDiesel + 1));
   assert.equal(p.popCans, 165);
 
   res = prog.reconcilePhotoSubmissionXp(
     p,
-    [{ id: 'sub-1', title: 'Covered Bridge', status: 'approved', featuredOn: '2026-11-22' }],
+    [{ id: 'sub-1', title: 'Covered Bridge', county: 'Madison County', status: 'approved', featuredOn: '2026-11-23' }],
     now,
   );
   p = res.progress;
-  assert.equal(res.notices[0].coins, 100);
+  assert.equal(res.notices[0].coins, 250);
+  assert.equal(res.notices[0].diesel, 0);
   assert.equal(res.notices[0].xp, 0);
-  assert.equal(p.coins, startCoins + 20 + 150);
+  assert.equal(p.coins, startCoins + 20 + 350);
   assert.equal(p.popCans, 165);
 
   // Every clear is eligible, including Level 1 and consecutive levels; passes suppress ads without changing XP.
@@ -409,16 +413,16 @@ assert.equal(xp.rankForPopCans(75_000).nextTitle, null);
   const inv2 = prog.reconcileInviterReferrals(inv1.progress, ['ref-a', 'ref-b']);
   assert.equal(inv2.gainedCoins, 0);
 
-  // Viral share text builders (Wordle-style spoiler-free Daily Puzzle + Landmark Postcard)
+  // Viral share text builders (Wordle-style spoiler-free Weekly Puzzle + Landmark Postcard)
   const dailyShare = sh.buildDailyResultShareText({
     stars: 3,
     usedBooster: false,
     streak: 7,
     inviteCode: 'PolkFarmer',
   });
-  assert.ok(dailyShare.includes('Daily Puzzle'), 'Daily share header includes Daily Puzzle');
-  assert.ok(dailyShare.includes('🚜 ★★★ 3★ Clean Clear | 🔥 7-Day Streak'), 'Daily share includes spoiler-free 3★ + streak');
-  assert.ok(dailyShare.includes('referrer=invite_PolkFarmer'), 'Daily share link includes invite referrer');
+  assert.ok(dailyShare.includes('Weekly Puzzle'), 'Weekly share header includes Weekly Puzzle');
+  assert.ok(dailyShare.includes('🚜 ★★★ 3★ Clean Clear | 🔥 7-Week Streak'), 'Weekly share includes spoiler-free 3★ + streak');
+  assert.ok(dailyShare.includes('referrer=invite_PolkFarmer'), 'Weekly share link includes invite referrer');
 
   const landmarkShare = sh.buildLandmarkShareText({
     name: 'Roseman Covered Bridge',

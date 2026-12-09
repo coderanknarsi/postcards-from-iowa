@@ -454,7 +454,7 @@ export function isOfferUnlockedForPlayer(
     case 'daily_complete':
       return {
         unlocked: Boolean(progress.lastDailyDate) || progress.dailyStreak >= 1,
-        requirementText: 'Complete any Daily Puzzle to unlock',
+        requirementText: 'Complete any Weekly Puzzle to unlock',
       };
     case 'county_complete': {
       const target = offer.unlockCounty?.trim();
@@ -472,7 +472,7 @@ export function isOfferUnlockedForPlayer(
     case 'sponsored_puzzle':
       return {
         unlocked: progress.neighborPostcards.length >= 1 || Boolean(progress.lastDailyDate),
-        requirementText: 'Play today’s Featured or Daily Puzzle to unlock',
+        requirementText: 'Play this week’s Featured or Weekly Puzzle to unlock',
       };
   }
 }
@@ -931,7 +931,7 @@ export function buildDefaultDevSponsorStore(nowMs = Date.now()): DevSponsorStore
       sponsorId: 'sp-heartland-creamery',
       sponsorshipId: 'fl-week-presenter',
       title: 'Free Single Waffle Cone Scoop in Decorah',
-      summary: 'Earned by completing any Daily Puzzle — redeemable at the Heartland Creamery farm store.',
+      summary: 'Earned by completing any Weekly Puzzle — redeemable at the Heartland Creamery farm store.',
       terms: 'Valid at Heartland Farm & Creamery (Decorah, IA). No purchase required. One per neighbor.',
       unlockRule: 'daily_complete',
       unlockCounty: null,

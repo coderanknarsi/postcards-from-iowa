@@ -2158,3 +2158,39 @@
 }
 
 
+
+
+.submit-reward-tiers {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #fffbeb 0%, #fef3c7 100%);
+  border: 1.5px solid rgba(217, 119, 6, 0.32);
+  margin: 4px 0 8px;
+}
+
+.submit-reward-tier {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  color: #5c3a1a;
+}
+
+.submit-reward-tier strong {
+  color: #92400e;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.submit-reward-tier.is-spotlight {
+  padding-top: 6px;
+  border-top: 1px dashed rgba(180, 83, 9, 0.25);
+}
+
+.submit-reward-tier.is-spotlight strong {
+  color: #1d4ed8;
+}

@@ -292,10 +292,12 @@ export const ROADSIDE_SNAPSHOT_CADENCE = 3;
 export const CLEAN_BOOSTER_DROP_CHANCE = 0.25;
 /** Thank-you coins for sending a photo, paid at most once per day so uploads can't be farmed. */
 export const SUBMISSION_BONUS_COINS = 25;
-/** One-time Coin bonus when a submitted photo is approved for the Neighbor Gallery (0 Pop Cans — protects Prize Board). */
-export const PHOTO_APPROVED_COINS = 50;
-/** Additional Coin bonus when an approved photo is featured as a Daily Puzzle (+150 Coins total, 0 Pop Cans). */
-export const PHOTO_FEATURED_BONUS_COINS = 100;
+/** One-time Coin bonus when a submitted photo is approved for the Iowa Neighbors Album (0 Pop Cans — protects Prize Board). */
+export const PHOTO_APPROVED_COINS = 100;
+/** One-time Sweet Corn (diesel) bonus when a submitted photo is approved for the Iowa Neighbors Album. */
+export const PHOTO_APPROVED_DIESEL = 1;
+/** Additional Coin bonus when an approved photo is picked as the Weekly Neighbor Puzzle (+250 Coins, 0 Pop Cans). */
+export const PHOTO_FEATURED_BONUS_COINS = 250;
 /** Verified Neighbor Invite reward (+75 Coins for both neighbors once the new neighbor clears Level 3; 0 Pop Cans). */
 export const REFERRAL_REWARD_COINS = 75;
 export const REFERRAL_REQUIRED_CLEARS = 3;
@@ -316,7 +318,7 @@ export interface DailyRewardTier {
  * Step 0 is an instant free login gift; Steps 1..4 unlock sequentially via optional rewarded ads.
  */
 export const DAILY_REWARD_TIERS: ReadonlyArray<DailyRewardTier> = [
-  { step: 0, requiresAd: false, kind: 'unlimited_diesel', amount: 15, label: '15m Unlimited Honey' },
+  { step: 0, requiresAd: false, kind: 'unlimited_diesel', amount: 15, label: '15m Unlimited Sweet Corn' },
   { step: 1, requiresAd: true, kind: 'coins', amount: 50, label: '+50 Coins' },
   { step: 2, requiresAd: true, kind: 'coins', amount: 75, label: '+75 Coins' },
   { step: 3, requiresAd: true, kind: 'booster', amount: 1, label: '1 Booster' },
@@ -1244,13 +1246,13 @@ export function previewDailyWinXp(
   now = Date.now(),
 ): XpGrantSummary {
   const settled = settleXpPeriods(progress, now);
-  const alreadyDone = settled.lastDailyDate === dateKey;
-  const continuesStreak = settled.lastDailyDate === previousDateKey(dateKey);
+  const alreadyDone = isWeeklyDone(settled, dateKey);
+  const continuesStreak = continuesWeeklyStreak(settled.lastDailyDate, dateKey);
   const nextStreak = continuesStreak ? settled.dailyStreak + 1 : 1;
   const calc = dailyPuzzlePopCans(nextStreak, alreadyDone);
   const lines: XpGrantLine[] = [];
-  if (calc.baseXp > 0) lines.push({ label: 'Daily Puzzle', xp: calc.baseXp });
-  if (calc.streakXp > 0) lines.push({ label: `${nextStreak}-day streak`, xp: calc.streakXp });
+  if (calc.baseXp > 0) lines.push({ label: 'Weekly Puzzle', xp: calc.baseXp });
+  if (calc.streakXp > 0) lines.push({ label: `${nextStreak}-week streak`, xp: calc.streakXp });
   return summarizeGrantLines(settled, lines, now);
 }
 
@@ -1477,15 +1479,44 @@ export function setSupporterPassStatus(progress: Progress, hasSupporterPass: boo
   };
 }
 
-/** Central Time (`America/Chicago`) calendar date as YYYY-MM-DD (matches Pop Cans & Daily Puzzle rollover). */
+/** Central Time (`America/Chicago`) calendar date as YYYY-MM-DD (matches Pop Cans & Daily Rewards rollover). */
 export function todayDateKey(now: number | Date = Date.now()): string {
   return chicagoDateKey(now);
+}
+
+/** Central Time (`America/Chicago`) Monday YYYY-MM-DD for the current Monday–Sunday Weekly Puzzle. */
+export function currentWeekKey(now: number | Date = Date.now()): string {
+  return chicagoWeekKey(now);
 }
 
 function previousDateKey(dateKey: string): string {
   const [y, m, d] = dateKey.split('-').map(Number);
   const utc = new Date(Date.UTC(y, m - 1, d - 1));
   return utc.toISOString().slice(0, 10);
+}
+
+function mondayWeekStartForDateKey(dateKey: string): string {
+  return periodKeysForDateKey(dateKey).weekKey;
+}
+
+function previousMondayWeekKey(dateKey: string): string {
+  const start = mondayWeekStartForDateKey(dateKey);
+  const [y, m, d] = start.split('-').map(Number);
+  const utc = new Date(Date.UTC(y, m - 1, d - 7));
+  return utc.toISOString().slice(0, 10);
+}
+
+/** True when the player has already completed the Weekly Puzzle for `weekOrDateKey` (backwards compatible with legacy mid-week dates). */
+export function isWeeklyDone(progress: Progress, weekOrDateKey: string): boolean {
+  if (!progress.lastDailyDate) return false;
+  if (progress.lastDailyDate === weekOrDateKey) return true;
+  return mondayWeekStartForDateKey(progress.lastDailyDate) === mondayWeekStartForDateKey(weekOrDateKey);
+}
+
+function continuesWeeklyStreak(lastDate: string | null, weekOrDateKey: string): boolean {
+  if (!lastDate) return false;
+  if (lastDate === previousDateKey(weekOrDateKey)) return true;
+  return mondayWeekStartForDateKey(lastDate) === previousMondayWeekKey(weekOrDateKey);
 }
 
 export function recordDailyWin(
@@ -1547,8 +1578,8 @@ export function recordDailyWin(
     bestScores[key] = Math.round(score);
   }
 
-  // Same-day replay: 0 extra Pop Cans and 0 bonus coins; only updates clean 3★ best time if faster & clean.
-  if (settled.lastDailyDate === dateKey) {
+  // Same-week replay: 0 extra Pop Cans and 0 bonus coins; only updates clean 3★ best time if faster & clean.
+  if (isWeeklyDone(settled, dateKey)) {
     let replayNext: Progress = settleXpPeriods(
       {
         ...settled,
@@ -1581,7 +1612,7 @@ export function recordDailyWin(
     return replayNext;
   }
 
-  const continuesStreak = settled.lastDailyDate === previousDateKey(dateKey);
+  const continuesStreak = continuesWeeklyStreak(settled.lastDailyDate, dateKey);
   const nextStreak = continuesStreak ? settled.dailyStreak + 1 : 1;
   let updated: Progress = settleXpPeriods(
     {
@@ -1766,25 +1797,43 @@ export function recordNeighborPostcard(
 export interface PhotoXpNotice {
   id: string;
   title: string;
+  county: string;
+  town: string;
+  photo?: string;
+  credit?: string;
+  featuredOn?: string;
   kind: 'approved' | 'featured';
   coins: number;
-  /** Always 0 — photo approvals reward Coins rather than Pop Cans so Monthly/Yearly Prize Boards stay 100% puzzle skill. */
+  /** Sweet Corn (diesel) granted alongside Coins on approval. */
+  diesel: number;
+  /** Always 0 — photo approvals reward Coins & Sweet Corn rather than Pop Cans so Monthly/Yearly Prize Boards stay 100% puzzle skill. */
   xp: number;
 }
 
 /**
- * Pays one-time bonus Coins when any of the player's submitted photos become approved (+50 Coins)
- * or featured as a Daily Puzzle (+100 Coins more = +150 total).
+ * Pays one-time two-tier rewards when any of the player's submitted photos become approved
+ * (+100 Coins + 1 Sweet Corn) or picked as the Weekly Neighbor Puzzle (+250 Coins).
  * Never awards Pop Cans so Monthly & Yearly Prize Boards cannot be skewed by photo uploads.
  */
 export function reconcilePhotoSubmissionXp(
   progress: Progress,
-  submissions: ReadonlyArray<{ id: string; title: string; status: string; featuredOn?: string; galleryPublished?: boolean }>,
+  submissions: ReadonlyArray<{
+    id: string;
+    title: string;
+    county?: string;
+    town?: string;
+    photo?: string;
+    credit?: string;
+    status: string;
+    featuredOn?: string;
+    galleryPublished?: boolean;
+  }>,
   now = Date.now(),
 ): { progress: Progress; notices: PhotoXpNotice[] } {
   const settled = settleXpPeriods(progress, now);
   const notices: PhotoXpNotice[] = [];
   let bonusCoins = 0;
+  let bonusDiesel = 0;
   const nextMilestones = [...settled.claimedMilestones];
 
   for (const item of submissions) {
@@ -1792,35 +1841,57 @@ export function reconcilePhotoSubmissionXp(
     const featuredKey = `photo_featured:${item.id}`;
     const isFeatured = Boolean(item.featuredOn);
     const isApproved = item.status === 'approved' || Boolean(item.galleryPublished) || isFeatured;
-    let gainedCoins = 0;
+    const cleanCounty = (item.county ?? 'Iowa').trim() || 'Iowa';
+    const cleanTown = (item.town ?? '').trim();
 
     if (isApproved && !nextMilestones.includes(approvedKey)) {
       nextMilestones.push(approvedKey);
-      gainedCoins += PHOTO_APPROVED_COINS;
-    }
-    if (isFeatured && !nextMilestones.includes(featuredKey)) {
-      nextMilestones.push(featuredKey);
-      gainedCoins += PHOTO_FEATURED_BONUS_COINS;
-    }
-    if (gainedCoins > 0) {
-      bonusCoins += gainedCoins;
+      bonusCoins += PHOTO_APPROVED_COINS;
+      bonusDiesel += PHOTO_APPROVED_DIESEL;
       notices.push({
         id: item.id,
         title: item.title || 'Your hometown photo',
-        kind: isFeatured ? 'featured' : 'approved',
-        coins: gainedCoins,
+        county: cleanCounty,
+        town: cleanTown,
+        photo: item.photo,
+        credit: item.credit,
+        featuredOn: item.featuredOn,
+        kind: 'approved',
+        coins: PHOTO_APPROVED_COINS,
+        diesel: PHOTO_APPROVED_DIESEL,
+        xp: 0,
+      });
+    }
+    if (isFeatured && !nextMilestones.includes(featuredKey)) {
+      nextMilestones.push(featuredKey);
+      bonusCoins += PHOTO_FEATURED_BONUS_COINS;
+      notices.push({
+        id: item.id,
+        title: item.title || 'Your hometown photo',
+        county: cleanCounty,
+        town: cleanTown,
+        photo: item.photo,
+        credit: item.credit,
+        featuredOn: item.featuredOn,
+        kind: 'featured',
+        coins: PHOTO_FEATURED_BONUS_COINS,
+        diesel: 0,
         xp: 0,
       });
     }
   }
 
-  if (bonusCoins === 0) return { progress: settled, notices: [] };
+  if (bonusCoins === 0 && bonusDiesel === 0) return { progress: settled, notices: [] };
+  let updated: Progress = {
+    ...settled,
+    coins: settled.coins + bonusCoins,
+    claimedMilestones: nextMilestones,
+  };
+  if (bonusDiesel > 0) {
+    updated = addDiesel(updated, bonusDiesel, now);
+  }
   return {
-    progress: {
-      ...settled,
-      coins: settled.coins + bonusCoins,
-      claimedMilestones: nextMilestones,
-    },
+    progress: updated,
     notices,
   };
 }

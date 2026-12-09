@@ -137,7 +137,7 @@ export function AdminAuthGate({
           <span className={`adm-env-pill env-${envKind}`}>{envKind.toUpperCase()}</span>
           <h1>{APP_NAME} Admin Console</h1>
           <p className="adm-muted">
-            Private operations console for photos, Daily Puzzles, Pop Cans prizes, and local sponsors.
+            Private operations console for photos, Weekly Puzzles, Pop Cans prizes, and local sponsors.
           </p>
         </div>
 

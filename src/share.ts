@@ -20,7 +20,7 @@ export interface SharePayload {
   text: string;
   url?: string;
   dialogTitle?: string;
-  surface?: 'postcard' | 'daily_result' | 'neighbor_invite' | 'roadside';
+  surface?: 'postcard' | 'daily_result' | 'neighbor_invite' | 'roadside' | 'photo_approved' | 'photo_featured';
 }
 
 export function shareLinkWithInvite(inviteCode?: string | null): string {
@@ -55,8 +55,27 @@ export function buildNeighborSnapshotShareText(opts: {
   return `Spotted a great hometown postcard from ${place || 'the Midwest'} — "${opts.title}" in ${APP_NAME}! 📸🌾`;
 }
 
+export function buildNeighborFeaturedShareText(opts: {
+  title?: string;
+  county?: string;
+  inviteCode?: string | null;
+}): string {
+  const link = shareLinkWithInvite(opts.inviteCode);
+  return `My Iowa photo is this week's Featured Neighbor Puzzle in ${APP_NAME}! Play it this week: ${link}`;
+}
+
+export function buildNeighborApprovedShareText(opts: {
+  title?: string;
+  county?: string;
+  inviteCode?: string | null;
+}): string {
+  const cleanCounty = opts.county?.trim() || 'Iowa';
+  const link = shareLinkWithInvite(opts.inviteCode);
+  return `My ${cleanCounty} photo is live in the Neighbors' Postcards album in ${APP_NAME}! Check it out: ${link}`;
+}
+
 /**
- * Wordle-style spoiler-free Daily Puzzle share card.
+ * Wordle-style spoiler-free Weekly Puzzle share card.
  * Intentionally omits the puzzle's landmark name so friends in group chats don't get spoiled.
  */
 export function buildDailyResultShareText(opts: {
@@ -67,14 +86,14 @@ export function buildDailyResultShareText(opts: {
   inviteCode?: string | null;
 }): string {
   const header = opts.dateLabel
-    ? `${APP_NAME} • Daily Puzzle (${opts.dateLabel})`
-    : `${APP_NAME} • Daily Puzzle`;
+    ? `${APP_NAME} • Weekly Puzzle (${opts.dateLabel})`
+    : `${APP_NAME} • Weekly Puzzle`;
   const starBadge = opts.stars === 3 ? '★★★' : '★★☆';
   const clearLabel = opts.stars === 3 && !opts.usedBooster ? '3★ Clean Clear' : `${opts.stars}★ Clear`;
   const streakCount = Math.max(1, Math.floor(opts.streak));
-  const streakPart = `🔥 ${streakCount}-Day Streak`;
+  const streakPart = `🔥 ${streakCount}-Week Streak`;
   const inviteLine = opts.inviteCode?.trim() ? `\nNeighbor Code: ${opts.inviteCode.trim()} (+75 Coins)` : '';
-  return `${header}\n🚜 ${starBadge} ${clearLabel} | ${streakPart}${inviteLine}\nPlay today's puzzle: ${shareLinkWithInvite(opts.inviteCode)}`;
+  return `${header}\n🚜 ${starBadge} ${clearLabel} | ${streakPart}${inviteLine}\nPlay this week's puzzle: ${shareLinkWithInvite(opts.inviteCode)}`;
 }
 
 export function buildNeighborInviteShareText(inviteCode: string): string {

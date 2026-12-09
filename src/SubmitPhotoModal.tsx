@@ -13,8 +13,13 @@ import { submissionService, type PhotoSubmission } from './submissions';
 import type { ArtFile } from './levels';
 import { APP_NAME, DEFAULT_STATE_CODE, MIDWEST_STATES } from './brand';
 import { trackPhotoSubmitted } from './analytics';
-import { formatDay } from './featured';
-import { PHOTO_APPROVED_COINS, PHOTO_FEATURED_BONUS_COINS, todayDateKey } from './progress';
+import { formatWeekRange } from './featured';
+import {
+  PHOTO_APPROVED_COINS,
+  PHOTO_APPROVED_DIESEL,
+  PHOTO_FEATURED_BONUS_COINS,
+  todayDateKey,
+} from './progress';
 
 export const IOWA_COUNTIES = (iowaMap as { counties: { name: string }[] }).counties
   .map((county) => county.name)
@@ -256,11 +261,21 @@ export function SubmitPhotoModal({
                 <Camera size={18} /> Take a Photo
               </button>
             </div>
+            <div className="submit-reward-tiers" aria-label="Photo submission rewards">
+              <div className="submit-reward-tier">
+                <span className="submit-reward-tier-label">Approved for the Iowa Neighbors Album</span>
+                <strong>+{PHOTO_APPROVED_COINS} Coins + {PHOTO_APPROVED_DIESEL} Sweet Corn</strong>
+              </div>
+              <div className="submit-reward-tier is-spotlight">
+                <span className="submit-reward-tier-label">Picked as the Weekly Neighbor Puzzle</span>
+                <strong>+{PHOTO_FEATURED_BONUS_COINS} Coins</strong>
+              </div>
+            </div>
             <p className="submit-reward">
               <span className="coin-dot" />{' '}
               {rewardCoins > 0
-                ? `+${rewardCoins} coins thank-you today · +${PHOTO_APPROVED_COINS} coins when approved!`
-                : `Today's thank-you is collected · Approved photos earn +${PHOTO_APPROVED_COINS} coins!`}
+                ? `+${rewardCoins} coins instant thank-you today!`
+                : `Today's instant thank-you is collected — approvals & Weekly Spotlights still earn full rewards!`}
             </p>
             {error && <p className="submit-error">{error}</p>}
             {sent.length > 0 && (
@@ -279,7 +294,7 @@ export function SubmitPhotoModal({
                     {item.featuredOn ? (
                       <span className="submit-status status-featured">
                         <Star size={12} fill="currentColor" />
-                        {item.featuredOn <= todayDateKey() ? 'Featured' : 'Coming'} {formatDay(item.featuredOn)}!
+                        {item.featuredOn <= todayDateKey() ? 'Featured' : 'Coming'} {formatWeekRange(item.featuredOn, { withPrefix: false })}!
                       </span>
                     ) : item.galleryPublished ? (
                       <span className="submit-status status-gallery">
@@ -438,6 +453,16 @@ export function SubmitPhotoModal({
                 puzzle art, credited as <b>{credit.trim() || 'your credit name'}</b>.
               </span>
             </label>
+            <div className="submit-reward-tiers" aria-label="Photo submission rewards">
+              <div className="submit-reward-tier">
+                <span className="submit-reward-tier-label">Approved for the Iowa Neighbors Album</span>
+                <strong>+{PHOTO_APPROVED_COINS} Coins + {PHOTO_APPROVED_DIESEL} Sweet Corn</strong>
+              </div>
+              <div className="submit-reward-tier is-spotlight">
+                <span className="submit-reward-tier-label">Picked as the Weekly Neighbor Puzzle</span>
+                <strong>+{PHOTO_FEATURED_BONUS_COINS} Coins</strong>
+              </div>
+            </div>
             {error && <p className="submit-error">{error}</p>}
             <div className="sheet-actions">
               <button type="submit" className="chunky chunky-green" disabled={!canSend}>
@@ -446,8 +471,7 @@ export function SubmitPhotoModal({
             </div>
             <p className="submit-fine">
               Location metadata (EXIF/GPS) is stripped automatically on your phone before sending. Every photo is
-              reviewed before appearing in the Neighbor Gallery (+{PHOTO_APPROVED_COINS} coins when approved, +
-              {PHOTO_FEATURED_BONUS_COINS} bonus coins if featured!).
+              reviewed before appearing in the Iowa Neighbors Album.
             </p>
           </form>
         )}
@@ -459,8 +483,9 @@ export function SubmitPhotoModal({
             </span>
             <h3>Postcard sent!</h3>
             <p>
-              Thanks, neighbor! Once reviewed, your photo can appear in the <b>Neighbor Gallery</b> on Home &amp;
-              between levels (+{PHOTO_APPROVED_COINS} coins) and help inspire future hand-crafted puzzle pieces!
+              Thanks, neighbor! Once reviewed, your photo can appear in the <b>Iowa Neighbors Album</b> (+
+              {PHOTO_APPROVED_COINS} Coins + {PHOTO_APPROVED_DIESEL} Sweet Corn) or be picked as the{' '}
+              <b>Weekly Neighbor Puzzle</b> (+{PHOTO_FEATURED_BONUS_COINS} Coins)!
             </p>
             {paid > 0 && (
               <p className="coin-reward">

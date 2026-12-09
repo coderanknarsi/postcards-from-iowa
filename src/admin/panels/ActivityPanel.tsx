@@ -4,7 +4,7 @@ import { listAdminAuditLog, type AdminAuditEntry } from '../services/adminAudit'
 
 const TARGET_FILTERS = [
   { value: 'all', label: 'All Actions' },
-  { value: 'featured_puzzle', label: 'Daily Puzzles' },
+  { value: 'featured_puzzle', label: 'Weekly Puzzles' },
   { value: 'submission', label: 'Photo Submissions' },
   { value: 'prize', label: 'Prizes' },
   { value: 'prize_award', label: 'Winner Awards' },

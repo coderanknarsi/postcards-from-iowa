@@ -158,7 +158,7 @@ export function OffersPanel({ onToast }: { onToast: (msg: string) => void }) {
             <span>Server-Enforced Gameplay Unlock Rule</span>
             <select value={ofRule} onChange={(e) => setOfRule(e.target.value as OfferUnlockRule)}>
               <option value="any_play">Clear any puzzle</option>
-              <option value="daily_complete">Complete any Daily Puzzle</option>
+              <option value="daily_complete">Complete any Weekly Puzzle</option>
               <option value="county_complete">Complete an Iowa County</option>
               <option value="sponsored_puzzle">Play Featured / Sponsored Puzzle</option>
             </select>

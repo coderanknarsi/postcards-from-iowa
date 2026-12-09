@@ -15,7 +15,6 @@ import {
 } from './game';
 import { sfx } from './sfx';
 
-export type Sprite = 'bee' | 'goldfinch' | 'tractor';
 
 /* ---------- color helpers ---------- */
 
@@ -27,6 +26,12 @@ function hexToRgba(hex: string, alpha: number): string {
   const g = (value >> 8) & 255;
   const b = value & 255;
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+/** Adds alpha to a `#rrggbb` or `rgb(r, g, b)` color (Shades entries use the `rgb()` form). */
+function colorWithAlpha(color: string, alpha: number): string {
+  const m = /^rgb\(\s*(\d+),\s*(\d+),\s*(\d+)\s*\)$/.exec(color);
+  return m ? `rgba(${m[1]}, ${m[2]}, ${m[3]}, ${alpha})` : hexToRgba(color, alpha);
 }
 
 function mixHex(hex: string, target: number, amount: number): string {
@@ -51,6 +56,7 @@ export interface BeeColorProfile {
   hex: string;
   shades: Shades;
   luminance: number;
+  saturation: number;
   isVeryLight: boolean;
   isVeryDark: boolean;
   outlineColor: string;
@@ -88,6 +94,7 @@ function getBeeColorProfile(hex: string): BeeColorProfile {
   const g = Number.isFinite(rgb) ? (rgb >> 8) & 255 : 212;
   const b = Number.isFinite(rgb) ? rgb & 255 : 59;
   const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  const saturation = (Math.max(r, g, b) - Math.min(r, g, b)) / 255;
   const s = shades(hex);
 
   const isVeryLight = luminance > 0.77;
@@ -99,6 +106,7 @@ function getBeeColorProfile(hex: string): BeeColorProfile {
       hex,
       shades: s,
       luminance,
+      saturation,
       isVeryLight,
       isVeryDark,
       outlineColor: '#1c0f08',
@@ -113,6 +121,7 @@ function getBeeColorProfile(hex: string): BeeColorProfile {
       hex,
       shades: s,
       luminance,
+      saturation,
       isVeryLight,
       isVeryDark,
       outlineColor: '#140a05',
@@ -126,6 +135,7 @@ function getBeeColorProfile(hex: string): BeeColorProfile {
       hex,
       shades: s,
       luminance,
+      saturation,
       isVeryLight,
       isVeryDark,
       outlineColor: '#1c0f08',
@@ -328,13 +338,14 @@ function drawBackdrop(layer: HTMLCanvasElement, size: number, dpr = SCALE) {
   ctx.save();
   rr(ctx, GRID_LEFT, GRID_TOP, GRID_PX, GRID_PX, 5);
   ctx.clip();
+  // Warm cream tabletop the chiclet tiles sit on (their soft drop shadows read against it).
   const wellGrad = ctx.createLinearGradient(0, GRID_TOP, 0, GRID_TOP + GRID_PX);
-  wellGrad.addColorStop(0, '#7c83a3');
-  wellGrad.addColorStop(1, '#848baa');
+  wellGrad.addColorStop(0, '#f3e3c3');
+  wellGrad.addColorStop(1, '#e6cfa6');
   ctx.fillStyle = wellGrad;
   ctx.fillRect(GRID_LEFT, GRID_TOP, GRID_PX, GRID_PX);
 
-  ctx.strokeStyle = 'rgba(44, 49, 74, 0.12)';
+  ctx.strokeStyle = 'rgba(146, 98, 44, 0.12)';
   ctx.lineWidth = 0.6;
   for (let i = 1; i < size; i += 1) {
     const gx = GRID_LEFT + i * cell;
@@ -348,16 +359,21 @@ function drawBackdrop(layer: HTMLCanvasElement, size: number, dpr = SCALE) {
   }
 
   const inner = ctx.createLinearGradient(0, GRID_TOP, 0, GRID_TOP + 8);
-  inner.addColorStop(0, 'rgba(30, 34, 58, .22)');
-  inner.addColorStop(1, 'rgba(30, 34, 58, 0)');
+  inner.addColorStop(0, 'rgba(96, 56, 18, .22)');
+  inner.addColorStop(1, 'rgba(96, 56, 18, 0)');
   ctx.fillStyle = inner;
   ctx.fillRect(GRID_LEFT, GRID_TOP, GRID_PX, 8);
   ctx.restore();
 }
 
+function chicletRadius(w: number, h: number): number {
+  return Math.max(1.2, Math.min(Math.min(w, h) * 0.27, 7));
+}
+
 /**
- * Draws a tactile, chiseled 3D toy cube in `color`:
- * deep extruded vertical front wall, 4-sided beveled top face, inner cushion sheen, and crisp front ridge highlight.
+ * Glossy 2.5D toy "chiclet" block in `color`:
+ * rounded top face with a rich saturated midtone, a darker 2–3px base lip for physical thickness,
+ * a subtle inner bevel, and a crisp top-left specular highlight.
  */
 function drawBlockTileAt(
   ctx: CanvasRenderingContext2D,
@@ -368,83 +384,128 @@ function drawBlockTileAt(
   color: Shades,
 ) {
   const minDim = Math.min(w, h);
-  const radius = Math.max(1.5, minDim * 0.21);
-  const depth = Math.max(1.9, h * 0.265);
-  const topH = Math.max(2.1, h - depth);
-  const bevel = Math.max(0.68, minDim * 0.102);
+  const radius = chicletRadius(w, h);
+  const lip = Math.max(0.9, Math.min(3, h * 0.17));
+  const topH = Math.max(1.5, h - lip);
+  const bevel = Math.max(0.45, Math.min(1.6, minDim * 0.075));
 
   ctx.save();
 
-  // 1. Deep extruded 3D front vertical wall with subtle cylinder-corner shading.
-  const wallGrad = ctx.createLinearGradient(0, y + topH - 1, 0, y + h);
-  wallGrad.addColorStop(0, color.midDark);
-  wallGrad.addColorStop(0.55, color.dark);
-  wallGrad.addColorStop(1, color.ink);
-  ctx.fillStyle = wallGrad;
+  // 1. Darker base lip (the block's thickness) peeking out under the top face.
+  const lipGrad = ctx.createLinearGradient(0, y + topH * 0.5, 0, y + h);
+  lipGrad.addColorStop(0, color.dark);
+  lipGrad.addColorStop(1, color.ink);
+  ctx.fillStyle = lipGrad;
   rr(ctx, x, y, w, h, radius);
   ctx.fill();
 
-  ctx.save();
-  rr(ctx, x, y, w, h, radius);
-  ctx.clip();
-  const sideShade = ctx.createLinearGradient(x, 0, x + w, 0);
-  sideShade.addColorStop(0, 'rgba(0, 0, 0, 0.2)');
-  sideShade.addColorStop(0.18, 'rgba(255, 255, 255, 0.05)');
-  sideShade.addColorStop(0.82, 'rgba(0, 0, 0, 0)');
-  sideShade.addColorStop(1, 'rgba(0, 0, 0, 0.24)');
-  ctx.fillStyle = sideShade;
-  ctx.fillRect(x, y + topH * 0.5, w, h - topH * 0.5);
-  ctx.restore();
+  // 2. Rounded top face: bright upper-left, saturated midtone, shaded lower-right.
+  const faceGrad = ctx.createLinearGradient(x, y, x + w * 0.85, y + topH);
+  faceGrad.addColorStop(0, color.rimLight);
+  faceGrad.addColorStop(0.3, color.base);
+  faceGrad.addColorStop(0.72, color.base);
+  faceGrad.addColorStop(1, color.midDark);
+  ctx.fillStyle = faceGrad;
+  rr(ctx, x, y, w, topH, radius);
+  ctx.fill();
 
-  // 2. Chiseled 4-sided outer bevel rim on the elevated top face (lit from top-left).
+  // 3. Subtle inner bevel: lit top-left rim, shaded bottom-right rim.
   const bevelGrad = ctx.createLinearGradient(x, y, x + w, y + topH);
-  bevelGrad.addColorStop(0, color.light);
-  bevelGrad.addColorStop(0.45, color.rimLight);
-  bevelGrad.addColorStop(1, color.midDark);
-  ctx.fillStyle = bevelGrad;
-  rr(ctx, x, y, w, topH, radius);
-  ctx.fill();
-
-  // 3. Saturated inner cube plateau + soft upper-left toy-plastic cushion sheen.
-  const innerW = Math.max(1, w - bevel * 2);
-  const innerH = Math.max(1, topH - bevel * 1.85);
-  const innerR = Math.max(0.9, radius - bevel * 0.72);
-  const ix = x + bevel;
-  const iy = y + bevel * 0.82;
-
-  ctx.fillStyle = color.base;
-  rr(ctx, ix, iy, innerW, innerH, innerR);
-  ctx.fill();
-
-  ctx.save();
-  rr(ctx, ix, iy, innerW, innerH, innerR);
-  ctx.clip();
-  const gloss = ctx.createLinearGradient(ix, iy, ix + innerW * 0.75, iy + innerH);
-  gloss.addColorStop(0, 'rgba(255, 255, 255, 0.36)');
-  gloss.addColorStop(0.38, 'rgba(255, 255, 255, 0.08)');
-  gloss.addColorStop(1, 'rgba(0, 0, 0, 0.08)');
-  ctx.fillStyle = gloss;
-  ctx.fillRect(ix, iy, innerW, innerH);
-  ctx.restore();
-
-  // 4. Crisp specular ridge along the front edge where top face meets vertical front wall.
-  ctx.save();
-  rr(ctx, x, y, w, topH, radius);
-  ctx.clip();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.36)';
-  ctx.lineWidth = Math.max(0.55, minDim * 0.048);
-  ctx.beginPath();
-  ctx.moveTo(x + radius * 0.65, y + topH - 0.35);
-  ctx.lineTo(x + w - radius * 0.65, y + topH - 0.35);
+  bevelGrad.addColorStop(0, 'rgba(255, 255, 255, 0.62)');
+  bevelGrad.addColorStop(0.45, 'rgba(255, 255, 255, 0.08)');
+  bevelGrad.addColorStop(0.6, 'rgba(0, 0, 0, 0.02)');
+  bevelGrad.addColorStop(1, 'rgba(0, 0, 0, 0.22)');
+  ctx.strokeStyle = bevelGrad;
+  ctx.lineWidth = bevel;
+  rr(ctx, x + bevel * 0.5, y + bevel * 0.5, w - bevel, topH - bevel, Math.max(0.6, radius - bevel * 0.5));
   ctx.stroke();
-  ctx.restore();
 
-  // 5. Crisp outer contour so adjacent cubes of the same color pop individually.
-  ctx.strokeStyle = 'rgba(16, 20, 36, 0.34)';
-  ctx.lineWidth = Math.max(0.44, minDim * 0.042);
+  // 4. Crisp glossy top-left highlight + tiny specular sparkle.
+  if (minDim >= 4) {
+    const hx = x + w * 0.16;
+    const hy = y + topH * 0.12;
+    const hw = w * 0.5;
+    const hh = Math.max(0.8, topH * 0.22);
+    const sheen = ctx.createLinearGradient(0, hy, 0, hy + hh);
+    sheen.addColorStop(0, 'rgba(255, 255, 255, 0.78)');
+    sheen.addColorStop(1, 'rgba(255, 255, 255, 0.08)');
+    ctx.fillStyle = sheen;
+    rr(ctx, hx, hy, hw, hh, hh * 0.5);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.beginPath();
+    ctx.arc(x + w * 0.76, y + topH * 0.24, Math.max(0.35, minDim * 0.055), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 5. Crisp outer contour so adjacent blocks of the same color pop individually.
+  ctx.strokeStyle = 'rgba(40, 22, 8, 0.38)';
+  ctx.lineWidth = Math.max(0.4, minDim * 0.04);
   rr(ctx, x + 0.18, y + 0.18, w - 0.36, h - 0.36, radius);
   ctx.stroke();
   ctx.restore();
+}
+
+/** Pre-rendered chiclets keyed by color + size + DPR so tile-layer rebuilds and carried blocks are a single blit. */
+const chicletCache = new Map<string, HTMLCanvasElement>();
+const CHICLET_PAD = 1;
+function getChicletSprite(color: Shades, w: number, h: number, dpr: number): HTMLCanvasElement {
+  const key = `${color.base}|${w.toFixed(2)}|${h.toFixed(2)}|${dpr}`;
+  let sprite = chicletCache.get(key);
+  if (!sprite) {
+    if (chicletCache.size > 600) chicletCache.clear();
+    sprite = document.createElement('canvas');
+    sprite.width = Math.ceil((w + CHICLET_PAD * 2) * dpr);
+    sprite.height = Math.ceil((h + CHICLET_PAD * 2) * dpr);
+    const sctx = sprite.getContext('2d')!;
+    sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawBlockTileAt(sctx, CHICLET_PAD, CHICLET_PAD, w, h, color);
+    chicletCache.set(key, sprite);
+  }
+  return sprite;
+}
+
+function drawChicletCached(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  color: Shades,
+  dpr: number,
+) {
+  const sprite = getChicletSprite(color, w, h, dpr);
+  ctx.drawImage(sprite, x - CHICLET_PAD, y - CHICLET_PAD, sprite.width / dpr, sprite.height / dpr);
+}
+
+/** Soft tabletop drop shadow (offset down-right) under a set of rounded rects, built from a few feathered passes. */
+function fillSoftShadow(
+  ctx: CanvasRenderingContext2D,
+  rects: Array<{ x: number; y: number; w: number; h: number; r: number }>,
+  offsetX: number,
+  offsetY: number,
+  spread: number,
+) {
+  if (rects.length === 0) return;
+  const passes: Array<[number, number]> = [
+    [spread, 0.09],
+    [spread * 0.55, 0.12],
+    [0, 0.2],
+  ];
+  for (const [grow, alpha] of passes) {
+    ctx.fillStyle = `rgba(92, 52, 18, ${alpha})`;
+    ctx.beginPath();
+    for (const rect of rects) {
+      ctx.roundRect(
+        rect.x + offsetX - grow,
+        rect.y + offsetY - grow,
+        rect.w + grow * 2,
+        rect.h + grow * 2,
+        rect.r + grow,
+      );
+    }
+    ctx.fill();
+  }
 }
 
 function drawTileLayer(
@@ -459,27 +520,25 @@ function drawTileLayer(
   const cell = GRID_PX / size;
   const gap = Math.max(0.42, cell * 0.048);
   const face = cell - gap * 2;
-  const shadowOffsetY = Math.min(2.05, cell * 0.145);
-  const shadowOffsetX = Math.min(0.55, cell * 0.042);
+  const radius = chicletRadius(face, face);
   syncCanvasDpr(layer, dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
 
-  // Grounded 3D cube contact shadow cast onto the board well.
-  ctx.fillStyle = 'rgba(14, 18, 36, 0.38)';
+  // Soft grounded tabletop shadow cast down-right onto the warm cream board.
+  const shadowRects: Array<{ x: number; y: number; w: number; h: number; r: number }> = [];
   board.forEach((row, r) =>
     row.forEach((tile, c) => {
       if (tile.state === 'EMPTY') return;
-      rr(
-        ctx,
-        GRID_LEFT + c * cell + gap + shadowOffsetX,
-        GRID_TOP + r * cell + gap + shadowOffsetY,
-        face,
-        face,
-        Math.max(1.5, face * 0.21),
-      );
-      ctx.fill();
+      shadowRects.push({ x: GRID_LEFT + c * cell + gap, y: GRID_TOP + r * cell + gap, w: face, h: face, r: radius });
     }),
+  );
+  fillSoftShadow(
+    ctx,
+    shadowRects,
+    Math.min(1.1, cell * 0.06),
+    Math.min(2.2, cell * 0.12),
+    Math.min(1.8, cell * 0.1),
   );
   const hiddenShade = shades('#c29560');
   const waxShade = shades('#ad6b30');
@@ -489,7 +548,7 @@ function drawTileLayer(
       const x = GRID_LEFT + c * cell + gap;
       const y = GRID_TOP + r * cell + gap;
       if (tile.isSealed) {
-        drawBlockTileAt(ctx, x, y, face, face, waxShade);
+        drawChicletCached(ctx, x, y, face, face, waxShade, dpr);
         ctx.strokeStyle = '#ffe5a0';
         ctx.lineWidth = Math.max(0.7, face * 0.11);
         ctx.beginPath();
@@ -501,7 +560,7 @@ function drawTileLayer(
         return;
       }
       if (tile.isHidden) {
-        drawBlockTileAt(ctx, x, y, face, face, hiddenShade);
+        drawChicletCached(ctx, x, y, face, face, hiddenShade, dpr);
         ctx.save();
         ctx.font = `800 ${Math.max(6.2, face * 0.6)}px system-ui, sans-serif`;
         ctx.textAlign = 'center';
@@ -514,7 +573,7 @@ function drawTileLayer(
         ctx.restore();
         return;
       }
-      drawBlockTileAt(ctx, x, y, face, face, shades(palette[tile.colorId]));
+      drawChicletCached(ctx, x, y, face, face, shades(palette[tile.colorId]), dpr);
       if (tile.pollen) {
         const cx = x + face * 0.5;
         const cy = y + face * 0.48;
@@ -559,12 +618,15 @@ interface HiveAnchor {
   scale: number;
 }
 
+/** Height (unscaled, above the base) of the picnic basket's open-top rim. */
+const BASKET_OPENING_Y = 30;
+
 function computeHiveAnchors(homes: Array<{ x: number; y: number }>, size: number): HiveAnchor[] {
   const hiveScale = homes.length > 1 ? 0.86 : 1.12;
-  // The hive sits in its own strip under the board card (the canvas is taller than the card for this).
+  // The basket sits in its own strip under the board card (the canvas is taller than the card for this).
   const baseY = 466;
-  // Dark arched entrance slot sits 11.5 * scale above the stand base.
-  const entranceY = baseY - 11.5 * hiveScale;
+  // Raccoons climb in and out through the basket's open top (center of the rim ellipse).
+  const entranceY = baseY - BASKET_OPENING_Y * hiveScale;
   if (homes.length === 1) {
     return [
       {
@@ -610,204 +672,251 @@ function resolveHiveForCollector(collector: Collector, anchors: HiveAnchor[]): H
 }
 
 /**
- * Cozy wooden Prairie Beehive matching `HomeView.tsx`:
- * - Warm copper/cedar gable roof with sunlit ridge trim & golden hexagonal honeycomb emblem
- * - Two stacked cream/butter-yellow painted wooden supers with recessed amber hand-grip bars
- * - Sturdy cedar hive stand, beveled landing board porch, and dark arched entrance slot
- * - Subtle golden entrance glow + springy bounce pulse whenever a bee launches or drops off a cube
+ * Glossy 2.5D woven picnic basket home base under the board:
+ * - Soft tabletop drop shadow, shaded wicker body with a top-left specular sheen and rolled glossy rim
+ * - Red gingham cloth lining the open top, arched handle, leather straps with brass buckles
+ * - Drawn in two layers ('back' before the raccoons, 'front' after) so raccoons visibly climb in and out
+ * - Squash-and-stretch bounce whenever a raccoon drops off its tile
  */
-function drawBeehive(
+function drawPicnicBasket(
   ctx: CanvasRenderingContext2D,
   anchor: HiveAnchor,
   bouncePhase: number,
-  glowIntensity: number,
-  accentHex: string,
+  layer: 'back' | 'front',
 ) {
   const { x, baseY, scale } = anchor;
-  // Springy damped bounce anchored cleanly at the hive stand base
-  const bounceWave = bouncePhase > 0 ? Math.sin(bouncePhase * Math.PI) : 0;
-  const sx = scale * (1 + bounceWave * 0.052);
-  const sy = scale * (1 - bounceWave * 0.036);
-  const hopY = -bounceWave * 1.8 * scale;
+  const t = 1 - Math.max(0, Math.min(1, bouncePhase));
+  // Squash first, then a smaller springy stretch, decaying to rest.
+  const wave = bouncePhase > 0 ? Math.sin(t * Math.PI * 2) * bouncePhase : 0;
+  const sx = scale * (1 + wave * 0.09);
+  const sy = scale * (1 - wave * 0.09);
+  const hopY = wave < 0 ? wave * 2.4 * scale : 0;
+  const tau = Math.PI * 2;
+  const rimY = -BASKET_OPENING_Y;
 
   ctx.save();
-  // Grounded pasture shadow stays anchored under the hive stand
-  ctx.fillStyle = 'rgba(68, 34, 8, 0.28)';
-  ctx.beginPath();
-  ctx.ellipse(x, baseY + 2, 33 * scale, 5.8 * scale, 0, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  if (layer === 'back') {
+    // Soft grounded tabletop shadow, offset down-right, stays put while the basket bounces.
+    ctx.save();
+    ctx.translate(x + 4 * scale, baseY + 1.5);
+    ctx.scale(1, 0.2);
+    const shadow = ctx.createRadialGradient(0, 0, 0, 0, 0, 36 * scale);
+    shadow.addColorStop(0, 'rgba(92, 52, 18, 0.42)');
+    shadow.addColorStop(0.6, 'rgba(92, 52, 18, 0.2)');
+    shadow.addColorStop(1, 'rgba(92, 52, 18, 0)');
+    ctx.fillStyle = shadow;
+    ctx.beginPath();
+    ctx.arc(0, 0, 36 * scale, 0, tau);
+    ctx.fill();
+    ctx.restore();
+  }
 
   ctx.translate(x, baseY + hopY);
   ctx.scale(sx, sy);
 
-  // Soft warm ambient halo behind hive when active
-  if (glowIntensity > 0.02) {
-    const aura = ctx.createRadialGradient(0, -20, 3, 0, -20, 34);
-    aura.addColorStop(0, `rgba(253, 224, 71, ${(0.34 * glowIntensity).toFixed(3)})`);
-    aura.addColorStop(0.6, hexToRgba(accentHex, 0.16 * glowIntensity));
-    aura.addColorStop(1, 'rgba(253, 224, 71, 0)');
-    ctx.fillStyle = aura;
+  if (layer === 'back') {
+    // Pasture grass tufts flanking the basket
+    ctx.strokeStyle = '#4d9b2a';
+    ctx.lineWidth = 1.9;
+    for (const [gx, tipX, tipY] of [
+      [-25, -31, -8],
+      [-22, -25, -11],
+      [22, 25, -11],
+      [25, 31, -8],
+    ] as const) {
+      ctx.beginPath();
+      ctx.moveTo(gx, 0);
+      ctx.quadraticCurveTo((gx + tipX) * 0.5, tipY * 0.6, tipX, tipY);
+      ctx.stroke();
+    }
+
+    // Back half of the rolled rim + shadowy interior opening (raccoons emerge from / duck into here)
+    ctx.fillStyle = '#b8743a';
     ctx.beginPath();
-    ctx.arc(0, -20, 34, 0, Math.PI * 2);
+    ctx.ellipse(0, rimY, 27, 7.5, 0, 0, tau);
     ctx.fill();
-  }
-
-  // Little pasture grass tufts flanking the wooden stand
-  ctx.strokeStyle = '#4d9b2a';
-  ctx.lineWidth = 1.9;
-  ctx.lineCap = 'round';
-  for (const [gx, tipX, tipY] of [
-    [-25, -29, -8],
-    [-22, -23, -10],
-    [22, 23, -10],
-    [25, 29, -8],
-  ] as const) {
+    const interior = ctx.createRadialGradient(0, rimY + 1.5, 1, 0, rimY + 1, 24);
+    interior.addColorStop(0, '#3a1f0b');
+    interior.addColorStop(1, '#180b05');
+    ctx.fillStyle = interior;
     ctx.beginPath();
-    ctx.moveTo(gx, 0);
-    ctx.quadraticCurveTo((gx + tipX) * 0.5, tipY * 0.6, tipX, tipY);
+    ctx.ellipse(0, rimY + 0.8, 23.8, 5.8, 0, 0, tau);
+    ctx.fill();
+
+    // Back arc of the glossy rolled rim
+    ctx.beginPath();
+    ctx.ellipse(0, rimY, 25.5, 6.6, 0, Math.PI, 0);
+    ctx.strokeStyle = '#7a431b';
+    ctx.lineWidth = 4.2;
     ctx.stroke();
+    ctx.strokeStyle = '#d99a52';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    ctx.restore();
+    return;
   }
 
-  // Sturdy dark-cedar wooden hive stand & legs
-  ctx.fillStyle = '#5c3415';
-  rr(ctx, -19, -4, 6.5, 5.5, 1.6);
+  // ---- front layer (drawn over emerging/ducking raccoons so none walk on top of the lid or handle) ----
+  // Overhanging red gingham cloth lining + arched handle framing the dark entrance archway
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(-24, rimY - 0.5);
+  ctx.quadraticCurveTo(-18.5, rimY - 10.5, -9, rimY - 8);
+  ctx.quadraticCurveTo(0, rimY - 11.5, 9, rimY - 8.2);
+  ctx.quadraticCurveTo(18.5, rimY - 10.5, 24, rimY - 0.5);
+  ctx.quadraticCurveTo(13, rimY - 5.2, 0, rimY - 5.8);
+  ctx.quadraticCurveTo(-13, rimY - 5.2, -24, rimY - 0.5);
+  ctx.closePath();
+  ctx.fillStyle = '#fff7ed';
   ctx.fill();
-  rr(ctx, 12.5, -4, 6.5, 5.5, 1.6);
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = 'rgba(220, 38, 38, 0.58)';
+  for (let gx = -26; gx < 26; gx += 5) ctx.fillRect(gx, rimY - 13, 2.5, 15);
+  for (let gy = rimY - 13; gy < rimY + 1; gy += 5) ctx.fillRect(-26, gy, 52, 2.5);
+  const clothShade = ctx.createLinearGradient(0, rimY - 12, 0, rimY);
+  clothShade.addColorStop(0, 'rgba(255, 255, 255, 0.35)');
+  clothShade.addColorStop(1, 'rgba(60, 20, 8, 0.28)');
+  ctx.fillStyle = clothShade;
+  ctx.fillRect(-26, rimY - 13, 52, 15);
+  ctx.restore();
+  ctx.strokeStyle = '#7f1d1d';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
+
+  // Arched glossy wicker handle framing the entrance archway
+  ctx.beginPath();
+  ctx.moveTo(-20, rimY);
+  ctx.bezierCurveTo(-20, rimY - 15.5, 20, rimY - 15.5, 20, rimY);
+  ctx.strokeStyle = '#5c3415';
+  ctx.lineWidth = 4.6;
+  ctx.stroke();
+  ctx.strokeStyle = '#cf914b';
+  ctx.lineWidth = 2.6;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-18.5, rimY - 1);
+  ctx.bezierCurveTo(-18.5, rimY - 13.8, 4, rimY - 14.8, 10.5, rimY - 11.8);
+  ctx.strokeStyle = 'rgba(255, 238, 204, 0.8)';
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
+
+  const bodyPath = () => {
+    ctx.beginPath();
+    ctx.moveTo(-27, rimY);
+    ctx.ellipse(0, rimY, 27, 7.5, 0, Math.PI, 0, true);
+    ctx.lineTo(23, -3.5);
+    ctx.quadraticCurveTo(22.5, 0, 19.5, 0);
+    ctx.lineTo(-19.5, 0);
+    ctx.quadraticCurveTo(-22.5, 0, -23, -3.5);
+    ctx.closePath();
+  };
+  const wicker = ctx.createLinearGradient(0, rimY, 0, 0);
+  wicker.addColorStop(0, '#f2c27a');
+  wicker.addColorStop(0.55, '#d39247');
+  wicker.addColorStop(1, '#985722');
+  bodyPath();
+  ctx.fillStyle = wicker;
   ctx.fill();
 
-  ctx.fillStyle = '#7c4a1d';
-  ctx.strokeStyle = '#451a03';
+  ctx.save();
+  bodyPath();
+  ctx.clip();
+  // Interlaced weave following the curve of the rim
+  let row = 0;
+  for (let wy = rimY + 3; wy < 2; wy += 4.4) {
+    const offset = row % 2 === 0 ? 0 : 3.2;
+    for (let wx = -29 + offset; wx < 29; wx += 6.4) {
+      const curve = Math.sqrt(Math.max(0, 1 - ((wx + 3) / 28) ** 2)) * 5.5 * (1 - (wy - rimY) / 36);
+      ctx.fillStyle = 'rgba(255, 236, 200, 0.42)';
+      rr(ctx, wx + 0.5, wy + curve + 0.7, 4.6, 2.3, 1.15);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(101, 56, 20, 0.45)';
+      ctx.fillRect(wx + 5.4, wy + curve - 0.4, 0.9, 4.8);
+    }
+    row += 1;
+  }
+  // Side shading (lit from the left) + darker underside for a rounded, tactile body
+  const side = ctx.createLinearGradient(-27, 0, 27, 0);
+  side.addColorStop(0, 'rgba(255, 255, 255, 0.2)');
+  side.addColorStop(0.4, 'rgba(255, 255, 255, 0)');
+  side.addColorStop(1, 'rgba(60, 28, 6, 0.34)');
+  ctx.fillStyle = side;
+  ctx.fillRect(-28, rimY - 8, 56, 42);
+  const under = ctx.createLinearGradient(0, -10, 0, 0);
+  under.addColorStop(0, 'rgba(60, 28, 6, 0)');
+  under.addColorStop(1, 'rgba(60, 28, 6, 0.3)');
+  ctx.fillStyle = under;
+  ctx.fillRect(-28, -10, 56, 10);
+  // Top-left specular sheen
+  const sheen = ctx.createRadialGradient(-12, -22, 0, -12, -22, 13);
+  sheen.addColorStop(0, 'rgba(255, 252, 240, 0.55)');
+  sheen.addColorStop(1, 'rgba(255, 252, 240, 0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(-28, rimY - 8, 56, 42);
+  ctx.restore();
+  bodyPath();
+  ctx.strokeStyle = '#5c3415';
   ctx.lineWidth = 1.6;
-  rr(ctx, -23.5, -9, 47, 6.4, 2.6);
-  ctx.fill();
   ctx.stroke();
 
-  // Bottom Brood Box (warm cream painted wood)
-  const broodGrad = ctx.createLinearGradient(0, -25.5, 0, -8.5);
-  broodGrad.addColorStop(0, '#fffdf4');
-  broodGrad.addColorStop(1, '#fef3c7');
-  ctx.fillStyle = broodGrad;
-  ctx.strokeStyle = '#92400e';
-  ctx.lineWidth = 1.85;
-  rr(ctx, -21, -25.5, 42, 17, 3.6);
-  ctx.fill();
-  ctx.stroke();
-
-  // Recessed brood-box handle bar
-  ctx.fillStyle = 'rgba(217, 119, 6, 0.52)';
-  rr(ctx, -7.5, -21.5, 15, 2.5, 1.25);
-  ctx.fill();
-
-  // Upper Honey Super (warm butter-gold wood)
-  const superGrad = ctx.createLinearGradient(0, -40, 0, -24.5);
-  superGrad.addColorStop(0, '#fef3c7');
-  superGrad.addColorStop(1, '#fde68a');
-  ctx.fillStyle = superGrad;
-  ctx.strokeStyle = '#92400e';
-  ctx.lineWidth = 1.85;
-  rr(ctx, -21, -40, 42, 15.5, 3.6);
-  ctx.fill();
-  ctx.stroke();
-
-  // Subtle horizontal shadow under the roof eave
-  ctx.fillStyle = 'rgba(120, 53, 15, 0.16)';
-  ctx.fillRect(-19.5, -39, 39, 2.4);
-
-  // Recessed honey-super handle bar
-  ctx.fillStyle = 'rgba(217, 119, 6, 0.56)';
-  rr(ctx, -7.5, -33.5, 15, 2.5, 1.25);
-  ctx.fill();
-
-  // Warm Cedar / Copper Gable Roof (matching HomeView.tsx)
-  const roofGrad = ctx.createLinearGradient(0, -56, 0, -37);
-  roofGrad.addColorStop(0, '#ea8a1a');
-  roofGrad.addColorStop(0.58, '#d97706');
-  roofGrad.addColorStop(1, '#b45309');
-  ctx.fillStyle = roofGrad;
-  ctx.strokeStyle = '#78350f';
-  ctx.lineWidth = 2.05;
-  ctx.lineJoin = 'round';
+  // Front arc of the glossy rolled rim
   ctx.beginPath();
-  ctx.moveTo(-27, -37.5);
-  ctx.lineTo(0, -56);
-  ctx.lineTo(27, -37.5);
+  ctx.ellipse(0, rimY, 25.5, 6.6, 0, Math.PI, 0, true);
+  ctx.strokeStyle = '#7a431b';
+  ctx.lineWidth = 5;
+  ctx.stroke();
+  ctx.strokeStyle = '#d99a52';
+  ctx.lineWidth = 3.1;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(0, rimY - 0.9, 25.5, 6.6, 0, Math.PI * 0.92, Math.PI * 0.45, true);
+  ctx.strokeStyle = 'rgba(255, 240, 210, 0.85)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Gingham flap hanging over the front-left of the rim
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(-21, rimY + 4);
+  ctx.quadraticCurveTo(-14, rimY + 7.8, -6.5, rimY + 7.2);
+  ctx.lineTo(-12.5, rimY + 16.5);
   ctx.closePath();
+  ctx.fillStyle = '#fff7ed';
   ctx.fill();
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = 'rgba(220, 38, 38, 0.6)';
+  for (let gx = -22; gx < -5; gx += 4.4) ctx.fillRect(gx, rimY + 3, 2.2, 15);
+  for (let gy = rimY + 3; gy < rimY + 18; gy += 4.4) ctx.fillRect(-22, gy, 17, 2.2);
+  ctx.restore();
+  ctx.strokeStyle = '#7f1d1d';
+  ctx.lineWidth = 1;
   ctx.stroke();
+  ctx.restore();
 
-  // Sunlit copper inner roof trim
-  ctx.strokeStyle = 'rgba(253, 224, 71, 0.62)';
-  ctx.lineWidth = 1.35;
-  ctx.beginPath();
-  ctx.moveTo(-21.5, -39);
-  ctx.lineTo(0, -53.2);
-  ctx.lineTo(21.5, -39);
-  ctx.stroke();
-
-  // Golden Hexagonal Honeycomb Crest on the gable
-  ctx.fillStyle = glowIntensity > 0.1 ? '#fef08a' : '#fde047';
-  ctx.strokeStyle = '#78350f';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  for (let i = 0; i < 6; i += 1) {
-    const ang = (Math.PI / 3) * i - Math.PI / 6;
-    const hx = Math.cos(ang) * 4.1;
-    const hy = -45 + Math.sin(ang) * 4.1;
-    if (i === 0) ctx.moveTo(hx, hy);
-    else ctx.lineTo(hx, hy);
-  }
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // Beveled Cedar Landing Board (alighting porch right below entrance)
-  const porchGrad = ctx.createLinearGradient(0, -10.2, 0, -6.4);
-  porchGrad.addColorStop(0, '#f59e0b');
-  porchGrad.addColorStop(1, '#b45309');
-  ctx.fillStyle = porchGrad;
-  ctx.strokeStyle = '#451a03';
-  ctx.lineWidth = 1.25;
-  rr(ctx, -13.5, -10.2, 27, 4.0, 1.8);
-  ctx.fill();
-  ctx.stroke();
-
-  // Dark Arched Entrance Slot
-  ctx.fillStyle = '#3b1504';
-  ctx.beginPath();
-  ctx.ellipse(0, -12.2, 7.6, 4.4, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Golden Entrance Glow whenever a bee launches out or returns with a cube!
-  if (glowIntensity > 0.01) {
-    const entranceGlow = ctx.createRadialGradient(0, -12.2, 1.2, 0, -12.2, 13.5);
-    entranceGlow.addColorStop(0, `rgba(255, 247, 178, ${(0.92 * glowIntensity).toFixed(3)})`);
-    entranceGlow.addColorStop(0.45, `rgba(251, 191, 36, ${(0.68 * glowIntensity).toFixed(3)})`);
-    entranceGlow.addColorStop(0.8, hexToRgba(accentHex, 0.34 * glowIntensity));
-    entranceGlow.addColorStop(1, 'rgba(251, 191, 36, 0)');
-    ctx.fillStyle = entranceGlow;
-    ctx.beginPath();
-    ctx.arc(0, -12.2, 13.5, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Tiny cozy amber honey jar tucked beside the right leg on single-hive boards
-  if (scale >= 0.95) {
-    ctx.fillStyle = '#f59e0b';
-    ctx.strokeStyle = '#78350f';
-    ctx.lineWidth = 1.2;
-    rr(ctx, 24.5, -9.5, 8.2, 9.2, 2.4);
+  // Glossy leather straps with brass buckles
+  for (const lx of [6.5, 15]) {
+    const strapTop = rimY + 6.2 - lx * 0.08;
+    const strap = ctx.createLinearGradient(lx, 0, lx + 3.4, 0);
+    strap.addColorStop(0, '#a3461c');
+    strap.addColorStop(1, '#6b2410');
+    ctx.fillStyle = strap;
+    ctx.strokeStyle = '#431407';
+    ctx.lineWidth = 0.9;
+    rr(ctx, lx, strapTop, 3.4, 10, 1.1);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#fef3c7';
-    ctx.strokeStyle = '#78350f';
-    ctx.lineWidth = 1.05;
-    rr(ctx, 23.8, -11.5, 9.6, 2.8, 1.2);
+    ctx.fillStyle = '#fbbf24';
+    ctx.strokeStyle = '#7c4a03';
+    ctx.lineWidth = 0.6;
+    rr(ctx, lx + 0.4, strapTop + 6, 2.6, 2.2, 0.6);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = 'rgba(254, 240, 138, 0.8)';
-    ctx.beginPath();
-    ctx.arc(27.2, -5.2, 1.3, 0, Math.PI * 2);
-    ctx.fill();
   }
 
   ctx.restore();
@@ -832,30 +941,24 @@ interface PerimeterFlightSample {
   y: number;
   tx: number;
   ty: number;
-  /** Distance (in grid steps) from the Beehive end of the path */
+  /** Distance (in grid steps) from the basket end of the path */
   fromHive: number;
-  /** Distance (in grid steps) from the exposed target cube */
+  /** Distance (in grid steps) from the exposed target tile */
   distFromTile: number;
-  /** Subtle glide height above the perimeter track (tightens on inward cube dip) */
-  altitude: number;
-  /** ~1.04x on perimeter glide, 0.94x on crisp inward harvest dip, ~0.58x tucking into hive slot */
+  /** 1x on the rail, tucking down to ~0.55x while climbing into the basket */
   scaleMult: number;
-  /** Opacity fade only inside the innermost edge of the dark hive entrance slot */
+  /** Opacity fade only inside the basket opening */
   alpha: number;
-  /** True during the quick inward dip/hover at the exposed target cube */
-  isLandingHover: boolean;
-  /** 0..1 highlight ring alpha on the exposed target cube during the inward dip */
-  landingRingAlpha: number;
   /** Target cube center on canvas */
   cubeX: number;
   cubeTopY: number;
 }
 
 /**
- * The route a bee is drawn flying (the engine's own route is only used for timing). Bees stay on the road as long
- * as possible: they ride it from the hive to the road spot with the shortest open-air hop to their tile, then fly
- * straight in through the cleared area instead of weaving along tile edges. Returning bees fly the same way back.
- * The result has the same number of points as the engine route, evenly spaced, so the bee's progress and timing
+ * The route a raccoon walks (the engine's own route is only used for timing). Raccoons stay on the rail as long
+ * as possible: they ride it from the basket to the rail spot with the shortest open hop to their tile, then cut
+ * straight in through the cleared area instead of weaving along tile edges. Returning raccoons walk the same way back.
+ * The result has the same number of points as the engine route, evenly spaced, so progress and timing
  * along it are unchanged.
  */
 function displayRoute(collector: Collector, board: Tile[][]): Point[] {
@@ -986,19 +1089,18 @@ function displayRoute(collector: Collector, board: Tile[][]): Point[] {
 }
 
 /**
- * Evaluates smooth Colony Flow-style flight along `collector.path`:
- * - Starts from and returns to the wooden Beehive entrance (`hive.x, hive.entranceY`) at bottom center
- * - Glides smoothly around the outer perimeter track (and open cleared channels) with quadratic Bezier
- *   corner rounding (`cornerR = 0.46`) and analytical curve tangents — zero 90-degree snaps
- * - Performs a quick, crisp inward dip/hover right at the exposed outer-edge cube to harvest it,
- *   then glides around the perimeter track carrying a color-matched nectar orb home into the beehive
+ * Evaluates a raccoon's grounded walk along `collector.path` (the display route):
+ * - Uniform cubic B-spline through box-filtered waypoints, so rail corners and peel-offs toward a tile become gentle,
+ *   organic rounded curves with continuous tangents (straight runs stay straight and evenly paced)
+ * - Stops `reachPx` short of the target tile so the raccoon's head and paws, not its body, land on the tile
+ * - Climbs in and out of the picnic basket's open top (`hive.x, hive.entranceY`) at the home end
  */
 function samplePerimeterTrackFlight(
   collector: Collector,
   progressAt: number,
   size: number,
   cell: number,
-  hoverStandOffPx: number,
+  reachPx: number,
   hive: HiveAnchor,
 ): PerimeterFlightSample {
   const path = collector.path;
@@ -1007,101 +1109,68 @@ function samplePerimeterTrackFlight(
 
   if (path.length < 2) {
     const pt = path[0] ? boardPointToCanvas(path[0].x, path[0].y, size) : { x: hive.x, y: hive.entranceY };
-    return {
-      x: pt.x,
-      y: pt.y,
-      tx: 0,
-      ty: -1,
-      fromHive: 0,
-      distFromTile: 1,
-      altitude: 0.25,
-      scaleMult: 1,
-      alpha: 1,
-      isLandingHover: false,
-      landingRingAlpha: 0,
-      cubeX,
-      cubeTopY,
-    };
+    return { x: pt.x, y: pt.y, tx: 0, ty: -1, fromHive: 0, distFromTile: 1, scaleMult: 1, alpha: 1, cubeX, cubeTopY };
   }
 
   const maxS = path.length - 1;
-  const s = Math.max(0, Math.min(maxS, progressAt));
-
-  // Map grid path nodes to canvas coordinates, pulling the exposed-cube endpoint back slightly
-  // toward its approach cell so the bee performs a crisp inward dip/hover right at the exposed edge!
-  const wp = (idx: number): { x: number; y: number } => {
-    const k = Math.max(0, Math.min(maxS, idx));
-    const p = boardPointToCanvas(path[k].x, path[k].y, size);
-    if (hoverStandOffPx <= 0) return p;
-
-    if (collector.phase === 'outbound' && k === maxS) {
-      const prev = boardPointToCanvas(path[maxS - 1].x, path[maxS - 1].y, size);
-      const dx = p.x - prev.x;
-      const dy = p.y - prev.y;
-      const len = Math.hypot(dx, dy);
-      if (len > 0.001) {
-        const pull = Math.min(hoverStandOffPx, len * 0.48);
-        return { x: p.x - (dx / len) * pull, y: p.y - (dy / len) * pull };
-      }
-    } else if (collector.phase === 'returning' && k === 0) {
-      const next = boardPointToCanvas(path[1].x, path[1].y, size);
-      const dx = p.x - next.x;
-      const dy = p.y - next.y;
-      const len = Math.hypot(dx, dy);
-      if (len > 0.001) {
-        const pull = Math.min(hoverStandOffPx, len * 0.48);
-        return { x: p.x - (dx / len) * pull, y: p.y - (dy / len) * pull };
-      }
+  const raw = (i: number): { x: number; y: number } => {
+    if (i < 0) {
+      const a = boardPointToCanvas(path[0].x, path[0].y, size);
+      const b = raw(Math.min(maxS, -i));
+      return { x: 2 * a.x - b.x, y: 2 * a.y - b.y };
     }
-    return p;
+    if (i > maxS) {
+      const a = boardPointToCanvas(path[maxS].x, path[maxS].y, size);
+      const b = raw(Math.max(0, 2 * maxS - i));
+      return { x: 2 * a.x - b.x, y: 2 * a.y - b.y };
+    }
+    return boardPointToCanvas(path[i].x, path[i].y, size);
+  };
+  // Box prefilter widens each turn over ~2 steps; point reflection keeps both endpoints exact.
+  const ctrl = (i: number): { x: number; y: number } => {
+    const a = raw(i - 1);
+    const b = raw(i);
+    const c = raw(i + 1);
+    return { x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3 };
   };
 
-  const cornerR = 0.46;
-  const nearestCorner = Math.round(s);
-  let bx: number;
-  let by: number;
-  let tx: number;
-  let ty: number;
+  // Hold back from the tile so the raccoon reaches it with its head instead of standing on it.
+  const tileEnd = collector.phase === 'outbound' ? maxS : 0;
+  const nearTile = collector.phase === 'outbound' ? maxS - 1 : 1;
+  const a = raw(tileEnd);
+  const b = raw(nearTile);
+  const reachS = Math.min(maxS * 0.35, reachPx / Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)));
+  const clamped = Math.max(0, Math.min(maxS, progressAt));
+  const s = collector.phase === 'outbound' ? Math.min(clamped, maxS - reachS) : Math.max(clamped, reachS);
 
-  if (nearestCorner >= 1 && nearestCorner <= maxS - 1 && Math.abs(s - nearestCorner) < cornerR) {
-    // Quadratic Bezier corner rounding across waypoint `nearestCorner` for silky zero-snap banking!
-    const pPrev = wp(nearestCorner - 1);
-    const pCurr = wp(nearestCorner);
-    const pNext = wp(nearestCorner + 1);
-
-    const aX = pCurr.x + (pPrev.x - pCurr.x) * cornerR;
-    const aY = pCurr.y + (pPrev.y - pCurr.y) * cornerR;
-    const bX = pCurr.x + (pNext.x - pCurr.x) * cornerR;
-    const bY = pCurr.y + (pNext.y - pCurr.y) * cornerR;
-
-    const u = (s - (nearestCorner - cornerR)) / (2 * cornerR);
-    const oneMinusU = 1 - u;
-
-    bx = oneMinusU * oneMinusU * aX + 2 * oneMinusU * u * pCurr.x + u * u * bX;
-    by = oneMinusU * oneMinusU * aY + 2 * oneMinusU * u * pCurr.y + u * u * bY;
-
-    tx = 2 * oneMinusU * (pCurr.x - aX) + 2 * u * (bX - pCurr.x);
-    ty = 2 * oneMinusU * (pCurr.y - aY) + 2 * u * (bY - pCurr.y);
-
-    if (Math.hypot(tx, ty) < 0.001) {
-      tx = pNext.x - pPrev.x;
-      ty = pNext.y - pPrev.y;
-    }
-  } else {
-    const seg = Math.min(Math.floor(s), maxS - 1);
-    const frac = s - seg;
-    const p0 = wp(seg);
-    const p1 = wp(seg + 1);
-    bx = p0.x + (p1.x - p0.x) * frac;
-    by = p0.y + (p1.y - p0.y) * frac;
-    tx = p1.x - p0.x;
-    ty = p1.y - p0.y;
+  const seg = Math.min(Math.floor(s), maxS - 1);
+  const u = s - seg;
+  const p0 = ctrl(seg - 1);
+  const p1 = ctrl(seg);
+  const p2 = ctrl(seg + 1);
+  const p3 = ctrl(seg + 2);
+  const iu = 1 - u;
+  const b0 = (iu * iu * iu) / 6;
+  const b1 = (3 * u * u * u - 6 * u * u + 4) / 6;
+  const b2 = (-3 * u * u * u + 3 * u * u + 3 * u + 1) / 6;
+  const b3 = (u * u * u) / 6;
+  const d0 = -(iu * iu) / 2;
+  const d1 = (3 * u * u - 4 * u) / 2;
+  const d2 = (-3 * u * u + 2 * u + 1) / 2;
+  const d3 = (u * u) / 2;
+  const bx = b0 * p0.x + b1 * p1.x + b2 * p2.x + b3 * p3.x;
+  const by = b0 * p0.y + b1 * p1.y + b2 * p2.y + b3 * p3.y;
+  let tx = d0 * p0.x + d1 * p1.x + d2 * p2.x + d3 * p3.x;
+  let ty = d0 * p0.y + d1 * p1.y + d2 * p2.y + d3 * p3.y;
+  if (Math.hypot(tx, ty) < 0.001) {
+    tx = p2.x - p1.x;
+    ty = p2.y - p1.y;
   }
 
   const fromHive = collector.phase === 'outbound' ? s : maxS - s;
   const distFromTile = collector.phase === 'outbound' ? maxS - s : s;
 
-  // Smoothly connect the bottom perimeter track directly into the Beehive's dark arched entrance slot!
+  // Ease off the bottom rail and into the picnic basket's open top.
   const hiveSpan = Math.min(0.82, maxS * 0.55);
   const uHive = smoothstep(0, hiveSpan, fromHive);
   const x = hive.x + (bx - hive.x) * uHive;
@@ -1115,485 +1184,557 @@ function samplePerimeterTrackFlight(
     ty = hdy * (1 - uHive) + ty * uHive;
   }
 
-  // Crisp inward dip/hover right at the exposed cube edge on harvest & initial lift-off
-  const dipWindow = 0.88;
-  const isNearTile = distFromTile < dipWindow;
-  const dip = isNearTile ? smoothstep(dipWindow, 0, distFromTile) : 0;
+  // Grounded on the track; quick scale-up pop (0.4 -> 1.0) emerging from the basket & matching shrink-in returning.
+  const emergeT = smoothstep(0, 0.58, fromHive);
+  const popOvershoot = collector.phase === 'outbound' ? Math.sin(emergeT * Math.PI) * 0.07 : 0;
+  const scaleMult = 0.4 + 0.6 * emergeT + popOvershoot;
+  const alpha = smoothstep(0.02, 0.16, fromHive);
 
-  const cruiseAlt = 0.34;
-  const altitude = (cruiseAlt * (1 - dip) + 0.06 * dip) * smoothstep(0, 0.35, fromHive);
-  const hiveScale = 0.58 + (1.04 - 0.58) * smoothstep(0, 0.45, fromHive);
-  const scaleMult = hiveScale - (1.04 - 0.94) * dip * smoothstep(0, 0.45, fromHive);
-  const alpha = smoothstep(0.01, 0.14, fromHive);
-  const isLandingHover = collector.phase === 'outbound' && distFromTile < 0.65;
-  const landingRingAlpha =
-    collector.phase === 'outbound' && distFromTile < 0.8
-      ? Math.sin(smoothstep(0.8, 0, distFromTile) * Math.PI * 0.92) * 0.72
-      : 0;
+  return { x, y, tx, ty, fromHive, distFromTile, scaleMult, alpha, cubeX, cubeTopY };
+}
 
-  return {
-    x,
-    y,
-    tx,
-    ty,
-    fromHive,
-    distFromTile,
-    altitude,
-    scaleMult,
-    alpha,
-    isLandingHover,
-    landingRingAlpha,
-    cubeX,
-    cubeTopY,
+/* ---------- 3D clay-toy raccoon sprite sheets & color-tinted offscreen cache ---------- */
+
+const RACCOON_FRAME_SIZE = 128;
+const RACCOON_WALK_FRAMES = 4;
+const SPRITE_BASE_URL = `${(typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/'}sprites/`;
+
+/**
+ * Frame geometry for each 4-frame sheet. `k` = sheet px per raccoon-walk.png px, so every tint feature (face,
+ * vest, rim blur) lands on the same body part at the same physical size. The carry sheet's 256 px frames cover
+ * 168 walk px (head cheek width and cheek row match the walk sheet exactly), so it's drawn 1.3125x larger and
+ * the raccoon never shrinks when it picks up a tile. Both sheets keep the raccoon anchor at the frame center.
+ */
+interface RaccoonSheetLayout {
+  frame: number;
+  k: number;
+  /** Stitched vest center row (frame px). */
+  vestCy: number;
+  /** Center row of the untinted face region: eyes, white eye rings, bandit mask, nose (frame px). */
+  faceCy: number;
+  /** Rounded rect of the held block in every frame (frame px), for its candy gloss highlight. */
+  block?: { x0: number; y0: number; x1: number; y1: number };
+}
+
+const RACCOON_WALK_LAYOUT: RaccoonSheetLayout = { frame: 128, k: 1, vestCy: 66, faceCy: 16.5 };
+const CARRY_WALK_EQUIV = 168;
+const RACCOON_CARRY_LAYOUT: RaccoonSheetLayout = {
+  frame: 256,
+  k: 256 / CARRY_WALK_EQUIV,
+  // Cheek row sits at 75.7 (walk: 30); vest and face keep the walk sheet's offsets from it (+36 / -13.5 walk px).
+  vestCy: 75.7 + 36 * (256 / CARRY_WALK_EQUIV),
+  faceCy: 75.7 - 13.5 * (256 / CARRY_WALK_EQUIV),
+  block: { x0: 108.2, y0: 8.6, x1: 147.1, y1: 43.2 },
+};
+/** Carry frames are drawn this much larger than walk frames for identical head/torso scale. */
+const RACCOON_CARRY_DRAW_SCALE = CARRY_WALK_EQUIV / RACCOON_FRAME_SIZE;
+
+type RaccoonSheetKind = 'walk' | 'carry';
+
+let raccoonSheetImg: HTMLImageElement | null = null;
+let raccoonCarryImg: HTMLImageElement | null = null;
+let raccoonCarryBlockMask: HTMLImageElement | null = null;
+let raccoonSheetStarted = false;
+
+const tintedRaccoonCache = new Map<string, HTMLCanvasElement>();
+let raccoonShadowSprite: HTMLCanvasElement | null = null;
+
+function loadRaccoonSprite(file: string, onReady: (img: HTMLImageElement) => void) {
+  const img = new Image();
+  img.decoding = 'async';
+  img.onload = () => {
+    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+      onReady(img);
+      tintedRaccoonCache.clear();
+    }
   };
+  img.src = `${SPRITE_BASE_URL}${file}`;
+}
+
+function ensureRaccoonSheetLoaded() {
+  if (raccoonSheetStarted || typeof Image === 'undefined') return;
+  raccoonSheetStarted = true;
+  loadRaccoonSprite('raccoon-walk.png', (img) => {
+    raccoonSheetImg = img;
+  });
+  loadRaccoonSprite('raccoon-carry.png', (img) => {
+    raccoonCarryImg = img;
+  });
+  loadRaccoonSprite('raccoon-carry-block.png', (img) => {
+    raccoonCarryBlockMask = img;
+  });
+}
+
+// Kick off decoding immediately in browser environments so sprites are ready before first dispatch.
+if (typeof window !== 'undefined') {
+  ensureRaccoonSheetLoaded();
+}
+
+function addSubtleEdgeRim(source: HTMLCanvasElement, rimColor: string, blur: number): HTMLCanvasElement {
+  const out = document.createElement('canvas');
+  out.width = source.width;
+  out.height = source.height;
+  const g = out.getContext('2d')!;
+  g.save();
+  g.shadowColor = rimColor;
+  g.shadowBlur = blur;
+  g.shadowOffsetX = 0;
+  g.shadowOffsetY = 0;
+  g.drawImage(source, 0, 0);
+  g.restore();
+  g.drawImage(source, 0, 0);
+  return out;
 }
 
 /**
- * Top-down American Goldfinch (Dev Tools sprite option), adapted for 3D airborne altitude & glowing cube payload.
+ * Pre-renders and caches a color-matched offscreen copy of a raccoon sheet for `profile.hex`.
+ * Uses luminance-preserving `color` + `overlay` + subtle `multiply` compositing over the neutral
+ * grey clay sprite, boosts vest color readability, and preserves crisp contrast on the dark bandit
+ * mask, glossy eyes, white eye-mask arcs, snout, and ringed tail stripes across all tile colors.
+ * The carry sheet additionally gets its held clay block re-painted in vivid candy tile color, after the
+ * face pass, so the untinted face region can never leave the block grey.
  */
-function drawGoldfinch(
+function getTintedRaccoonSheet(profile: BeeColorProfile, kind: RaccoonSheetKind = 'walk'): HTMLCanvasElement | null {
+  const sheet = kind === 'carry' ? raccoonCarryImg : raccoonSheetImg;
+  const blockMask = kind === 'carry' ? raccoonCarryBlockMask : null;
+  if (!sheet || (kind === 'carry' && !blockMask)) return null;
+  const key = `${kind}:${profile.hex}`;
+  const cached = tintedRaccoonCache.get(key);
+  if (cached) return cached;
+  if (tintedRaccoonCache.size > 192) tintedRaccoonCache.clear();
+
+  const layout = kind === 'carry' ? RACCOON_CARRY_LAYOUT : RACCOON_WALK_LAYOUT;
+  const { frame, k } = layout;
+  const SW = frame * RACCOON_WALK_FRAMES;
+  const SH = frame;
+  const canvas = document.createElement('canvas');
+  canvas.width = SW;
+  canvas.height = SH;
+  const g = canvas.getContext('2d')!;
+
+  const lum = profile.luminance;
+  const sat = profile.saturation;
+  const isWhiteOrCream = (profile.isVeryLight && sat < 0.34) || (lum > 0.84 && sat < 0.42);
+
+  // 1. Base neutral grey clay sprite sheet.
+  g.globalCompositeOperation = 'source-over';
+  g.globalAlpha = 1;
+  g.drawImage(sheet, 0, 0, SW, SH);
+
+  if (isWhiteOrCream) {
+    // Lift neutral clay into crisp bright white/cream instead of flat grey.
+    g.globalCompositeOperation = 'screen';
+    g.globalAlpha = 0.82;
+    g.drawImage(sheet, 0, 0, SW, SH);
+    g.globalAlpha = 0.56;
+    g.drawImage(sheet, 0, 0, SW, SH);
+
+    g.globalCompositeOperation = 'color';
+    g.globalAlpha = 0.88;
+    g.fillStyle = profile.hex;
+    g.fillRect(0, 0, SW, SH);
+
+    g.globalCompositeOperation = 'soft-light';
+    g.globalAlpha = 0.45;
+    g.fillStyle = profile.hex;
+    g.fillRect(0, 0, SW, SH);
+  } else if (profile.isVeryDark) {
+    // Rich glossy charcoal/espresso clay without crushing details into a flat dark blob.
+    g.globalCompositeOperation = 'color';
+    g.globalAlpha = 0.92;
+    g.fillStyle = profile.hex;
+    g.fillRect(0, 0, SW, SH);
+
+    g.globalCompositeOperation = 'multiply';
+    g.globalAlpha = 0.62;
+    g.fillStyle = mixHex(profile.hex, 255, 0.28);
+    g.fillRect(0, 0, SW, SH);
+
+    g.globalCompositeOperation = 'overlay';
+    g.globalAlpha = 0.32;
+    g.fillStyle = mixHex(profile.hex, 255, 0.24);
+    g.fillRect(0, 0, SW, SH);
+
+    // Subtle top-left studio rim light so dark clay contours stay clearly sculpted.
+    const rimCanvas = document.createElement('canvas');
+    rimCanvas.width = SW;
+    rimCanvas.height = SH;
+    const rg = rimCanvas.getContext('2d')!;
+    rg.drawImage(sheet, 0, 0, SW, SH);
+    rg.globalCompositeOperation = 'destination-out';
+    rg.drawImage(sheet, 2.2 * k, 2.6 * k, SW, SH);
+    rg.globalCompositeOperation = 'source-in';
+    rg.fillStyle = mixHex(profile.hex, 255, 0.78);
+    rg.fillRect(0, 0, SW, SH);
+
+    g.globalCompositeOperation = 'screen';
+    g.globalAlpha = 0.56;
+    g.drawImage(rimCanvas, 0, 0);
+  } else {
+    // Vivid & midtone clay tinting: lift base clay gently for bright hues without washing out dark stripes.
+    if (lum > 0.38) {
+      g.globalCompositeOperation = 'soft-light';
+      g.globalAlpha = Math.min(0.95, (lum - 0.3) * 1.55);
+      g.fillStyle = '#ffffff';
+      g.fillRect(0, 0, SW, SH);
+      if (lum > 0.64) {
+        g.globalCompositeOperation = 'screen';
+        g.globalAlpha = Math.min(0.38, (lum - 0.6) * 1.2);
+        g.drawImage(sheet, 0, 0, SW, SH);
+      }
+    }
+
+    // Lock hue & saturation to the exact tile color while preserving 3D clay luminance.
+    g.globalCompositeOperation = 'color';
+    g.globalAlpha = 0.9;
+    g.fillStyle = profile.hex;
+    g.fillRect(0, 0, SW, SH);
+
+    // Overlay enriches midtone clay pigment while keeping dark shadows dark and bright highlights bright.
+    g.globalCompositeOperation = 'overlay';
+    g.globalAlpha = 0.44 + sat * 0.16;
+    g.fillStyle = profile.hex;
+    g.fillRect(0, 0, SW, SH);
+
+    // Subtle multiply glazes the clay so rich hues read solid and appetizing.
+    g.globalCompositeOperation = 'multiply';
+    g.globalAlpha = lum > 0.68 ? 0.08 : lum > 0.45 ? 0.16 : 0.24;
+    g.fillStyle = profile.hex;
+    g.fillRect(0, 0, SW, SH);
+  }
+
+  const cx = frame / 2;
+
+  // 2. Boost exact tile-color richness on the stitched clay vest for instant color readability.
+  if (!profile.isVeryDark) {
+    const vestCanvas = document.createElement('canvas');
+    vestCanvas.width = SW;
+    vestCanvas.height = SH;
+    const vg = vestCanvas.getContext('2d')!;
+    for (let i = 0; i < RACCOON_WALK_FRAMES; i += 1) {
+      const fx = i * frame + cx;
+      const cy = layout.vestCy;
+      const grad = vg.createRadialGradient(fx, cy, 4 * k, fx, cy, 24 * k);
+      grad.addColorStop(0, isWhiteOrCream ? 'rgba(255,255,255,0.44)' : hexToRgba(profile.hex, 0.36));
+      grad.addColorStop(0.65, isWhiteOrCream ? 'rgba(255,255,255,0.24)' : hexToRgba(profile.hex, 0.2));
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      vg.fillStyle = grad;
+      vg.beginPath();
+      vg.ellipse(fx, cy, 26 * k, 20 * k, 0, 0, Math.PI * 2);
+      vg.fill();
+    }
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+    g.drawImage(vestCanvas, 0, 0);
+  }
+
+  // 3. Re-sharpen dark sculpt crevices, vest stitching, and ringed tail stripes via soft overlay.
+  g.globalCompositeOperation = 'overlay';
+  g.globalAlpha = isWhiteOrCream ? 0.38 : 0.34;
+  g.drawImage(sheet, 0, 0, SW, SH);
+
+  // 4. Preserve natural dark bandit mask, glossy eyes, dark nose, and crisp white eye-mask arcs.
+  const faceCanvas = document.createElement('canvas');
+  faceCanvas.width = SW;
+  faceCanvas.height = SH;
+  const fg = faceCanvas.getContext('2d')!;
+  for (let i = 0; i < RACCOON_WALK_FRAMES; i += 1) {
+    fg.save();
+    fg.translate(i * frame + cx, layout.faceCy);
+    fg.scale(1.55, 1);
+    const maskGrad = fg.createRadialGradient(0, 0, 5 * k, 0, 0, 14.5 * k);
+    maskGrad.addColorStop(0, 'rgba(255,255,255,0.92)');
+    maskGrad.addColorStop(0.65, 'rgba(255,255,255,0.78)');
+    maskGrad.addColorStop(1, 'rgba(255,255,255,0)');
+    fg.fillStyle = maskGrad;
+    fg.beginPath();
+    fg.arc(0, 0, 14.5 * k, 0, Math.PI * 2);
+    fg.fill();
+    fg.restore();
+  }
+  fg.globalCompositeOperation = 'source-in';
+  fg.drawImage(sheet, 0, 0, SW, SH);
+  g.globalCompositeOperation = 'source-over';
+  g.globalAlpha = 1;
+  g.drawImage(faceCanvas, 0, 0);
+
+  // 5. Carry sheet only: repaint the held clay block in vivid candy tile color (after the face pass on purpose).
+  if (blockMask && layout.block) {
+    const s = profile.shades;
+    // Raw block clay averages ~67% grey; multiplying by 0.75 re-centers it on neutral 50% so the soft-light
+    // pass below keeps the sculpted shading without washing the tile color out.
+    const shading = document.createElement('canvas');
+    shading.width = SW;
+    shading.height = SH;
+    const sg = shading.getContext('2d')!;
+    sg.drawImage(sheet, 0, 0, SW, SH);
+    sg.globalCompositeOperation = 'multiply';
+    sg.fillStyle = '#bfbfbf';
+    sg.fillRect(0, 0, SW, SH);
+
+    const blockCanvas = document.createElement('canvas');
+    blockCanvas.width = SW;
+    blockCanvas.height = SH;
+    const bg = blockCanvas.getContext('2d')!;
+    bg.drawImage(blockMask, 0, 0, SW, SH);
+    bg.globalCompositeOperation = 'source-in';
+    bg.fillStyle = profile.hex;
+    bg.fillRect(0, 0, SW, SH);
+    bg.globalCompositeOperation = 'soft-light';
+    bg.globalAlpha = profile.isVeryDark ? 0.7 : 0.9;
+    bg.drawImage(shading, 0, 0);
+    bg.globalAlpha = 1;
+    bg.globalCompositeOperation = 'destination-in';
+    bg.drawImage(blockMask, 0, 0, SW, SH);
+    // Glossy chiclet lighting matching the board tiles: soft top-left lift, shaded lower-right, crisp contour.
+    bg.globalCompositeOperation = 'source-atop';
+    const { x0, y0, x1, y1 } = layout.block;
+    const bw = x1 - x0;
+    const bh = y1 - y0;
+    for (let i = 0; i < RACCOON_WALK_FRAMES; i += 1) {
+      const ox = i * frame;
+      const shade = bg.createLinearGradient(ox + x0, y0, ox + x1, y1);
+      shade.addColorStop(0, colorWithAlpha(s.rimLight, profile.isVeryDark ? 0.5 : 0.32));
+      shade.addColorStop(0.35, colorWithAlpha(s.rimLight, 0));
+      shade.addColorStop(0.68, 'rgba(0,0,0,0)');
+      shade.addColorStop(1, profile.isVeryLight ? 'rgba(60,40,20,0.2)' : colorWithAlpha(s.ink, 0.32));
+      bg.fillStyle = shade;
+      bg.fillRect(ox + x0 - 2, y0 - 2, bw + 4, bh + 4);
+      const hx = ox + x0 + bw * 0.3;
+      const hy = y0 + bh * 0.25;
+      const spec = bg.createRadialGradient(hx, hy, 0, hx, hy, bw * 0.26);
+      spec.addColorStop(0, 'rgba(255,255,255,0.72)');
+      spec.addColorStop(0.5, 'rgba(255,255,255,0.18)');
+      spec.addColorStop(1, 'rgba(255,255,255,0)');
+      bg.fillStyle = spec;
+      bg.fillRect(ox + x0 - 2, y0 - 2, bw + 4, bh + 4);
+      bg.strokeStyle = profile.isVeryLight ? 'rgba(70,46,24,0.5)' : colorWithAlpha(s.ink, 0.55);
+      bg.lineWidth = 1.6 * k;
+      rr(bg, ox + x0 + 0.4, y0 + 0.4, bw - 0.8, bh - 0.8, bw * 0.16);
+      bg.stroke();
+    }
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+    g.drawImage(blockCanvas, 0, 0);
+  }
+
+  // 6. Mask cleanly back to the exact anti-aliased sprite alpha silhouette.
+  g.globalAlpha = 1;
+  g.globalCompositeOperation = 'destination-in';
+  g.drawImage(sheet, 0, 0, SW, SH);
+  g.globalCompositeOperation = 'source-over';
+
+  // 7. Crisp subtle warm-dark rim keeps white, cream, and bright yellow raccoons popping on the cream board.
+  const finalSheet = isWhiteOrCream
+    ? addSubtleEdgeRim(canvas, 'rgba(54, 30, 12, 0.72)', 2.4 * k)
+    : lum > 0.66
+      ? addSubtleEdgeRim(canvas, 'rgba(58, 32, 12, 0.56)', 2.0 * k)
+      : canvas;
+
+  tintedRaccoonCache.set(key, finalSheet);
+  return finalSheet;
+}
+
+function getRaccoonShadowSprite(): HTMLCanvasElement {
+  if (raccoonShadowSprite) return raccoonShadowSprite;
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const g = canvas.getContext('2d')!;
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(72, 38, 12, 0.48)');
+  grad.addColorStop(0.55, 'rgba(72, 38, 12, 0.28)');
+  grad.addColorStop(1, 'rgba(72, 38, 12, 0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  raccoonShadowSprite = canvas;
+  return canvas;
+}
+
+/** Compact fallback drawn only for the brief moment before `/sprites/raccoon-walk.png` finishes decoding. */
+function drawRaccoonFallback(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
-  scale: number,
-  altitude: number,
+  sizePx: number,
   heading: number,
-  time: number,
-  id: number,
-  carry: Shades | null,
+  profile: BeeColorProfile,
 ) {
-  const flap = Math.sin(time * 0.032 + id * 1.7);
-  const shadowDx = (0.9 + 3.8 * altitude) * scale;
-  const shadowDy = (1.6 + 7.2 * altitude) * scale;
-  ctx.save();
-  ctx.translate(x + shadowDx, y + shadowDy);
-  ctx.rotate(heading);
-  ctx.scale(scale, scale);
-  ctx.fillStyle = `rgba(42, 24, 8, ${(0.30 - 0.11 * altitude).toFixed(2)})`;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 6.2, 4.4 + Math.abs(flap) * 1.4, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
+  const r = sizePx * 0.24;
   ctx.save();
   ctx.translate(x, y);
-  ctx.rotate(heading);
-  ctx.scale(scale, scale);
-
-  if (carry) {
-    drawBlockTileAt(ctx, 5.4, -2.5, 4.8, 5.0, carry);
-  }
-
-  ctx.fillStyle = '#1f2229';
+  ctx.rotate(heading + Math.PI / 2);
+  const body = ctx.createRadialGradient(-r * 0.3, -r * 0.2, r * 0.1, 0, r * 0.15, r * 1.4);
+  body.addColorStop(0, profile.isVeryLight ? '#ffffff' : profile.shades.light);
+  body.addColorStop(0.55, profile.hex);
+  body.addColorStop(1, profile.shades.dark);
+  ctx.fillStyle = body;
+  ctx.strokeStyle = '#2b180d';
+  ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(-3.8, -1.6);
-  ctx.lineTo(-9.6, -3.4);
-  ctx.lineTo(-7.8, 0);
-  ctx.lineTo(-9.6, 3.4);
-  ctx.lineTo(-3.8, 1.6);
-  ctx.closePath();
-  ctx.fill();
-
-  for (const side of [-1, 1] as const) {
-    ctx.save();
-    ctx.scale(1, side);
-    ctx.translate(-0.6, 2.3);
-    ctx.rotate(0.28 + flap * 0.36);
-    ctx.fillStyle = '#1f2229';
-    ctx.beginPath();
-    ctx.ellipse(0, 2.6, 3.2, 4.4, -0.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(-1.8, 1.9, 3.5, 1.0);
-    ctx.restore();
-  }
-
-  ctx.fillStyle = '#ffd21f';
-  ctx.strokeStyle = '#b98500';
-  ctx.lineWidth = 0.75;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 5.6, 4.1, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, r * 0.15, r * 0.92, r * 1.15, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-
-  ctx.fillStyle = '#fff07e';
+  ctx.fillStyle = '#2b2420';
   ctx.beginPath();
-  ctx.ellipse(-0.4, 0, 3.4, 2.2, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = '#ffd21f';
-  ctx.beginPath();
-  ctx.arc(4.2, 0, 3.0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = '#1f2229';
-  ctx.beginPath();
-  ctx.arc(4.8, 0, 2.6, -Math.PI * 0.44, Math.PI * 0.44);
-  ctx.quadraticCurveTo(3.6, 0, 4.8 - Math.cos(Math.PI * 0.44) * 2.6, -Math.sin(Math.PI * 0.44) * 2.6);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.fillStyle = '#ff8a1f';
-  ctx.beginPath();
-  ctx.moveTo(6.8, -1.25);
-  ctx.lineTo(9.5, 0);
-  ctx.lineTo(6.8, 1.25);
-  ctx.closePath();
+  ctx.ellipse(0, -r * 0.95, r * 0.65, r * 0.32, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
 
 /**
- * Draws the tiny color-matched nectar orb carried home along the perimeter track by a returning honeybee
- * (clean dark outline, no outer glow circle).
+ * Grounded 3D clay-toy raccoon blitted from the cached color-tinted 4-frame sprite sheets:
+ * - Soft blurred warm-dark oval shadow directly underneath on the board
+ * - Plumper (+14% wider) chunky clay proportion, rotated `heading + Math.PI / 2` with a soothing ±7° waddle rock
+ * - Snappy 140ms squash-and-stretch grab hop on tile pickup
+ * - Returning raccoons switch to the upright carry sheet (tile held in both paws, ~±9.5° two-legged waddle);
+ *   until that sheet loads they fall back to the walk sprite plus a code-drawn chiclet in front of the snout
  */
-function drawCarriedCubeOrb(ctx: CanvasRenderingContext2D, profile: BeeColorProfile) {
-  ctx.save();
-  // Tucked right in front of the bee's head so the harvested color orb reads cleanly along the track
-  ctx.translate(5.95, 0);
-
-  // Glossy spherical color-matched nectar orb with a clean thin dark outline
-  const orbFill = ctx.createRadialGradient(-0.7, -0.8, 0.25, 0, 0, 2.35);
-  orbFill.addColorStop(0, '#ffffff');
-  orbFill.addColorStop(0.32, profile.shades.light);
-  orbFill.addColorStop(0.78, profile.hex);
-  orbFill.addColorStop(1, profile.shades.dark);
-  ctx.fillStyle = orbFill;
-  ctx.strokeStyle = '#1c0f08';
-  ctx.lineWidth = 0.76;
-  ctx.beginPath();
-  ctx.arc(0, 0, 2.25, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Crisp dewdrop specular highlight
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
-  ctx.beginPath();
-  ctx.arc(-0.7, -0.75, 0.65, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-}
-
-/**
- * Strongly color-coordinated 60fps top-down Prairie Honeybee (zero background circle/halo):
- * - Soft grounded drop shadow underneath the bee
- * - Clean, thin dark outline directly around the bee's silhouette (body and wings)
- * - Body stripes, thorax collar, hind pollen baskets, and carried nectar orb colored to match the assigned tile color
- * - Rapidly fluttering translucent wings with crisp dark wing-edge outlines
- */
-function drawHoneybee(
+function drawClayRaccoon(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
-  scale: number,
-  altitude: number,
-  isLandingHover: boolean,
+  sizePx: number,
+  baseSizePx: number,
+  tileFacePx: number,
   heading: number,
-  bank: number,
-  time: number,
-  id: number,
+  stride: number,
+  grabPop: number,
   carry: boolean,
   profile: BeeColorProfile,
-  cleanWaterSkin: boolean,
+  dpr: number,
 ) {
-  const wingSpeed = isLandingHover ? 0.074 : 0.060;
-  const wingPrimary = Math.sin(time * wingSpeed + id * 1.93);
-  const wingSecondary = Math.sin(time * wingSpeed * 2 + id * 0.77);
-  const flutter = wingPrimary * 0.78 + wingSecondary * 0.22;
-  const hoverBob = Math.sin(time * 0.010 + id * 1.37) * 0.32 * altitude;
+  const tau = Math.PI * 2;
+  const phase = ((stride % tau) + tau) % tau;
+  const frame = Math.floor(phase / (tau / RACCOON_WALK_FRAMES)) % RACCOON_WALK_FRAMES;
+  const carrySheet = carry ? getTintedRaccoonSheet(profile, 'carry') : null;
+  // Soothing ±7° (0.122 rad) waddle rock synced to the walk cycle; upright carriers rock ~2.5° more on two legs.
+  const waddleSin = Math.sin(stride);
+  const waddle = waddleSin * (carrySheet ? 0.166 : 0.122);
+  const perpX = -Math.sin(heading);
+  const perpY = Math.cos(heading);
+  const swayPx = waddleSin * sizePx * (carrySheet ? 0.03 : 0.024);
+  const rx = x + perpX * swayPx;
+  const ry = y + perpY * swayPx;
+  const spriteAngle = heading + Math.PI * 0.5 + waddle;
 
-  // 1. Soft ground shadow underneath the bee.
-  const shadowDx = (0.85 + 3.6 * altitude) * scale;
-  const shadowDy = (1.55 + 6.8 * altitude - hoverBob * 0.4) * scale;
-  const shadowAlpha = 0.29 - 0.11 * altitude;
-  const shadowSpread = 0.92 + 0.14 * altitude;
-
-  ctx.save();
-  ctx.translate(x + shadowDx, y + shadowDy);
-  ctx.rotate(heading);
-  ctx.scale(scale * shadowSpread, scale * shadowSpread);
-  ctx.fillStyle = `rgba(28, 16, 6, ${shadowAlpha.toFixed(3)})`;
-  ctx.beginPath();
-  ctx.ellipse(-0.3, 0, 6.0, 3.9, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = `rgba(28, 16, 6, ${(shadowAlpha * 0.40).toFixed(3)})`;
-  ctx.beginPath();
-  ctx.ellipse(0.5, 0, 4.0, 6.3 + Math.abs(flutter) * 1.0, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  // 2. Bee local space (aligned to smooth flight heading + gentle turn banking).
-  ctx.save();
-  ctx.translate(x, y + hoverBob * scale);
-  ctx.rotate(heading);
-  ctx.scale(scale, scale * (1 - Math.abs(bank) * 0.06));
-  ctx.translate(0, bank * 0.65);
-
-  // Six little legs dangling under the body, swinging gently as the bee flies.
-  ctx.strokeStyle = '#1c0f08';
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  for (let pair = 0; pair < 3; pair += 1) {
-    const baseX = 2.5 - pair * 1.15;
-    for (const side of [-1, 1] as const) {
-      const swing = Math.sin(time * 0.013 + id * 1.7 + pair * 1.25 + (side > 0 ? 0 : Math.PI)) * 0.55;
-      const kneeX = baseX - 0.5 - pair * 0.55 + swing;
-      const kneeY = side * (3.5 + pair * 0.35);
-      const footX = kneeX - 1.3 - pair * 0.45 + swing * 0.6;
-      const footY = side * (4.4 + pair * 0.45);
-      ctx.lineWidth = 0.62;
-      ctx.beginPath();
-      ctx.moveTo(baseX, side * 1.5);
-      ctx.lineTo(kneeX, kneeY);
-      ctx.lineTo(footX, footY);
-      ctx.stroke();
-      ctx.fillStyle = '#1c0f08';
-      ctx.beginPath();
-      ctx.arc(footX, footY, 0.34, 0, Math.PI * 2);
-      ctx.fill();
+  // Brief snappy squash-and-stretch grab hop (~140ms) right when a tile is harvested.
+  let squashX = 1;
+  let squashY = 1;
+  let hopLiftY = 0;
+  if (grabPop > 0.001) {
+    const u = 1 - Math.max(0, Math.min(1, grabPop));
+    if (u < 0.35) {
+      const k = Math.sin((u / 0.35) * Math.PI);
+      squashX = 1 + 0.17 * k;
+      squashY = 1 - 0.14 * k;
+    } else {
+      const k = Math.sin(((u - 0.35) / 0.65) * Math.PI);
+      squashX = 1 - 0.09 * k;
+      squashY = 1 + 0.14 * k;
+      hopLiftY = -sizePx * 0.09 * k;
     }
   }
 
-  // Returning payload: tiny color-matched nectar orb carried at the front of the bee.
-  if (carry) {
-    drawCarriedCubeOrb(ctx, profile);
-  }
+  // Plumper/wider toy silhouette (+14% wider across the torso).
+  const drawW = sizePx * 1.14 * squashX;
+  const drawH = sizePx * squashY;
 
-  // Clean, thin dark silhouette under-stroke around the bee's body contour so every color pops with zero halo circle.
-  const silhouetteInk = '#1c0f08';
-  const silLine = 1.65;
-  ctx.strokeStyle = silhouetteInk;
-  ctx.lineWidth = silLine;
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-
-  for (const side of [-1, 1] as const) {
-    ctx.beginPath();
-    ctx.ellipse(
-      -2.05,
-      side * (carry ? 3.85 : 3.55),
-      carry ? 1.95 : 1.55,
-      carry ? 1.28 : 1.04,
-      side * 0.22,
-      0,
-      Math.PI * 2,
-    );
-    ctx.stroke();
-  }
-  ctx.beginPath();
-  ctx.ellipse(-2.4, 0, 4.6, 3.58, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.ellipse(1.65, 0, 2.65, 2.75, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.ellipse(4.35, 0, 1.95, 2.35, 0, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // 3. Plump color-matched pollen baskets on both hind sides.
-  for (const side of [-1, 1] as const) {
-    const basketRx = carry ? 1.95 : 1.55;
-    const basketRy = carry ? 1.28 : 1.04;
-    ctx.fillStyle = profile.isVeryDark ? profile.shades.light : profile.shades.base;
-    ctx.strokeStyle = silhouetteInk;
-    ctx.lineWidth = 0.68;
-    ctx.beginPath();
-    ctx.ellipse(-2.05, side * (carry ? 3.85 : 3.55), basketRx, basketRy, side * 0.22, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = profile.isVeryLight ? '#ffffff' : profile.shades.light;
-    ctx.beginPath();
-    ctx.arc(-1.85, side * (carry ? 3.68 : 3.38), 0.52, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // 4. Tiny delicate antennae at the front of the head (tips tinted to assigned cube color).
-  const antWiggle = Math.sin(time * 0.015 + id * 2.1) * 0.16;
-  ctx.strokeStyle = silhouetteInk;
-  ctx.lineWidth = 0.72;
-  ctx.lineCap = 'round';
-  for (const side of [-1, 1] as const) {
-    ctx.beginPath();
-    ctx.moveTo(4.9, side * 0.95);
-    ctx.quadraticCurveTo(6.7, side * (1.55 + antWiggle), 7.55, side * (2.5 + antWiggle));
-    ctx.stroke();
-    ctx.fillStyle = profile.isVeryDark ? profile.shades.light : profile.shades.base;
-    ctx.strokeStyle = silhouetteInk;
-    ctx.lineWidth = 0.55;
-    ctx.beginPath();
-    ctx.arc(7.55, side * (2.5 + antWiggle), 0.66, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.strokeStyle = silhouetteInk;
-    ctx.lineWidth = 0.72;
-  }
-
-  // Tiny tucked stinger tip
-  ctx.fillStyle = silhouetteInk;
-  ctx.beginPath();
-  ctx.moveTo(-6.65, -0.72);
-  ctx.lineTo(-7.75, 0);
-  ctx.lineTo(-6.65, 0.72);
-  ctx.closePath();
-  ctx.fill();
-
-  // 5. Plump oval honeybee abdomen: assigned-tile-color stripes framed by crisp dark bee stripes!
-  const bodyBandBase = profile.isVeryDark ? profile.shades.light : profile.shades.base;
-  const bodyBandHighlight = profile.isVeryLight ? '#ffffff' : profile.shades.light;
+  // 1. Soft grounded drop shadow directly underneath, offset slightly down-right (reaching under the held tile).
+  const shadowLead = carrySheet ? sizePx * 0.06 : 0;
   ctx.save();
-  ctx.beginPath();
-  ctx.ellipse(-2.4, 0, 4.6, 3.58, 0, 0, Math.PI * 2);
-  ctx.fillStyle = bodyBandBase;
-  ctx.fill();
-
-  ctx.save();
-  ctx.clip();
-  // Brightened dorsal sheen along the assigned-color bands so every tile hue pops vividly
-  ctx.fillStyle = hexToRgba(bodyBandHighlight, profile.isVeryLight ? 0.85 : 0.55);
-  ctx.fillRect(-5.8, -3.6, 6.8, 2.2);
-
-  // Crisp dark-espresso honeybee stripes (tail tip, center band, and waist)
-  ctx.fillStyle = silhouetteInk;
-  ctx.fillRect(-7.1, -4, 1.45, 8);
-  ctx.fillRect(-3.05, -4, 1.22, 8);
-  ctx.fillRect(0.32, -4, 1.15, 8);
-
-  // Subtle warm golden-honey edge pinstripes flanking the center dark stripe so dark/white bees stay unmistakably bee-like
-  ctx.fillStyle = '#fbbf24';
-  ctx.fillRect(-3.38, -4, 0.33, 8);
-  ctx.fillRect(-1.83, -4, 0.33, 8);
-
-  // Glossy dorsal highlight so the abdomen looks plump and 3D
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.30)';
-  ctx.beginPath();
-  ctx.ellipse(-2.35, -1.36, 3.2, 0.92, 0, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.translate(
+    rx + sizePx * 0.045 + Math.cos(heading) * shadowLead,
+    ry + sizePx * 0.08 + Math.sin(heading) * shadowLead,
+  );
+  ctx.rotate(heading + Math.PI * 0.5);
+  const shadowW = sizePx * 0.66;
+  const shadowH = sizePx * (carrySheet ? 1.04 : 0.92);
+  ctx.drawImage(getRaccoonShadowSprite(), -shadowW * 0.5, -shadowH * 0.5, shadowW, shadowH);
   ctx.restore();
 
-  ctx.strokeStyle = silhouetteInk;
-  ctx.lineWidth = 0.85;
-  ctx.beginPath();
-  ctx.ellipse(-2.4, 0, 4.6, 3.58, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.restore();
-
-  // 6. Fuzzy thorax: soft golden tufts peeking out around it.
-  ctx.fillStyle = 'rgba(255, 224, 150, 0.7)';
-  for (let tuft = 0; tuft < 12; tuft += 1) {
-    const angle = (tuft / 12) * Math.PI * 2;
-    ctx.beginPath();
-    ctx.arc(1.65 + Math.cos(angle) * 2.55, Math.sin(angle) * 2.65, 0.62, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Thorax + bold assigned-color collar/vest with clean dark outline.
-  ctx.fillStyle = '#3b1f0e';
-  ctx.strokeStyle = silhouetteInk;
-  ctx.lineWidth = 0.78;
-  ctx.beginPath();
-  ctx.ellipse(1.65, 0, 2.65, 2.75, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  const collarGrad = ctx.createRadialGradient(1.45, -0.55, 0.3, 1.65, 0, 2.5);
-  collarGrad.addColorStop(0, profile.isVeryLight ? '#ffffff' : profile.shades.light);
-  collarGrad.addColorStop(0.58, bodyBandBase);
-  collarGrad.addColorStop(1, profile.isVeryLight ? '#cbd5e1' : profile.shades.midDark);
-  ctx.fillStyle = collarGrad;
-  ctx.strokeStyle = silhouetteInk;
-  ctx.lineWidth = 0.78;
-  ctx.beginPath();
-  ctx.ellipse(1.7, 0, 2.15, 2.42, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Optional subtle Clean Water supporter aqua pinpoint jewel at front of collar
-  if (cleanWaterSkin) {
-    ctx.fillStyle = '#a5f3fc';
-    ctx.beginPath();
-    ctx.arc(2.65, 0, 0.58, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Rounded dark honeybee head + cute glossy eyes
-  ctx.fillStyle = '#26140b';
-  ctx.strokeStyle = silhouetteInk;
-  ctx.lineWidth = 0.76;
-  ctx.beginPath();
-  ctx.ellipse(4.35, 0, 1.95, 2.35, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Big glossy cartoon eyes with sparkle highlights.
-  for (const side of [-1, 1] as const) {
-    ctx.fillStyle = '#0b0603';
-    ctx.strokeStyle = '#fff3d6';
-    ctx.lineWidth = 0.28;
-    ctx.beginPath();
-    ctx.ellipse(4.75, side * 1.12, 0.95, 0.82, side * 0.3, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(5.05, side * 0.9, 0.34, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(4.5, side * 1.38, 0.15, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // 7. Rapidly fluttering 60fps translucent wings with a clean, thin dark silhouette outline!
-  for (const side of [-1, 1] as const) {
-    const bankTilt = side * bank * 0.18;
-    const sweep = -0.58 + flutter * 0.47 + bankTilt;
-
+  // 2. Color-tinted 3D clay raccoon sprite (or compact fallback while image decodes).
+  const tintedSheet = carrySheet ? null : getTintedRaccoonSheet(profile);
+  if (carrySheet) {
+    // Same anchor and same head/torso scale as the walk frames, just a larger frame to fit the raised tile.
+    const cw = drawW * RACCOON_CARRY_DRAW_SCALE;
+    const ch = drawH * RACCOON_CARRY_DRAW_SCALE;
+    const cf = RACCOON_CARRY_LAYOUT.frame;
     ctx.save();
-    ctx.translate(1.45, side * 1.45);
-    ctx.scale(1, side);
-    ctx.rotate(sweep);
-
-    // Hindwing with clean thin dark outline
-    ctx.fillStyle = cleanWaterSkin ? 'rgba(196, 244, 255, 0.80)' : 'rgba(255, 253, 248, 0.82)';
-    ctx.strokeStyle = profile.wingEdge;
-    ctx.lineWidth = 0.65;
-    ctx.beginPath();
-    ctx.ellipse(-2.45, 2.55, 1.45, 2.85, 0.38, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Forewing: pearlescent white base blending into subtle assigned-color tip, framed by a clean thin dark outline
-    const wingGrad = ctx.createLinearGradient(-2.4, 0.4, 0.8, 6.6);
-    wingGrad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
-    wingGrad.addColorStop(
-      0.5,
-      cleanWaterSkin
-        ? 'rgba(208, 247, 255, 0.88)'
-        : profile.isVeryLight
-          ? 'rgba(241, 245, 249, 0.90)'
-          : hexToRgba(profile.shades.light, 0.78),
-    );
-    wingGrad.addColorStop(1, profile.wingTint);
-    ctx.fillStyle = wingGrad;
-    ctx.strokeStyle = profile.wingEdge;
-    ctx.lineWidth = 0.74;
-    ctx.beginPath();
-    ctx.ellipse(-1.1, 3.75, 2.18, 4.58, 0.22, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Delicate wing vein highlight
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.86)';
-    ctx.lineWidth = 0.42;
-    ctx.beginPath();
-    ctx.moveTo(-0.35, 0.85);
-    ctx.quadraticCurveTo(-0.95, 3.2, -1.65, 6.2);
-    ctx.stroke();
-
+    ctx.translate(rx, ry + hopLiftY);
+    ctx.rotate(spriteAngle);
+    ctx.drawImage(carrySheet, frame * cf, 0, cf, cf, -cw * 0.5, -ch * 0.5, cw, ch);
     ctx.restore();
+  } else if (tintedSheet) {
+    ctx.save();
+    ctx.translate(rx, ry + hopLiftY);
+    ctx.rotate(spriteAngle);
+    ctx.drawImage(
+      tintedSheet,
+      frame * RACCOON_FRAME_SIZE,
+      0,
+      RACCOON_FRAME_SIZE,
+      RACCOON_FRAME_SIZE,
+      -drawW * 0.5,
+      -drawH * 0.5,
+      drawW,
+      drawH,
+    );
+    ctx.restore();
+  } else {
+    drawRaccoonFallback(ctx, rx, ry + hopLiftY, sizePx, heading, profile);
   }
 
-  ctx.restore();
+  // 3. Fallback carrying state (carry sheet not decoded yet): glossy 3D chiclet held out in front of the snout.
+  if (carry && !carrySheet) {
+    const scaleRatio = sizePx / baseSizePx;
+    const baseBlock = Math.max(9.5, Math.min(16.5, tileFacePx * 0.92));
+    const grabTileScale = grabPop > 0.001 ? 0.72 + 0.28 * (1 - grabPop) + Math.sin((1 - grabPop) * Math.PI) * 0.14 : 1;
+    const blockPx = baseBlock * scaleRatio * grabTileScale;
+    // Positioned cleanly out ahead of the raccoon's nose tip (~0.47*sizePx) so it never overlaps the head/body.
+    const holdDist = sizePx * 0.45 + blockPx * 0.55;
+    const bx = rx + Math.cos(heading) * holdDist;
+    const by = ry + Math.sin(heading) * holdDist + hopLiftY * 0.7;
+    const blockR = chicletRadius(blockPx, blockPx);
+
+    // Soft tabletop drop shadow beneath the carried chiclet (two feathered warm-dark passes).
+    ctx.fillStyle = 'rgba(72, 38, 12, 0.14)';
+    rr(
+      ctx,
+      bx - blockPx * 0.5 + blockPx * 0.08 - 1.2,
+      by - blockPx * 0.5 + blockPx * 0.18 - 1.2,
+      blockPx + 2.4,
+      blockPx + 2.4,
+      blockR + 1.2,
+    );
+    ctx.fill();
+    ctx.fillStyle = 'rgba(72, 38, 12, 0.30)';
+    rr(
+      ctx,
+      bx - blockPx * 0.5 + blockPx * 0.1,
+      by - blockPx * 0.5 + blockPx * 0.19,
+      blockPx,
+      blockPx,
+      blockR,
+    );
+    ctx.fill();
+
+    // Crisp light outer rim so the carried block pops unmistakably even against a matching-colored raccoon.
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+    ctx.lineWidth = Math.max(1.3, blockPx * 0.12);
+    rr(ctx, bx - blockPx * 0.5, by - blockPx * 0.5, blockPx, blockPx, blockR);
+    ctx.stroke();
+
+    const chiclet = getChicletSprite(profile.shades, baseBlock, baseBlock, dpr);
+    const k = blockPx / baseBlock;
+    ctx.drawImage(
+      chiclet,
+      bx - (blockPx * 0.5 + CHICLET_PAD * k),
+      by - (blockPx * 0.5 + CHICLET_PAD * k),
+      (chiclet.width / dpr) * k,
+      (chiclet.height / dpr) * k,
+    );
+  }
 }
 
 interface Particle {
@@ -1608,25 +1749,25 @@ interface Particle {
   kind: 'pollen' | 'sparkle' | 'ring' | 'popCube';
 }
 
-interface BeeFlightState {
+interface RaccoonWalkState {
   angle: number;
-  bank: number;
   visualProg: number;
   phase: 'outbound' | 'returning';
-  trail: Array<{ x: number; y: number }>;
-  lastTrailAt: number;
+  /** Trot cycle phase, advanced by distance walked so paws stop when the raccoon stops. */
+  stride: number;
+  /** 1 -> 0 over ~140ms for a snappy squash-and-stretch grab hop on tile pickup. */
+  grabPop: number;
+  lastX: number;
+  lastY: number;
 }
 
-interface HivePulseState {
+interface BasketPulseState {
   bounce: number;
-  glow: number;
-  accentHex: string;
 }
 
 export function GameBoard({
   game,
   showAccessible,
-  sprite,
   speed,
   paused,
   hasSupporterPass = false,
@@ -1634,7 +1775,6 @@ export function GameBoard({
 }: {
   game: GameState;
   showAccessible: boolean;
-  sprite: Sprite;
   speed: number;
   paused: boolean;
   hasSupporterPass?: boolean;
@@ -1642,10 +1782,11 @@ export function GameBoard({
 }) {
   const boardCanvasRef = useRef<HTMLCanvasElement>(null);
   const beeCanvasRef = useRef<HTMLCanvasElement>(null);
-  const latest = useRef({ game, showAccessible, sprite, hasSupporterPass });
-  latest.current = { game, showAccessible, sprite, hasSupporterPass };
+  const latest = useRef({ game, showAccessible, hasSupporterPass });
+  latest.current = { game, showAccessible, hasSupporterPass };
 
   useEffect(() => {
+    ensureRaccoonSheetLoaded();
     const boardCanvas = boardCanvasRef.current;
     const beeCanvas = beeCanvasRef.current;
     const boardCtx = boardCanvas?.getContext('2d');
@@ -1673,20 +1814,15 @@ export function GameBoard({
     let tileComboIndex = 0;
     let lastTilePickupAt = 0;
     const particles: Particle[] = [];
-    const flightStates = new Map<number, BeeFlightState>();
+    const flightStates = new Map<number, RaccoonWalkState>();
     const displayRoutes = new Map<string, Point[]>();
-    const hivePulses = new Map<number, HivePulseState>();
+    const hivePulses = new Map<number, BasketPulseState>();
     let previous = performance.now();
     let accum = 0;
     let frame = 0;
 
-    const triggerHivePulse = (hiveIndex: number, accentHex: string, strength = 1) => {
-      const existing = hivePulses.get(hiveIndex);
-      hivePulses.set(hiveIndex, {
-        bounce: Math.min(1, Math.max(existing?.bounce ?? 0, 0.85 * strength)),
-        glow: Math.min(1.15, Math.max(existing?.glow ?? 0, strength)),
-        accentHex,
-      });
+    const triggerBasketBounce = (hiveIndex: number) => {
+      hivePulses.set(hiveIndex, { bounce: 1 });
     };
 
     const spawnPollenBurst = (
@@ -1854,14 +1990,14 @@ export function GameBoard({
         }
       }
 
-      // Clear and paint the lightweight 60fps HTML5 `<canvas>` Beehive + Airborne Honeybee overlay.
+      // Clear and paint the lightweight 60fps overlay: picnic basket + grounded raccoons + particles.
       beeCtx.setTransform(activeDpr, 0, 0, activeDpr, 0, 0);
       beeCtx.clearRect(0, 0, CANVAS_W, CANVAS_H);
 
-      // Subtle color-coordinated highlight on exposed 3D cubes currently targeted by airborne bees.
+      // Subtle color-coordinated highlight on exposed tiles a raccoon is walking over to collect.
       const pulse = 0.44 + Math.sin(now / 145) * 0.24;
       const pulseInset = Math.min(1.1, cell * 0.08);
-      const pulseRadius = Math.min(3, Math.max(1.8, cell * 0.22));
+      const pulseRadius = chicletRadius(cell - pulseInset * 2, cell - pulseInset * 2);
       beeCtx.lineWidth = Math.min(1.5, Math.max(0.95, cell * 0.1));
       board.forEach((row, r) =>
         row.forEach((tile, c) => {
@@ -1882,12 +2018,11 @@ export function GameBoard({
         }),
       );
 
-      // Detect hive launches & return drop-offs so the wooden Beehive pulses golden & bounces gently!
+      // A raccoon dropping its tile off at the basket gives the basket a gentle bounce.
       const activeIds = new Set(current.game.collectors.map((c) => c.id));
       for (const [id, info] of prevReturning) {
         if (!activeIds.has(id)) {
-          triggerHivePulse(info.hiveIndex, info.color, 1.0);
-          spawnPollenBurst(info.x, info.y, info.color, 5, 28, current.hasSupporterPass);
+          triggerBasketBounce(info.hiveIndex);
           prevReturning.delete(id);
         }
       }
@@ -1896,7 +2031,6 @@ export function GameBoard({
         const laneHex = level.palette[collector.colorId];
         if (!seenCollectorIds.has(collector.id)) {
           seenCollectorIds.add(collector.id);
-          triggerHivePulse(hive.index, laneHex, 0.78);
           sfx.playBeeFlutter();
         }
         if (collector.phase === 'returning') {
@@ -1909,43 +2043,50 @@ export function GameBoard({
         }
       }
 
-      // Decay beehive bounce & entrance glow smoothly (scaling cleanly with 2x speed)
       if (!paused && realDelta > 0) {
         for (const [idx, hp] of hivePulses) {
-          hp.bounce = Math.max(0, hp.bounce - realDelta * 4.2 * Math.max(1, speed * 0.75));
-          hp.glow = Math.max(0, hp.glow - realDelta * 2.6 * Math.max(1, speed * 0.75));
-          if (hp.bounce <= 0.001 && hp.glow <= 0.001) {
-            hivePulses.delete(idx);
-          }
+          hp.bounce = Math.max(0, hp.bounce - realDelta * 3.2 * Math.max(1, speed * 0.75));
+          if (hp.bounce <= 0.001) hivePulses.delete(idx);
         }
       }
 
-      // 1. Render Cozy Wooden Beehive(s) centered below the puzzle board with dynamic entrance glow & bounce!
-      const idleHiveGlow = 0.14 + 0.06 * Math.sin(now * 0.003);
+      // 1. Back half of the glossy picnic basket(s) (shadow, grass tufts, dark arched opening) centered below board.
       for (const anchor of hiveAnchors) {
-        const hp = hivePulses.get(anchor.index);
-        drawBeehive(
-          beeCtx,
-          anchor,
-          hp?.bounce ?? 0,
-          Math.min(1.15, idleHiveGlow + (hp?.glow ?? 0)),
-          hp?.accentHex ?? '#fbbf24',
-        );
+        drawPicnicBasket(beeCtx, anchor, hivePulses.get(anchor.index)?.bounce ?? 0, 'back');
       }
 
-      const scale = Math.min(1.16, Math.max(0.68, cell / 14.5));
-      // Big enough to see legs, eyes, and wingbeats (December 2026: 1.6x the original size).
-      const BEE_SIZE = 1.6;
-      const baseBeeScale = scale * (size >= 30 ? 0.98 : size >= 26 ? 1.02 : 1.08) * BEE_SIZE;
-      const trailScale = baseBeeScale / BEE_SIZE;
-      const hoverStandOffPx =
-        current.sprite === 'goldfinch' ? 7.0 * scale : Math.max(2.8, cell * 0.28);
+      // Chunky clay-toy proportions: ~2.45x single tile width, naturally overlapping the cream wooden rail.
+      const tileFacePx = cell - Math.max(0.42, cell * 0.048) * 2;
+      const raccoonSizePx = Math.max(32, Math.min(54, cell * 2.45));
+      const halfStepPx = raccoonSizePx * 0.28;
+      const reachPx = raccoonSizePx * 0.42;
 
-      // Anti-clumping stream spacing along the perimeter track so bees in a slot stream never pile up.
+      // Resolve cached display routes first so we can separate consecutive raccoons cleanly along each rail stream.
+      const routedCollectors = current.game.collectors.map((engineCollector) => {
+        const routeKey = `${engineCollector.id}:${engineCollector.phase}`;
+        let route = displayRoutes.get(routeKey);
+        if (!route) {
+          route = displayRoute(engineCollector, board);
+          displayRoutes.set(routeKey, route);
+        }
+        return { ...engineCollector, path: route };
+      });
+
+      // Calming parade spacing along the perimeter track: separate consecutive raccoons in the same travel
+      // direction while tapering lag smoothly to 0 near the tile & basket so none vanish early or miss pickups.
       const streamGroups = new Map<string, Array<{ collector: Collector; rawProg: number }>>();
-      for (const collector of current.game.collectors) {
+      for (const collector of routedCollectors) {
         const rawProg = collector.progress + renderOffset;
-        const key = `${collector.slotId}:${collector.phase}`;
+        const p0 = collector.path[0];
+        const p1 = collector.path[Math.min(1, collector.path.length - 1)];
+        const pEnd = collector.path[collector.path.length - 1];
+        const pPrev = collector.path[Math.max(0, collector.path.length - 2)];
+        const homeDx =
+          collector.phase === 'outbound'
+            ? (p1?.x ?? 0) - (p0?.x ?? 0)
+            : (pPrev?.x ?? 0) - (pEnd?.x ?? 0);
+        const sideKey = homeDx < -0.1 ? 'L' : homeDx > 0.1 ? 'R' : 'C';
+        const key = `${collector.phase}:${sideKey}`;
         let group = streamGroups.get(key);
         if (!group) {
           group = [];
@@ -1955,27 +2096,38 @@ export function GameBoard({
       }
 
       const spacedProgById = new Map<number, number>();
-      const minStreamGap = size >= 28 ? 1.05 : 1.1;
+      const maxVisualLag = size >= 28 ? 3.4 : 2.8;
       for (const group of streamGroups.values()) {
         group.sort((a, b) => b.rawProg - a.rawProg);
         let leaderProg = Infinity;
         for (const item of group) {
           const maxS = Math.max(0, item.collector.path.length - 1);
-          const desired = Math.max(0, Math.min(maxS, Math.min(item.rawProg, leaderProg - minStreamGap)));
+          const minGap =
+            item.collector.phase === 'returning'
+              ? size >= 28
+                ? 2.05
+                : 1.85
+              : size >= 28
+                ? 1.75
+                : 1.6;
+          const clampedRaw = Math.max(0, Math.min(maxS, item.rawProg));
+          const unclampedTarget = Math.min(clampedRaw, leaderProg - minGap);
+          const requestedLag = Math.max(0, clampedRaw - unclampedTarget);
+          // Smoothly relax separation near the destination so every raccoon reaches its tile and basket on cue,
+          // while keeping newly spawned outbound raccoons neatly spaced right out of the picnic basket.
+          const endEase =
+            item.collector.phase === 'outbound'
+              ? smoothstep(0, 3.6, maxS - clampedRaw)
+              : smoothstep(0, 3.2, maxS - clampedRaw) * smoothstep(0, 1.5, clampedRaw);
+          const appliedLag = Math.min(requestedLag, maxVisualLag * endEase);
+          const desired = Math.max(0, Math.min(maxS, clampedRaw - appliedLag));
           spacedProgById.set(item.collector.id, desired);
           leaderProg = desired;
         }
       }
 
-      const poses = current.game.collectors
-        .map((engineCollector) => {
-          const routeKey = `${engineCollector.id}:${engineCollector.phase}`;
-          let route = displayRoutes.get(routeKey);
-          if (!route) {
-            route = displayRoute(engineCollector, board);
-            displayRoutes.set(routeKey, route);
-          }
-          const collector: Collector = { ...engineCollector, path: route };
+      const poses = routedCollectors
+        .map((collector) => {
           const hive = resolveHiveForCollector(collector, hiveAnchors);
           const rawProg = collector.progress + renderOffset;
           const targetSpacedProg = spacedProgById.get(collector.id) ?? rawProg;
@@ -1987,7 +2139,7 @@ export function GameBoard({
               targetSpacedProg,
               size,
               cell,
-              hoverStandOffPx,
+              reachPx,
               hive,
             );
             const initAngle =
@@ -1996,174 +2148,113 @@ export function GameBoard({
                 : -Math.PI / 2;
             state = {
               angle: initAngle,
-              bank: 0,
               visualProg: targetSpacedProg,
               phase: collector.phase,
-              trail: [],
-              lastTrailAt: 0,
+              stride: collector.id * 1.7,
+              grabPop: 0,
+              lastX: initSample.x,
+              lastY: initSample.y,
             };
             flightStates.set(collector.id, state);
           } else if (state.phase !== collector.phase) {
-            // Seamless handoff from inward harvest dip -> perimeter return glide!
+            // Harvested: trigger snappy 140ms squash-and-stretch grab hop and head home along the rail.
             state.phase = collector.phase;
             state.visualProg = targetSpacedProg;
+            if (collector.phase === 'returning') {
+              state.grabPop = 1;
+            }
           } else if (!paused && realDelta > 0) {
             const progBlend = 1 - Math.exp(-realDelta * 22 * speed);
             state.visualProg += (targetSpacedProg - state.visualProg) * progBlend;
           }
 
+          if (!paused && realDelta > 0 && state.grabPop > 0) {
+            state.grabPop = Math.max(0, state.grabPop - realDelta / 0.14);
+          }
+
           const prog = paused ? targetSpacedProg : state.visualProg;
-          const sample = samplePerimeterTrackFlight(collector, prog, size, cell, hoverStandOffPx, hive);
+          const sample = samplePerimeterTrackFlight(collector, prog, size, cell, reachPx, hive);
 
           const targetAngle =
             Math.hypot(sample.tx, sample.ty) > 0.001 ? Math.atan2(sample.ty, sample.tx) : state.angle;
-
           if (!paused && realDelta > 0) {
-            const angleDiff = wrapAngle(targetAngle - state.angle);
             state.angle = lerpAngle(state.angle, targetAngle, 1 - Math.exp(-realDelta * 16 * speed));
-            const targetBank = Math.max(-0.4, Math.min(0.4, angleDiff * 1.15));
-            state.bank += (targetBank - state.bank) * (1 - Math.exp(-realDelta * 13));
           }
 
-          // Calming subtle lateral hover weave along the perimeter track, zeroed cleanly at hive & inward cube dip!
-          const weaveEnvelope =
-            smoothstep(0.15, 0.9, sample.fromHive) * smoothstep(0.15, 0.85, sample.distFromTile);
-          const weavePhase = now * 0.0046 + collector.id * 2.39996;
-          let slotHash = 0;
-          for (let i = 0; i < collector.slotId.length; i += 1) {
-            slotHash = (slotHash * 31 + collector.slotId.charCodeAt(i)) | 0;
+          // Locked to the rail centerline: no lateral weave, hover, or drift.
+          const renderX = sample.x;
+          const renderY = sample.y;
+          const walked = Math.hypot(renderX - state.lastX, renderY - state.lastY);
+          if (!paused && walked < cell * 3) {
+            state.stride += (walked / halfStepPx) * Math.PI;
           }
-          const slotLaneOffset = ((Math.abs(slotHash) % 5) - 2) * 0.55;
-          const lateralWeave =
-            (Math.sin(weavePhase) * 1.45 * baseBeeScale + slotLaneOffset) * weaveEnvelope;
-          const nx = -Math.sin(state.angle);
-          const ny = Math.cos(state.angle);
-          const renderX = sample.x + nx * lateralWeave;
-          const renderY = sample.y + ny * lateralWeave;
-
-          if (!paused && sample.alpha > 0.25 && sample.fromHive > 0.25 && now - state.lastTrailAt >= 18) {
-            state.trail.unshift({ x: renderX, y: renderY });
-            if (state.trail.length > 8) state.trail.length = 8;
-            state.lastTrailAt = now;
-          }
-
-          const laneHex = level.palette[collector.colorId];
-          const profile = getBeeColorProfile(laneHex);
-
-          // Subtle golden/color pollen motes along the perimeter track
-          if (
-            !paused &&
-            realDelta > 0 &&
-            particles.length < 240 &&
-            sample.fromHive > 0.55 &&
-            Math.random() < Math.min(0.28, realDelta * speed * (current.hasSupporterPass ? 6.5 : 3.8))
-          ) {
-            const trailColor = current.hasSupporterPass && collector.id % 3 === 0 ? '#7ee8ff' : laneHex;
-            particles.push({
-              x: renderX - Math.cos(state.angle) * 4.2 * baseBeeScale + (Math.random() - 0.5) * 2.0,
-              y: renderY - Math.sin(state.angle) * 4.2 * baseBeeScale + (Math.random() - 0.5) * 2.0,
-              vx: (Math.random() - 0.5) * 7,
-              vy: -3.5 - Math.random() * 7,
-              life: 0,
-              maxLife: 0.3 + Math.random() * 0.2,
-              size: 1.1 + Math.random() * 1.0,
-              color: trailColor,
-              kind: current.hasSupporterPass ? 'sparkle' : 'pollen',
-            });
-          }
+          state.lastX = renderX;
+          state.lastY = renderY;
 
           return {
             collector,
-            profile,
+            hive,
+            profile: getBeeColorProfile(level.palette[collector.colorId]),
             sample,
             renderX,
             renderY,
             heading: state.angle,
-            bank: state.bank,
-            trail: state.trail,
+            stride: state.stride,
+            grabPop: state.grabPop,
           };
         })
         .sort((a, b) => a.renderY - b.renderY);
 
-      // 2. Draw fading color-coordinated flight trails.
-      beeCtx.save();
-      beeCtx.lineCap = 'round';
-      beeCtx.lineJoin = 'round';
-      for (const { profile, sample, trail } of poses) {
-        if (trail.length < 2 || sample.alpha <= 0.05) continue;
-        for (let i = 0; i < trail.length - 1; i += 1) {
-          const tFrac = 1 - i / trail.length;
-          const fade = tFrac * tFrac * sample.alpha;
-          const p0 = trail[i];
-          const p1 = trail[i + 1];
-
-          // Outer contrast ribbon
-          beeCtx.globalAlpha = fade;
-          beeCtx.strokeStyle = profile.trailUnder;
-          beeCtx.lineWidth = Math.max(1.2, 4.4 * trailScale * tFrac);
+      const drawPose = ({
+        collector,
+        hive,
+        profile,
+        sample,
+        renderX,
+        renderY,
+        heading,
+        stride,
+        grabPop,
+      }: (typeof poses)[number]) => {
+        if (sample.alpha <= 0.02) return;
+        beeCtx.save();
+        // Clip deep-inside basket raccoons cleanly at the front rim line so tails never poke through the wicker body.
+        if (sample.fromHive < 0.56) {
           beeCtx.beginPath();
-          beeCtx.moveTo(p0.x, p0.y);
-          beeCtx.lineTo(p1.x, p1.y);
-          beeCtx.stroke();
-
-          // Softly glowing color-matched inner ribbon core
-          beeCtx.globalAlpha = 0.58 * fade;
-          beeCtx.strokeStyle = profile.trailCore;
-          beeCtx.lineWidth = Math.max(0.75, 2.35 * trailScale * tFrac);
-          beeCtx.beginPath();
-          beeCtx.moveTo(p0.x, p0.y);
-          beeCtx.lineTo(p1.x, p1.y);
-          beeCtx.stroke();
-
-          if (current.hasSupporterPass && i % 3 === 0) {
-            beeCtx.strokeStyle = 'rgba(130, 236, 255, 0.55)';
-            beeCtx.lineWidth = Math.max(0.55, 1.2 * trailScale * tFrac);
-            beeCtx.beginPath();
-            beeCtx.moveTo(p0.x, p0.y);
-            beeCtx.lineTo(p1.x, p1.y);
-            beeCtx.stroke();
-          }
+          beeCtx.rect(0, 0, CANVAS_W, hive.entranceY + 5 * hive.scale);
+          beeCtx.clip();
         }
-      }
-      beeCtx.globalAlpha = 1;
-      beeCtx.restore();
-
-      // 4. Draw all active 60fps airborne Prairie Honeybees (1.15x cruise -> 0.95x touchdown -> 1.15x carrying orb!).
-      for (const { collector, profile, sample, renderX, renderY, heading, bank } of poses) {
-        if (sample.alpha <= 0.02) continue;
-        const carry = collector.phase === 'returning';
-        const effectiveScale = baseBeeScale * sample.scaleMult;
         beeCtx.globalAlpha = sample.alpha;
-        if (current.sprite === 'goldfinch') {
-          drawGoldfinch(
-            beeCtx,
-            renderX,
-            renderY,
-            scale * sample.scaleMult,
-            sample.altitude,
-            heading,
-            now,
-            collector.id,
-            carry ? profile.shades : null,
-          );
-        } else {
-          drawHoneybee(
-            beeCtx,
-            renderX,
-            renderY,
-            effectiveScale,
-            sample.altitude,
-            sample.isLandingHover,
-            heading,
-            bank,
-            now,
-            collector.id,
-            carry,
-            profile,
-            current.hasSupporterPass,
-          );
-        }
-        beeCtx.globalAlpha = 1;
+        drawClayRaccoon(
+          beeCtx,
+          renderX,
+          renderY,
+          raccoonSizePx * sample.scaleMult,
+          raccoonSizePx,
+          tileFacePx,
+          heading,
+          stride,
+          grabPop,
+          collector.phase === 'returning',
+          profile,
+          activeDpr,
+        );
+        beeCtx.restore();
+      };
+
+      // 2. Raccoons emerging from or ducking into the basket opening render BEHIND the front rim, gingham lid & handle.
+      for (const pose of poses) {
+        if (pose.sample.fromHive < 0.72) drawPose(pose);
+      }
+
+      // 3. Front wall, rolled rim, overhanging red gingham lid & arched handle of the picnic basket(s).
+      for (const anchor of hiveAnchors) {
+        drawPicnicBasket(beeCtx, anchor, hivePulses.get(anchor.index)?.bounce ?? 0, 'front');
+      }
+
+      // 4. Raccoons trotting freely along the perimeter rail & board render cleanly above the basket rim/handle.
+      for (const pose of poses) {
+        if (pose.sample.fromHive >= 0.72) drawPose(pose);
       }
 
       if (flightStates.size > 200) {
@@ -2282,7 +2373,7 @@ export function GameBoard({
           ref={beeCanvasRef}
           className="board-bee-canvas"
           role="img"
-          aria-label="Puzzle board: honeybees fly out of the beehive, around the track to their matching cubes, and carry them home"
+          aria-label="Puzzle board: raccoons trot out of the picnic basket, around the wooden rail to their matching tiles, and carry them home"
         />
       </div>
     </>
@@ -2330,22 +2421,6 @@ export function Cube({
         <span className="cube-question">?</span>
       ) : (
         <span className="cube-number">{count}</span>
-      )}
-      {status === 'SPAWNING' && (
-        <svg className="cube-tractor" viewBox="0 0 36 26" aria-hidden="true">
-          {/* Top-down color-coordinated mini Prairie Honeybee hovering above an active holding-slot cube */}
-          <ellipse cx="15" cy="5.5" rx="7.2" ry="4.1" transform="rotate(-18 15 5.5)" fill="rgba(255,255,255,0.92)" stroke="#785e3a" strokeWidth="1" />
-          <ellipse cx="15" cy="20.5" rx="7.2" ry="4.1" transform="rotate(18 15 20.5)" fill="rgba(255,255,255,0.92)" stroke="#785e3a" strokeWidth="1" />
-          <path d="M27.5 10.5 Q31 8.5 33 7.2 M27.5 15.5 Q31 17.5 33 18.8" fill="none" stroke="#26140a" strokeWidth="1.4" strokeLinecap="round" />
-          <ellipse cx="12.5" cy="13" rx="7.8" ry="5.6" fill="#ffd43b" stroke="#26140a" strokeWidth="1.4" />
-          <rect x="8.2" y="7.8" width="4.4" height="10.4" rx="1.6" fill="var(--c)" />
-          <path d="M7.6 8.3 V17.7 M12.8 7.6 V18.4 M16.8 8.2 V17.8" stroke="#2b160b" strokeWidth="1.9" />
-          <circle cx="21.4" cy="13" r="4.2" fill="#4e2b13" stroke="#26140a" strokeWidth="1.3" />
-          <circle cx="21.4" cy="13" r="2.8" fill="var(--c)" stroke="#26140a" strokeWidth="0.9" />
-          <ellipse cx="26.3" cy="13" rx="2.7" ry="3.2" fill="#2a160c" />
-          <circle cx="27.0" cy="11.5" r="0.65" fill="#fff8e1" />
-          <circle cx="27.0" cy="14.5" r="0.65" fill="#fff8e1" />
-        </svg>
       )}
       {status === 'PARKED' && (
         <span className="cube-zzz" aria-hidden="true">

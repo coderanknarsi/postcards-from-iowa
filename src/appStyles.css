@@ -4509,3 +4509,260 @@ select {
 
 
 
+
+
+/* ---------- Weekly Neighbor Puzzle, Attribution, Thanks & Reward Popups ---------- */
+
+.weekly-local-tag {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(254, 243, 199, 0.96);
+  border: 1px solid rgba(180, 83, 9, 0.35);
+  color: #78350f;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hud-neighbor-attribution {
+  margin: 1px 0 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #fef3c7;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.weekly-spotlight-card {
+  position: relative;
+  width: min(360px, 92vw);
+  background: linear-gradient(180deg, #fffdf7 0%, #f9eed7 100%);
+  border: 3px solid #d97706;
+  border-radius: 22px;
+  padding: 22px 20px 20px;
+  box-shadow: 0 18px 42px rgba(24, 15, 7, 0.42);
+  text-align: center;
+  color: #3f2814;
+}
+
+.weekly-spotlight-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.weekly-spotlight-heading {
+  margin: 10px 0 8px;
+  font-size: 22px;
+  font-weight: 900;
+  color: #451a03;
+}
+
+.weekly-spotlight-attribution {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(180, 83, 9, 0.22);
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: #78350f;
+}
+
+.weekly-spotlight-teaser {
+  margin: 0 0 16px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: #573a1f;
+}
+
+.weekly-spotlight-actions {
+  display: flex;
+  justify-content: center;
+}
+
+.postcard-neighbor-credit {
+  margin: 2px 0 6px;
+  font-size: 12.5px;
+  color: #78350f;
+}
+
+.neighbor-thanks-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin: 8px 0 10px;
+}
+
+.neighbor-thanks-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 2px solid #e11d48;
+  background: #fff1f2;
+  color: #be123c;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.neighbor-thanks-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background: #ffe4e6;
+}
+
+.neighbor-thanks-btn.is-thanked {
+  background: #e11d48;
+  color: #ffffff;
+  cursor: default;
+}
+
+.neighbor-thanks-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.12);
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.neighbor-thanks-caption {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #7c5230;
+}
+
+.celebrate-submit-own-link {
+  margin-top: 6px;
+  font-size: 12.5px;
+  opacity: 0.9;
+}
+
+.photo-reward-card {
+  position: relative;
+  width: min(360px, 92vw);
+  border-radius: 22px;
+  padding: 24px 20px 20px;
+  background: linear-gradient(180deg, #fffdf7 0%, #fef3c7 100%);
+  border: 3px solid #d97706;
+  box-shadow: 0 20px 44px rgba(18, 12, 6, 0.45);
+  text-align: center;
+  color: #3f2814;
+}
+
+.photo-reward-card.is-blue-ribbon {
+  background: linear-gradient(180deg, #f0f9ff 0%, #dbeafe 100%);
+  border-color: #2563eb;
+  color: #1e3a8a;
+}
+
+.photo-reward-ribbon {
+  width: 54px;
+  height: 54px;
+  margin: 0 auto 10px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f59e0b;
+  color: #ffffff;
+  box-shadow: 0 6px 16px rgba(217, 119, 6, 0.35);
+}
+
+.photo-reward-card.is-blue-ribbon .photo-reward-ribbon {
+  background: #2563eb;
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.38);
+}
+
+.photo-reward-eyebrow {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+
+.photo-reward-title {
+  margin: 6px 0 12px;
+  font-size: 21px;
+  font-weight: 900;
+  line-height: 1.2;
+}
+
+.photo-reward-thumb-wrap {
+  width: 140px;
+  height: 100px;
+  margin: 0 auto 12px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 3px solid #ffffff;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
+}
+
+.photo-reward-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.photo-reward-desc {
+  margin: 0 0 14px;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.photo-reward-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.photo-reward-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1.5px solid rgba(180, 83, 9, 0.28);
+  font-size: 13px;
+  font-weight: 800;
+  color: #451a03;
+}
+
+.photo-reward-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

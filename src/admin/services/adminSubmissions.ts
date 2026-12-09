@@ -2,7 +2,7 @@ import {
   formatCommunityCountyLabel,
   type CommunityPhoto,
 } from '../../communityPhotos';
-import type { ScheduleInput, FeaturedPuzzle } from '../../featured';
+import { weekKeyForDate, type ScheduleInput, type FeaturedPuzzle } from '../../featured';
 import type { ArtFile } from '../../levels';
 import type { StudioSettings } from '../../photoToLevel';
 import {
@@ -307,21 +307,26 @@ export async function listScheduledFeaturedPuzzles(fromDay?: string): Promise<Fe
 }
 
 export async function scheduleAdminFeaturedPuzzle({ photoData, ...puzzle }: ScheduleInput): Promise<FeaturedPuzzle> {
+  const normalizedDay = weekKeyForDate(puzzle.day);
+  const normalizedPuzzle = { ...puzzle, day: normalizedDay };
   if (isAdminDevSandboxActive()) {
-    const saved: FeaturedPuzzle = { ...puzzle, photo: photoData };
+    const saved: FeaturedPuzzle = { ...normalizedPuzzle, photo: photoData };
     await withStore(FEATURED_STORE, 'readwrite', (store) => store.put(saved));
-    if (puzzle.submissionId) {
-      await reviewAdminSubmission(puzzle.submissionId, 'approved');
+    if (normalizedPuzzle.submissionId) {
+      await updateAdminSubmission(normalizedPuzzle.submissionId, {
+        status: 'approved',
+        featuredOn: normalizedDay,
+      });
     }
-    recordSandboxAudit('featured_puzzle.schedule', 'featured_puzzle', puzzle.day, {
-      county: puzzle.county,
-      sponsored: Boolean(puzzle.sponsorId || puzzle.sponsorshipId),
+    recordSandboxAudit('featured_puzzle.schedule', 'featured_puzzle', normalizedDay, {
+      county: normalizedPuzzle.county,
+      sponsored: Boolean(normalizedPuzzle.sponsorId || normalizedPuzzle.sponsorshipId),
     });
     return saved;
   }
 
   const sb = getAdminSupabase();
-  const path = `${puzzle.day}-${Math.random().toString(36).slice(2, 10)}.jpg`;
+  const path = `${normalizedDay}-${Math.random().toString(36).slice(2, 10)}.jpg`;
   const upload = await sb.storage
     .from('featured')
     .upload(path, dataUrlToBlob(photoData), { contentType: 'image/jpeg' });
@@ -330,21 +335,21 @@ export async function scheduleAdminFeaturedPuzzle({ photoData, ...puzzle }: Sche
   try {
     const { data, error } = await withTimeout(
       sb.rpc('admin_schedule_featured_puzzle', {
-        p_day: puzzle.day,
-        p_title: puzzle.title,
-        p_town: puzzle.town,
-        p_county: puzzle.county,
-        p_story: puzzle.story,
-        p_credit: puzzle.credit,
-        p_art: puzzle.art,
-        p_settings: puzzle.settings,
-        p_seed: puzzle.seed,
+        p_day: normalizedDay,
+        p_title: normalizedPuzzle.title,
+        p_town: normalizedPuzzle.town,
+        p_county: normalizedPuzzle.county,
+        p_story: normalizedPuzzle.story,
+        p_credit: normalizedPuzzle.credit,
+        p_art: normalizedPuzzle.art,
+        p_settings: normalizedPuzzle.settings,
+        p_seed: normalizedPuzzle.seed,
         p_photo_path: path,
-        p_submission_id: puzzle.submissionId ?? null,
-        p_studio: puzzle.settings,
+        p_submission_id: normalizedPuzzle.submissionId ?? null,
+        p_studio: normalizedPuzzle.settings,
         p_slug: null,
-        p_sponsor_id: puzzle.sponsorId ?? null,
-        p_sponsor_story_blurb: puzzle.story || null,
+        p_sponsor_id: normalizedPuzzle.sponsorId ?? null,
+        p_sponsor_story_blurb: normalizedPuzzle.story || null,
       }),
     );
     if (error) throw new Error(error.message);
@@ -353,8 +358,8 @@ export async function scheduleAdminFeaturedPuzzle({ photoData, ...puzzle }: Sche
       await sb.storage.from('featured').remove([result.previousPhotoPath]).catch(() => undefined);
     }
     return {
-      ...puzzle,
-      sponsorshipId: result.sponsorshipId ?? puzzle.sponsorshipId,
+      ...normalizedPuzzle,
+      sponsorshipId: result.sponsorshipId ?? normalizedPuzzle.sponsorshipId,
       photo: sb.storage.from('featured').getPublicUrl(path).data.publicUrl,
     };
   } catch (err) {

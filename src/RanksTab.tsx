@@ -109,12 +109,31 @@ export const LEADERBOARD_UNLOCK = 10;
 function MiniTractorAvatar() {
   return (
     <svg viewBox="0 0 40 40" aria-hidden="true">
-      <ellipse cx="13" cy="18" rx="8.5" ry="5" transform="rotate(-24 13 18)" fill="rgba(255,255,255,0.9)" stroke="#93c5fd" strokeWidth="1.4" />
-      <ellipse cx="27" cy="18" rx="8.5" ry="5" transform="rotate(24 27 18)" fill="rgba(255,255,255,0.9)" stroke="#93c5fd" strokeWidth="1.4" />
-      <ellipse cx="20" cy="24" rx="7.6" ry="9.4" fill="#fbbf24" stroke="#3b200c" strokeWidth="2" />
-      <path d="M13.4 22 Q20 23.6 26.6 22 M13.8 26.8 Q20 28.4 26.2 26.8" stroke="#3b200c" strokeWidth="2.6" strokeLinecap="round" fill="none" />
-      <circle cx="20" cy="13.5" r="5" fill="#6b3d17" stroke="#3b200c" strokeWidth="1.6" />
-      <path d="M17.5 9.2 Q15.5 5.6 13.2 5.4 M22.5 9.2 Q24.5 5.6 26.8 5.4" stroke="#3b200c" strokeWidth="1.8" strokeLinecap="round" fill="none" />
+      {/* Pointed raccoon ears */}
+      <path d="M9.5 16.5 L8.2 6.8 L17 11.2 Z" fill="#6f6a64" stroke="#2c221b" strokeWidth="1.7" strokeLinejoin="round" />
+      <path d="M10.8 14.5 L10.2 9.4 L15 11.8 Z" fill="#f2d5c4" />
+      <path d="M30.5 16.5 L31.8 6.8 L23 11.2 Z" fill="#6f6a64" stroke="#2c221b" strokeWidth="1.7" strokeLinejoin="round" />
+      <path d="M29.2 14.5 L29.8 9.4 L25 11.8 Z" fill="#f2d5c4" />
+      {/* Plump warm-grey raccoon face */}
+      <ellipse cx="20" cy="22" rx="13.5" ry="11.6" fill="#9c968e" stroke="#2c221b" strokeWidth="1.8" />
+      <ellipse cx="16.5" cy="15.8" rx="6.5" ry="3.2" fill="rgba(255,255,255,0.28)" />
+      {/* Soft cream cheeks & forehead highlight */}
+      <path d="M9 24.5 Q20 33.8 31 24.5 Q26 21 20 21.8 Q14 21 9 24.5 Z" fill="#f7f2ea" />
+      {/* Classic dark bandit mask */}
+      <ellipse cx="14.2" cy="20.4" rx="5.3" ry="3.8" transform="rotate(-14 14.2 20.4)" fill="#2d2520" />
+      <ellipse cx="25.8" cy="20.4" rx="5.3" ry="3.8" transform="rotate(14 25.8 20.4)" fill="#2d2520" />
+      {/* Bright friendly eyes with catchlights */}
+      <circle cx="14.8" cy="20.2" r="2.2" fill="#ffffff" />
+      <circle cx="25.2" cy="20.2" r="2.2" fill="#ffffff" />
+      <circle cx="15.1" cy="20.4" r="1.25" fill="#17110d" />
+      <circle cx="24.9" cy="20.4" r="1.25" fill="#17110d" />
+      <circle cx="15.5" cy="19.8" r="0.5" fill="#ffffff" />
+      <circle cx="25.3" cy="19.8" r="0.5" fill="#ffffff" />
+      {/* Cream snout, glossy button nose & friendly smile */}
+      <ellipse cx="20" cy="25.6" rx="5.2" ry="3.7" fill="#fffaf3" />
+      <ellipse cx="20" cy="24.4" rx="2.3" ry="1.6" fill="#1d1510" />
+      <circle cx="19.2" cy="23.9" r="0.55" fill="rgba(255,255,255,0.8)" />
+      <path d="M17.4 27.6 Q20 29.8 22.6 27.6" fill="none" stroke="#2c221b" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
 }
@@ -130,7 +149,7 @@ const EARNING_GUIDE: ReadonlyArray<{ source: string; detail: string; amount: str
   { source: 'First-time level clear', detail: 'Every new road-trip puzzle', amount: '+100' },
   { source: '3★ Clean Harvest bonus', detail: 'No boosters used (or upgrading 2★ → 3★)', amount: '+50' },
   { source: 'Iowa Showdown (1v1)', detail: 'Win 3 (+75) & Win 5 Blue Ribbon (+150)', amount: '+75–150' },
-  { source: 'Daily Puzzle', detail: '+10 per streak day (up to +70)', amount: '+150–220' },
+  { source: 'Weekly Puzzle', detail: '+10 per streak week (up to +70)', amount: '+150–220' },
   { source: "Neighbor's Postcard", detail: 'Featured community photo puzzle', amount: '+100' },
   { source: 'County Complete', detail: 'Finishing every stop in a county', amount: '+300', exempt: true },
   { source: 'Replaying cleared levels', detail: 'By difficulty · halves with boosters or repeats', amount: '+10–40' },
@@ -205,7 +224,7 @@ export function OfficialRulesModal({
               <p>
                 Up to <b>{DAILY_COUNTED_CAP.toLocaleString()} gameplay Pop Cans a day</b> count toward Weekly, Monthly,
                 and Yearly Prize Boards (one-time county milestones always count on top). Daily Rewards, Sharing,
-                Neighbor Invites, and approved Neighbor Postcard photos reward bonus <b>Coins, Boosters, or Honey Jars</b>
+                Neighbor Invites, and approved Neighbor Postcard photos reward bonus <b>Coins, Boosters, or Sweet Corn</b>
                 —never Pop Cans—so steady daily puzzle skill wins every board!
               </p>
             </div>
@@ -251,9 +270,9 @@ export function OfficialRulesModal({
             <p className="rules-highlight">
               <b>No Purchase Necessary.</b> No purchase or payment of any kind is necessary to enter or win, and making
               a purchase will not increase your chances of winning. {APP_NAME} is free to play. Coins, boosters,
-              Honey Jars, and speed boosts are earned through play and cannot be bought with real money. The optional Iowa
-              Clean Water Pass removes forced banner/interstitial ads and adds a cosmetic supporter badge &amp; bee wings
-              only—it grants zero Pop Cans, coins, boosters, Honey Jars, or speed advantages. Watching ads is always optional and never
+              Sweet Corn, and speed boosts are earned through play and cannot be bought with real money. The optional Iowa
+              Clean Water Pass removes forced banner/interstitial ads and adds a cosmetic supporter badge &amp; Clean Water flair
+              only—it grants zero Pop Cans, coins, boosters, Sweet Corn, or speed advantages. Watching ads is always optional and never
               awards Pop Cans.{' '}
               <i>
                 (Placeholder Official Rules for launch — update final prize ARVs, contest dates, and organizer mailing
@@ -296,19 +315,19 @@ export function OfficialRulesModal({
             </p>
             <p>
               <b>How Pop Cans Count:</b> First-time level clears (100), 3★ Clean Harvest bonus (+50), replays (10–40 by
-              difficulty, halved if a booster is used and halved on same-day repeats), Daily Puzzle first clear each
-              Central Time day (150 + streak bonus; same-day Daily Puzzle replays award 0 Pop Cans), and Neighbors&apos;
+              difficulty, halved if a booster is used and halved on same-day repeats), Weekly Puzzle first clear each
+              Central Time week (150 + streak bonus; same-week Weekly Puzzle replays award 0 Pop Cans), and Neighbors&apos;
               Postcards (100) count up to <b>{DAILY_COUNTED_CAP.toLocaleString()} Pop Cans per day</b> toward Prize
               Boards. One-time County Complete (+300) milestones count in full above the daily cap. Daily Rewards,
               Sharing, Neighbor Invites (+75 Coins after Level 3), and approved Neighbor Postcards (+50–150 Coins) award
-              in-game Coins, Boosters, or Honey Jars only and never grant Pop Cans. Pop Cans have no cash or redemption
+              in-game Coins, Boosters, or Sweet Corn only and never grant Pop Cans. Pop Cans have no cash or redemption
               value and cannot be transferred.
             </p>
             <p>
               <b>Tie-Breakers &amp; Clear Time:</b> Every leaderboard row displays each player&apos;s counted Pop Cans
               alongside their <b>total active time used to pass levels</b> during that period. Ties break strictly in
               order by (1) most counted Pop Cans in the period (capped at {DAILY_COUNTED_CAP.toLocaleString()}/day CT),
-              (2) most clean 3★ clears in the period, (3) fastest cumulative clean 3★ Daily Puzzle active clear time for
+              (2) most clean 3★ clears in the period, (3) fastest cumulative clean 3★ Weekly Puzzle active clear time for
               that period (0 boosters, 0 rescues; exact cumulative time when Daily clear counts match, or lowest average
               clean Daily clear time otherwise), (4) fastest level clear time across passed levels in that period (exact
               total clear time when passed level counts match, or lowest average clear time per level otherwise), and
@@ -884,7 +903,7 @@ function ShowdownArenaPanel({
                     )}
                     {tier.honeyJars > 0 && (
                       <span className="sd-reward-chip is-honey">
-                        <DieselCan size={13} /> +{tier.honeyJars} Honey Jar
+                        <DieselCan size={13} /> +{tier.honeyJars} Sweet Corn
                       </span>
                     )}
                   </div>
@@ -1305,8 +1324,8 @@ export function RanksTab({
       starGap > 0
         ? `Earn ${starGap + 1} more clean 3★ clear${starGap + 1 === 1 ? '' : 's'} (no boosters) to win the tie-breaker.`
         : prizeSpotLeader.totalClearSeconds > 0
-          ? `Improve today's clean 3★ Daily Puzzle speed or beat ${prizeSpotLeader.handle}'s level clear pace (${formatClearDuration(prizeSpotLeader.totalClearSeconds)} across ${prizeSpotLeader.levelsCleared} lvls).`
-          : `Improve today's clean 3★ Daily Puzzle speed or keep faster clean level clear times to win the tie-breaker.`;
+          ? `Improve this week's clean 3★ Weekly Puzzle speed or beat ${prizeSpotLeader.handle}'s level clear pace (${formatClearDuration(prizeSpotLeader.totalClearSeconds)} across ${prizeSpotLeader.levelsCleared} lvls).`
+          : `Improve this week's clean 3★ Weekly Puzzle speed or keep faster clean level clear times to win the tie-breaker.`;
   } else {
     const needed = cansBehindLeader + 1;
     const estCleanLevels = Math.max(1, Math.ceil(Math.min(needed, Math.max(150, todayRoom)) / 150));
@@ -1317,7 +1336,7 @@ export function RanksTab({
     whatToDoHeadline = `Need +${needed.toLocaleString()} Pop Cans to pass #${prizeSpotLeader.rank} ${prizeSpotLeader.handle}`;
     whatToDoDetail =
       todayRoom >= needed
-        ? `Clear ~${estCleanLevels} clean 3★ level${estCleanLevels === 1 ? '' : 's'} (150 each) or today's Daily Puzzle — ${todayRoom.toLocaleString()} Pop Cans still available today.${leaderPaceSuffix}`
+        ? `Clear ~${estCleanLevels} clean 3★ level${estCleanLevels === 1 ? '' : 's'} (150 each) or this week's Weekly Puzzle — ${todayRoom.toLocaleString()} Pop Cans still available today.${leaderPaceSuffix}`
         : todayRoom > 0
           ? `Earn ${todayRoom.toLocaleString()} more Pop Cans today to fill your 1,000/day cap, then keep climbing after 12:00 AM CT (County Complete +300 counts above cap).`
           : `Today's 1,000/day cap is full! Complete a County (+300 bonus above cap) or return at 12:00 AM CT when your daily cap resets.`;

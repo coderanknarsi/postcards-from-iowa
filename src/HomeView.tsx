@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  Award,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -38,7 +39,7 @@ import {
 } from 'lucide-react';
 import { CHAPTERS, LEVELS, type Chapter, type Level } from './game';
 import iowaMap from './iowa-map.json';
-import { CREDITS, NeighborPostcardCard, PostcardPhoto, photoUrl } from './Postcard';
+import { CREDITS, NeighborPostcardCard, NeighborThanksButton, PostcardPhoto, photoUrl } from './Postcard';
 import { homeCommunityPhotos, type CommunityPhoto } from './communityPhotos';
 import { SubmitPhotoModal } from './SubmitPhotoModal';
 import {
@@ -83,6 +84,8 @@ import {
 } from './RanksTab';
 import {
   buildLandmarkShareText,
+  buildNeighborApprovedShareText,
+  buildNeighborFeaturedShareText,
   buildNeighborSnapshotShareText,
   shareContent,
   shareLinkWithInvite,
@@ -101,9 +104,11 @@ import {
   chapterProgress,
   chapterStars,
   currentLevelId,
+  currentWeekKey,
   DAILY_BONUS_COINS,
   hasFreeDailyReward,
   hasUnclaimedDailyReward,
+  isWeeklyDone,
   levelById,
   levelStars,
   MAX_SHOWDOWN_TICKETS,
@@ -113,6 +118,7 @@ import {
   todayDateKey,
   totalStars,
   type LeaderboardProfile,
+  type PhotoXpNotice,
   type Progress,
   type Settings,
 } from './progress';
@@ -591,94 +597,28 @@ function DailyRibbonBadge({ done, featured }: { done: boolean; featured: boolean
   );
 }
 
-/* ---------- home scene (original Iowa prairie apiary & wildflower meadow) ---------- */
-
-type MeadowSpotId = 'center' | 'clover' | 'susan' | 'coneflower' | 'daisy' | 'hive';
-
-interface MeadowSpot {
-  id: MeadowSpotId;
-  x: number;
-  y: number;
-  /** Preferred facing when settled at this spot: 1 = right, -1 = left. */
-  restFacing: 1 | -1;
-  isFlower: boolean;
-}
-
-const MEADOW_SPOTS: Record<MeadowSpotId, MeadowSpot> = {
-  center: { id: 'center', x: 162, y: 78, restFacing: 1, isFlower: false },
-  clover: { id: 'clover', x: 115, y: 112, restFacing: -1, isFlower: true },
-  susan: { id: 'susan', x: 238, y: 88, restFacing: 1, isFlower: true },
-  coneflower: { id: 'coneflower', x: 278, y: 74, restFacing: 1, isFlower: true },
-  daisy: { id: 'daisy', x: 308, y: 106, restFacing: 1, isFlower: true },
-  hive: { id: 'hive', x: 74, y: 128, restFacing: -1, isFlower: false },
-};
-
-const FLOWER_SPOT_IDS: MeadowSpotId[] = ['susan', 'coneflower', 'daisy', 'clover'];
-
-const FLOWER_ROOTS: Record<'clover' | 'susan' | 'coneflower' | 'daisy', { x: number; y: number }> = {
-  clover: { x: 115, y: 168 },
-  susan: { x: 240, y: 169 },
-  coneflower: { x: 276, y: 170 },
-  daisy: { x: 304, y: 169 },
-};
-
-interface PollenSpark {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  age: number;
-  life: number;
-  r: number;
-  color: string;
-}
+/* ---------- home scene (cozy Midwest picnic basket, sweet corn & grounded raccoon mascot) ---------- */
 
 function MascotTractor({
   hasSupporterPass = false,
   zipNonce = 0,
 }: {
   hasSupporterPass?: boolean;
-  /** Incremented when the player taps the meadow so Sunny immediately zips to a flower! */
+  /** Incremented when the player taps the raccoon so it gives a joyful bounce and wave. */
   zipNonce?: number;
 }) {
-  const beeGroupRef = useRef<SVGGElement | null>(null);
-  const beeBodyFlipRef = useRef<SVGGElement | null>(null);
-  const wingBackRef = useRef<SVGEllipseElement | null>(null);
-  const wingFrontRef = useRef<SVGEllipseElement | null>(null);
-  const beeShadowRef = useRef<SVGEllipseElement | null>(null);
-  const flightTrailRef = useRef<SVGPathElement | null>(null);
-  const sparkGroupRef = useRef<SVGGElement | null>(null);
-  const hiveGlowRef = useRef<SVGCircleElement | null>(null);
-  const flowerRefs = useRef<Record<string, SVGGElement | null>>({
-    clover: null,
-    susan: null,
-    coneflower: null,
-    daisy: null,
-  });
+  const bodyBounceRef = useRef<SVGGElement | null>(null);
+  const shadowRef = useRef<SVGEllipseElement | null>(null);
+  const waveArmRef = useRef<SVGGElement | null>(null);
+  const tailRef = useRef<SVGGElement | null>(null);
+  const headTiltRef = useRef<SVGGElement | null>(null);
+  const celebrateUntilRef = useRef(0);
 
-  const flightStateRef = useRef({
-    mode: 'hover' as 'hover' | 'zip',
-    spot: 'center' as MeadowSpotId,
-    fromX: MEADOW_SPOTS.center.x,
-    fromY: MEADOW_SPOTS.center.y,
-    ctrlX: MEADOW_SPOTS.center.x,
-    ctrlY: MEADOW_SPOTS.center.y - 34,
-    toSpot: 'susan' as MeadowSpotId,
-    x: MEADOW_SPOTS.center.x,
-    y: MEADOW_SPOTS.center.y,
-    facing: 1 as number, // smoothly interpolated between -1 and 1
-    tiltDeg: -4,
-    timer: 0,
-    duration: 2.4,
-    hopsRemaining: 0,
-    pollenLoad: 0,
-    trail: [] as Array<{ x: number; y: number }>,
-    sparks: [] as PollenSpark[],
-    flowerDip: { clover: 0, susan: 0, coneflower: 0, daisy: 0 } as Record<string, number>,
-    sparkAccumulator: 0,
-  });
-
-  const triggerZipRef = useRef<((preferFlower?: boolean) => void) | null>(null);
+  useEffect(() => {
+    if (zipNonce > 0) {
+      celebrateUntilRef.current = performance.now() + 950;
+    }
+  }, [zipNonce]);
 
   useEffect(() => {
     const reducedMotion =
@@ -686,289 +626,52 @@ function MascotTractor({
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    const st = flightStateRef.current;
-
-    const spawnPollenBurst = (bx: number, by: number, count: number) => {
-      const palette = hasSupporterPass
-        ? ['#7dd3fc', '#fde047', '#bae6fd', '#fef08a']
-        : ['#fde047', '#fbbf24', '#fef08a', '#f9a8d4'];
-      for (let i = 0; i < count; i += 1) {
-        const angle = -Math.PI * (0.15 + Math.random() * 0.7);
-        const speed = 14 + Math.random() * 24;
-        st.sparks.push({
-          x: bx + (Math.random() - 0.5) * 14,
-          y: by + (Math.random() - 0.5) * 10,
-          vx: Math.cos(angle) * speed,
-          vy: Math.sin(angle) * speed - 8,
-          age: 0,
-          life: 0.55 + Math.random() * 0.45,
-          r: 1.8 + Math.random() * 1.9,
-          color: palette[i % palette.length],
-        });
-      }
-      if (st.sparks.length > 24) {
-        st.sparks.splice(0, st.sparks.length - 24);
-      }
-    };
-
-    const startZipTo = (nextSpotId: MeadowSpotId, extraArc = 0) => {
-      const dest = MEADOW_SPOTS[nextSpotId];
-      st.mode = 'zip';
-      st.fromX = st.x;
-      st.fromY = st.y;
-      st.toSpot = nextSpotId;
-      const dx = dest.x - st.x;
-      const dy = dest.y - st.y;
-      const dist = Math.hypot(dx, dy);
-      // Playful swooping arc above the meadow (with occasional high loop when tapped or crossing wide!)
-      const arcLift = Math.min(58, Math.max(22, dist * 0.32)) + extraArc;
-      st.ctrlX = (st.x + dest.x) * 0.5 + (Math.random() - 0.5) * 24;
-      st.ctrlY = Math.min(st.y, dest.y) - arcLift;
-      st.timer = 0;
-      st.duration = Math.max(0.46, Math.min(0.88, 0.36 + dist * 0.0024));
-    };
-
-    triggerZipRef.current = (preferFlower = false) => {
-      if (reducedMotion) return;
-      const candidates = FLOWER_SPOT_IDS.filter((id) => id !== st.spot && id !== st.toSpot);
-      const pick = candidates[Math.floor(Math.random() * candidates.length)] ?? 'coneflower';
-      st.hopsRemaining = preferFlower ? 1 : 0;
-      spawnPollenBurst(st.x, st.y, 5);
-      startZipTo(pick, 16);
-    };
+    if (reducedMotion) return undefined;
 
     let rafId = 0;
-    let lastTime = performance.now();
-
     const tick = (now: number) => {
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
-      lastTime = now;
-      const tSec = now * 0.001;
+      const t = now * 0.001;
+      const celebLeft = Math.max(0, celebrateUntilRef.current - now) / 950;
+      const celebWave = celebLeft > 0 ? Math.sin((1 - celebLeft) * Math.PI * 3) * celebLeft : 0;
 
-      if (!document.hidden && !reducedMotion) {
-        st.timer += dt;
+      // Grounded cozy idle squash-and-stretch bounce anchored firmly at feet (y=168).
+      const breath = Math.sin(t * 2.6);
+      const sx = 1 + breath * 0.018 - celebWave * 0.04;
+      const sy = 1 - breath * 0.02 + celebWave * 0.045;
+      const hopY = celebLeft > 0 ? -Math.abs(Math.sin((1 - celebLeft) * Math.PI * 2)) * 5.5 * celebLeft : 0;
 
-        if (st.mode === 'hover') {
-          const anchor = MEADOW_SPOTS[st.spot];
-          let bobX = Math.sin(tSec * 2.2) * 5.2 + Math.cos(tSec * 1.3) * 2.4;
-          let bobY = Math.sin(tSec * 3.5) * 4.2;
-
-          if (anchor.isFlower) {
-            // Gentle nectar-sipping dips right into the blossom crown
-            const sipWave = Math.max(0, Math.sin(st.timer * 5.2));
-            bobX = Math.sin(tSec * 3.1) * 2.2;
-            bobY = -3 + sipWave * 5.5;
-            st.flowerDip[st.spot] = Math.min(1, st.flowerDip[st.spot] + dt * 6) * (0.45 + sipWave * 0.55);
-            st.sparkAccumulator += dt;
-            if (st.sparkAccumulator > 0.34) {
-              st.sparkAccumulator = 0;
-              spawnPollenBurst(anchor.x, anchor.y + 8, 2);
-            }
-          } else if (st.spot === 'hive') {
-            bobX = Math.sin(tSec * 3.0) * 2.5;
-            bobY = Math.sin(tSec * 4.2) * 2.6;
-          }
-
-          const targetX = anchor.x + bobX;
-          const targetY = anchor.y + bobY;
-          st.x += (targetX - st.x) * Math.min(1, dt * 10);
-          st.y += (targetY - st.y) * Math.min(1, dt * 10);
-
-          const desiredFacing = anchor.restFacing;
-          st.facing += (desiredFacing - st.facing) * Math.min(1, dt * 9);
-          const desiredTilt = anchor.isFlower ? 8 * desiredFacing : -4 * desiredFacing;
-          st.tiltDeg += (desiredTilt - st.tiltDeg) * Math.min(1, dt * 8);
-
-          // Decay trail smoothly while hovering
-          if (st.trail.length > 0) {
-            st.trail.shift();
-          }
-
-          if (st.timer >= st.duration) {
-            if (st.spot === 'center') {
-              // Zip out to the flower patch (1–2 blossoms in a trip!)
-              const firstFlower = FLOWER_SPOT_IDS[Math.floor(Math.random() * FLOWER_SPOT_IDS.length)];
-              st.hopsRemaining = Math.random() < 0.6 ? 1 : 0;
-              startZipTo(firstFlower);
-            } else if (st.hopsRemaining > 0) {
-              st.hopsRemaining -= 1;
-              const others = FLOWER_SPOT_IDS.filter((id) => id !== st.spot);
-              const nextFlower = others[Math.floor(Math.random() * others.length)] ?? 'susan';
-              startZipTo(nextFlower, 6);
-            } else if (st.pollenLoad >= 2 && st.spot !== 'hive') {
-              // Drop gathered pollen off at the cozy hive porch!
-              st.pollenLoad = 0;
-              startZipTo('hive', 10);
-            } else {
-              startZipTo('center', 8);
-            }
-          }
-        } else {
-          // 'zip' along quadratic Bezier curve with smooth ease-in-out
-          const dest = MEADOW_SPOTS[st.toSpot];
-          const rawU = Math.min(1, st.timer / st.duration);
-          const u = rawU < 0.5 ? 2 * rawU * rawU : 1 - Math.pow(-2 * rawU + 2, 2) / 2;
-          const oneMinusU = 1 - u;
-
-          const nextX =
-            oneMinusU * oneMinusU * st.fromX +
-            2 * oneMinusU * u * st.ctrlX +
-            u * u * dest.x;
-          const nextY =
-            oneMinusU * oneMinusU * st.fromY +
-            2 * oneMinusU * u * st.ctrlY +
-            u * u * dest.y;
-
-          // Analytical tangent for nose-first banking
-          const tx = 2 * oneMinusU * (st.ctrlX - st.fromX) + 2 * u * (dest.x - st.ctrlX);
-          const ty = 2 * oneMinusU * (st.ctrlY - st.fromY) + 2 * u * (dest.y - st.ctrlY);
-
-          st.x = nextX;
-          st.y = nextY;
-
-          const dirSign = Math.abs(tx) > 1.5 ? (tx >= 0 ? 1 : -1) : dest.restFacing;
-          st.facing += (dirSign - st.facing) * Math.min(1, dt * 14);
-
-          const flightPitch = Math.max(-24, Math.min(24, (ty / (Math.abs(tx) + 28)) * 34));
-          const bankDeg = flightPitch * (dirSign >= 0 ? 1 : -1);
-          st.tiltDeg += (bankDeg - st.tiltDeg) * Math.min(1, dt * 12);
-
-          st.trail.push({ x: st.x - dirSign * 14, y: st.y + 2 });
-          if (st.trail.length > 14) st.trail.shift();
-
-          if (rawU >= 1) {
-            st.mode = 'hover';
-            st.spot = st.toSpot;
-            st.timer = 0;
-            st.sparkAccumulator = 0;
-            if (dest.isFlower) {
-              st.pollenLoad += 1;
-              st.duration = 1.45 + Math.random() * 0.85;
-              st.flowerDip[dest.id] = 1;
-              spawnPollenBurst(dest.x, dest.y + 6, 5);
-            } else if (dest.id === 'hive') {
-              st.duration = 1.35 + Math.random() * 0.5;
-              spawnPollenBurst(dest.x - 10, dest.y + 8, 4);
-            } else {
-              st.duration = 2.5 + Math.random() * 1.7;
-            }
-          }
-        }
-
-        // Relax flower landing dips when Sunny isn't perched on them
-        for (const fid of FLOWER_SPOT_IDS) {
-          if (st.mode !== 'hover' || st.spot !== fid) {
-            st.flowerDip[fid] = Math.max(0, (st.flowerDip[fid] ?? 0) - dt * 4.5);
-          }
-          const el = flowerRefs.current[fid];
-          if (el) {
-            const dip = st.flowerDip[fid] ?? 0;
-            if (dip > 0.005) {
-              const root = FLOWER_ROOTS[fid as keyof typeof FLOWER_ROOTS];
-              const bendDeg = (fid === 'clover' ? -4.2 : 4.2) * dip;
-              el.setAttribute(
-                'transform',
-                `translate(0 ${(dip * 2.2).toFixed(2)}) rotate(${bendDeg.toFixed(2)} ${root.x} ${root.y})`,
-              );
-            } else if (el.hasAttribute('transform')) {
-              el.removeAttribute('transform');
-            }
-          }
-        }
-
-        // Update pollen sparkles
-        for (let i = st.sparks.length - 1; i >= 0; i -= 1) {
-          const sp = st.sparks[i];
-          sp.age += dt;
-          if (sp.age >= sp.life) {
-            st.sparks.splice(i, 1);
-          } else {
-            sp.x += sp.vx * dt;
-            sp.y += sp.vy * dt;
-            sp.vy -= 6 * dt;
-          }
-        }
-      }
-
-      // Apply transforms to DOM SVG nodes without React re-renders (60fps zero-GC!)
-      if (beeGroupRef.current) {
-        beeGroupRef.current.setAttribute(
+      if (bodyBounceRef.current) {
+        bodyBounceRef.current.setAttribute(
           'transform',
-          `translate(${st.x.toFixed(2)} ${st.y.toFixed(2)}) rotate(${st.tiltDeg.toFixed(2)})`,
+          `translate(174 ${(168 + hopY).toFixed(2)}) scale(${sx.toFixed(4)} ${sy.toFixed(4)}) translate(-174 -168)`,
         );
       }
-      if (beeBodyFlipRef.current) {
-        const sx = Math.abs(st.facing) < 0.18 ? (st.facing >= 0 ? 0.18 : -0.18) : st.facing;
-        beeBodyFlipRef.current.setAttribute('transform', `scale(${sx.toFixed(3)} 1)`);
+
+      if (shadowRef.current) {
+        const shadowScale = 1 - Math.abs(hopY) * 0.025 + breath * 0.015;
+        shadowRef.current.setAttribute('rx', (34 * shadowScale).toFixed(2));
+        shadowRef.current.setAttribute('opacity', (0.26 - Math.abs(hopY) * 0.012).toFixed(3));
       }
 
-      // Rapid 60fps translucent wing flutter (faster while zipping!)
-      const wingFreq = st.mode === 'zip' ? 68 : 48;
-      const flap = reducedMotion ? 0 : Math.sin(tSec * wingFreq);
-      if (wingBackRef.current) {
-        const a1 = -24 + flap * 18;
-        const ry1 = 9.2 - Math.abs(flap) * 2.4;
-        wingBackRef.current.setAttribute('ry', ry1.toFixed(2));
-        wingBackRef.current.setAttribute('transform', `rotate(${a1.toFixed(1)} -7 -17)`);
-      }
-      if (wingFrontRef.current) {
-        const a2 = 18 - flap * 20;
-        const ry2 = 8.6 - Math.abs(flap) * 2.2;
-        wingFrontRef.current.setAttribute('ry', ry2.toFixed(2));
-        wingFrontRef.current.setAttribute('transform', `rotate(${a2.toFixed(1)} 7 -19)`);
+      // Friendly wave on the raised right arm (extra lively when tapped).
+      if (waveArmRef.current) {
+        const waveFreq = celebLeft > 0 ? 15 : 4.2;
+        const waveAmp = celebLeft > 0 ? 16 : 9.5;
+        const waveDeg = Math.sin(t * waveFreq) * waveAmp - 4;
+        waveArmRef.current.setAttribute('transform', `rotate(${waveDeg.toFixed(2)} 195 117)`);
       }
 
-      // Grounded bee shadow tracks Sunny's X along the grass and scales with altitude!
-      if (beeShadowRef.current) {
-        const heightAboveGrass = Math.max(12, 168 - st.y);
-        const altitudeFactor = Math.max(0.42, Math.min(1.05, 1.18 - heightAboveGrass / 145));
-        beeShadowRef.current.setAttribute('cx', st.x.toFixed(1));
-        beeShadowRef.current.setAttribute('rx', (22 * altitudeFactor).toFixed(1));
-        beeShadowRef.current.setAttribute('ry', (4.4 * altitudeFactor).toFixed(1));
-        beeShadowRef.current.setAttribute('opacity', (0.28 * altitudeFactor).toFixed(2));
+      // Cozy ringed tail sway behind the body.
+      if (tailRef.current) {
+        const tailFreq = celebLeft > 0 ? 11 : 2.3;
+        const tailDeg = Math.sin(t * tailFreq) * (celebLeft > 0 ? 13 : 6.5);
+        tailRef.current.setAttribute('transform', `rotate(${tailDeg.toFixed(2)} 150 144)`);
       }
 
-      // Soft golden swoop trail during zips
-      if (flightTrailRef.current) {
-        if (st.trail.length >= 3) {
-          let d = `M ${st.trail[0].x.toFixed(1)} ${st.trail[0].y.toFixed(1)}`;
-          for (let i = 1; i < st.trail.length; i += 1) {
-            d += ` L ${st.trail[i].x.toFixed(1)} ${st.trail[i].y.toFixed(1)}`;
-          }
-          flightTrailRef.current.setAttribute('d', d);
-          flightTrailRef.current.setAttribute('opacity', st.mode === 'zip' ? '0.68' : '0.3');
-        } else {
-          flightTrailRef.current.setAttribute('d', '');
-        }
-      }
-
-      // Warm hive-entrance glow when Sunny drops off pollen
-      if (hiveGlowRef.current) {
-        const atHive = st.mode === 'hover' && st.spot === 'hive';
-        const pulse = atHive ? 0.55 + 0.3 * Math.sin(tSec * 8) : 0;
-        hiveGlowRef.current.setAttribute('opacity', pulse.toFixed(2));
-      }
-
-      // Render active pollen sparkles
-      if (sparkGroupRef.current) {
-        const group = sparkGroupRef.current;
-        while (group.childNodes.length < st.sparks.length) {
-          const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-          group.appendChild(c);
-        }
-        while (group.childNodes.length > st.sparks.length) {
-          group.removeChild(group.lastChild!);
-        }
-        for (let i = 0; i < st.sparks.length; i += 1) {
-          const sp = st.sparks[i];
-          const alpha = Math.max(0, 1 - sp.age / sp.life);
-          const node = group.childNodes[i] as SVGCircleElement;
-          node.setAttribute('cx', sp.x.toFixed(1));
-          node.setAttribute('cy', sp.y.toFixed(1));
-          node.setAttribute('r', (sp.r * (0.6 + 0.4 * alpha)).toFixed(2));
-          node.setAttribute('fill', sp.color);
-          node.setAttribute('opacity', alpha.toFixed(2));
-        }
+      // Subtle cheerful head tilt.
+      if (headTiltRef.current) {
+        const headDeg = Math.sin(t * 1.9 + 0.6) * 2.4 + celebWave * 4.5;
+        headTiltRef.current.setAttribute('transform', `rotate(${headDeg.toFixed(2)} 174 102)`);
       }
 
       rafId = window.requestAnimationFrame(tick);
@@ -976,63 +679,191 @@ function MascotTractor({
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [hasSupporterPass]);
+  }, []);
 
-  // When tapped, send Sunny on an immediate joyful zip to a flower!
-  useEffect(() => {
-    if (zipNonce > 0) {
-      triggerZipRef.current?.(true);
-    }
-  }, [zipNonce]);
-
-  const wingFill = hasSupporterPass ? 'rgba(205, 243, 255, 0.92)' : 'rgba(255, 255, 255, 0.9)';
-  const wingStroke = hasSupporterPass ? '#38bdf8' : '#93c5fd';
-  const trailStroke = hasSupporterPass ? '#7dd3fc' : '#fde047';
+  const vestTop = hasSupporterPass ? '#38bdf8' : '#2f7de8';
+  const vestBot = hasSupporterPass ? '#0284c7' : '#1d56b8';
+  const vestStroke = hasSupporterPass ? '#0c4a6e' : '#14387a';
+  const bandanaFill = hasSupporterPass ? '#0ea5e9' : '#dc2626';
+  const bandanaStroke = hasSupporterPass ? '#075985' : '#7f1d1d';
 
   return (
-    <svg className="mascot" viewBox="0 0 340 185" role="img" aria-label="Sunny the prairie honeybee">
-      {/* Stationary shadows anchored firmly under the beehive and wildflower patch */}
-      <ellipse cx="58" cy="169" rx="38" ry="6.5" fill="rgba(52, 28, 8, 0.24)" />
-      <ellipse cx="115" cy="168" rx="16" ry="3.6" fill="rgba(52, 28, 8, 0.16)" />
+    <svg
+      className="mascot"
+      viewBox="0 0 340 185"
+      role="img"
+      aria-label="Cozy Midwest raccoon waving beside a woven picnic basket and prairie wildflowers"
+    >
+      <defs>
+        <linearGradient id="homeWickerBody" x1="0.15" y1="0" x2="0.85" y2="1">
+          <stop offset="0%" stopColor="#f3c47c" />
+          <stop offset="55%" stopColor="#d49348" />
+          <stop offset="100%" stopColor="#995823" />
+        </linearGradient>
+        <linearGradient id="homeWickerLid" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#f6cc89" />
+          <stop offset="100%" stopColor="#bd7b35" />
+        </linearGradient>
+        <linearGradient id="homeCornCob" x1="0.2" y1="0.1" x2="0.85" y2="0.9">
+          <stop offset="0%" stopColor="#fff282" />
+          <stop offset="42%" stopColor="#ffc524" />
+          <stop offset="85%" stopColor="#e68d0d" />
+          <stop offset="100%" stopColor="#c46b06" />
+        </linearGradient>
+        <linearGradient id="homeCornHusk" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#85e056" />
+          <stop offset="55%" stopColor="#4bae2d" />
+          <stop offset="100%" stopColor="#28731a" />
+        </linearGradient>
+        <radialGradient id="homeRacHead" cx="38%" cy="30%" r="68%">
+          <stop offset="0%" stopColor="#cbc5bd" />
+          <stop offset="52%" stopColor="#9c968e" />
+          <stop offset="100%" stopColor="#6f6962" />
+        </radialGradient>
+        <linearGradient id="homeRacVest" x1="0.2" y1="0" x2="0.85" y2="1">
+          <stop offset="0%" stopColor={vestTop} />
+          <stop offset="100%" stopColor={vestBot} />
+        </linearGradient>
+        <pattern id="homeGingham" width="8" height="8" patternUnits="userSpaceOnUse">
+          <rect width="8" height="8" fill="#fff7ed" />
+          <rect width="4" height="8" fill="rgba(220, 38, 38, 0.45)" />
+          <rect width="8" height="4" fill="rgba(220, 38, 38, 0.45)" />
+        </pattern>
+      </defs>
+
+      {/* Stationary ground shadows under the picnic basket, sweet corn, clover & wildflowers */}
+      <ellipse cx="56" cy="170" rx="44" ry="7" fill="rgba(52, 28, 8, 0.25)" />
+      <ellipse cx="118" cy="168" rx="14" ry="3.4" fill="rgba(52, 28, 8, 0.16)" />
       <ellipse cx="274" cy="169" rx="52" ry="6.8" fill="rgba(52, 28, 8, 0.22)" />
 
-      {/* Sunny's independent ground shadow that follows Sunny across the meadow */}
-      <ellipse ref={beeShadowRef} cx="162" cy="169" rx="20" ry="4" fill="rgba(52, 28, 8, 0.24)" />
+      {/* Grounded shadow anchored directly beneath the raccoon mascot's feet */}
+      <ellipse ref={shadowRef} cx="174" cy="170" rx="34" ry="6.2" fill="rgba(52, 28, 8, 0.26)" />
 
-      {/* ---------- Cozy Painted Prairie Beehive (Stationary) ---------- */}
-      <g transform="translate(20 68)">
-        {/* wooden hive stand */}
-        <rect x="10" y="88" width="56" height="10" rx="3.5" fill="#7c4a1d" stroke="#451a03" strokeWidth="2" />
-        <rect x="15" y="96" width="8" height="7" rx="2" fill="#5c3415" />
-        <rect x="53" y="96" width="8" height="7" rx="2" fill="#5c3415" />
-        {/* bottom brood box */}
-        <rect x="13" y="64" width="50" height="25" rx="4.5" fill="#fffbeb" stroke="#92400e" strokeWidth="2.4" />
-        <rect x="29" y="71" width="18" height="3.2" rx="1.6" fill="#d97706" opacity="0.55" />
-        {/* upper honey super */}
-        <rect x="13" y="40" width="50" height="24" rx="4.5" fill="#fef3c7" stroke="#92400e" strokeWidth="2.4" />
-        <rect x="29" y="49" width="18" height="3.2" rx="1.6" fill="#d97706" opacity="0.55" />
-        {/* warm cedar gable roof + honeycomb emblem */}
-        <path d="M6 43 L38 18 L70 43 Z" fill="#d97706" stroke="#78350f" strokeWidth="2.5" strokeLinejoin="round" />
-        <path d="M12 41 L38 21.5 L64 41" fill="none" stroke="#fbbf24" strokeWidth="1.6" opacity="0.55" />
-        <polygon
-          points="38,26 42.5,28.6 42.5,33.8 38,36.4 33.5,33.8 33.5,28.6"
-          fill="#fde047"
-          stroke="#78350f"
-          strokeWidth="1.5"
-        />
-        {/* hive entrance + landing board */}
-        <ellipse cx="38" cy="83" rx="8.5" ry="5" fill="#451a03" />
-        <circle ref={hiveGlowRef} cx="38" cy="83" r="11" fill="#fde047" opacity="0" />
-        <rect x="27" y="87" width="22" height="3.8" rx="1.9" fill="#b45309" />
-        {/* cute amber honey jar tucked beside the hive */}
-        <g transform="translate(64 78)">
-          <rect x="1" y="7" width="14" height="15" rx="4.5" fill="#f59e0b" stroke="#78350f" strokeWidth="1.8" />
-          <path d="M3.5 11 Q8 13 12.5 11" stroke="#fde68a" strokeWidth="1.6" fill="none" strokeLinecap="round" />
-          <path d="M0 7 Q8 3 16 7 L14 10 H2 Z" fill="#fef3c7" stroke="#78350f" strokeWidth="1.5" />
-        </g>
-        {/* grounded grass tufts at the hive base */}
+      {/* ---------- Cozy Woven Picnic Basket + Tucked Ears of Sweet Corn (Left of Fence) ---------- */}
+      <g transform="translate(14 96)">
+        {/* Arched wicker handle behind lid */}
         <path
-          d="M6 102 Q3 93 0 89 M10 102 Q10 92 14 88 M68 102 Q72 93 77 90"
+          d="M17 30 C17 3 63 3 63 30"
+          fill="none"
+          stroke="#5c3415"
+          strokeWidth="6.4"
+          strokeLinecap="round"
+        />
+        <path
+          d="M17 30 C17 3 63 3 63 30"
+          fill="none"
+          stroke="#d49348"
+          strokeWidth="3.8"
+          strokeLinecap="round"
+        />
+        <path
+          d="M19 25 C20 8 44 5 52 12"
+          fill="none"
+          stroke="rgba(255, 240, 210, 0.72)"
+          strokeWidth="1.3"
+          strokeLinecap="round"
+        />
+
+        {/* Hinged woven lid slightly lifted, with red-and-white gingham cloth peeking out */}
+        <path
+          d="M9 32 Q40 20 71 32 L68 38 Q40 31 12 38 Z"
+          fill="url(#homeWickerLid)"
+          stroke="#5c3415"
+          strokeWidth="2.1"
+          strokeLinejoin="round"
+        />
+        {/* Red-and-white gingham cloth billowing from under the lid */}
+        <path
+          d="M9 34 Q18 24 31 29 Q42 22 52 29 Q63 25 71 34 L69 40 H11 Z"
+          fill="url(#homeGingham)"
+          stroke="#7f1d1d"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+        />
+
+        {/* Plump tapered woven wicker basket body */}
+        <path
+          d="M9 36 H71 L65 69 Q64 73 59 73 H21 Q16 73 15 69 Z"
+          fill="url(#homeWickerBody)"
+          stroke="#5c3415"
+          strokeWidth="2.2"
+          strokeLinejoin="round"
+        />
+        {/* Interlaced horizontal & vertical wicker weave lines */}
+        <g stroke="#7a431b" strokeWidth="1.3" opacity="0.55" strokeLinecap="round">
+          <line x1="12" y1="45" x2="68" y2="45" />
+          <line x1="13.5" y1="53.5" x2="66.5" y2="53.5" />
+          <line x1="15" y1="62" x2="65" y2="62" />
+          <line x1="23" y1="37" x2="25" y2="71" />
+          <line x1="34" y1="37" x2="35" y2="71" />
+          <line x1="46" y1="37" x2="45" y2="71" />
+          <line x1="57" y1="37" x2="55" y2="71" />
+        </g>
+        {/* Top-left glossy clay-style sheen on wicker */}
+        <ellipse cx="26" cy="50" rx="9" ry="5.5" transform="rotate(-18 26 50)" fill="rgba(255, 250, 232, 0.34)" />
+
+        {/* Braided rim */}
+        <rect x="6" y="33" width="68" height="7.5" rx="3.7" fill="#c7833a" stroke="#5c3415" strokeWidth="2" />
+        <path
+          d="M11 35.5 H52"
+          stroke="rgba(255, 238, 206, 0.65)"
+          strokeWidth="1.3"
+          strokeLinecap="round"
+        />
+
+        {/* Triangular red-and-white gingham cloth corner draped over front-left rim */}
+        <path
+          d="M12 39 Q21 43 32 42 L23 56 Z"
+          fill="url(#homeGingham)"
+          stroke="#7f1d1d"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+        />
+
+        {/* Leather latch straps + golden brass buckles */}
+        <g>
+          <rect x="47" y="39" width="5.2" height="14.5" rx="1.8" fill="#7c2d12" stroke="#431407" strokeWidth="1.2" />
+          <rect x="47.8" y="47.5" width="3.6" height="3.2" rx="0.8" fill="#fbbf24" stroke="#78350f" strokeWidth="0.9" />
+          <rect x="57.5" y="39" width="5.2" height="14.5" rx="1.8" fill="#7c2d12" stroke="#431407" strokeWidth="1.2" />
+          <rect x="58.3" y="47.5" width="3.6" height="3.2" rx="0.8" fill="#fbbf24" stroke="#78350f" strokeWidth="0.9" />
+        </g>
+
+        {/* Two glossy golden ears of Iowa Sweet Corn tucked beside the picnic basket */}
+        <g transform="translate(65 38) rotate(12)">
+          <path
+            d="M10 3 C14 3 16.5 8 16.5 16 C16.5 23 14.5 29 10 30 C5.5 29 3.5 23 3.5 16 C3.5 8 6 3 10 3 Z"
+            fill="url(#homeCornCob)"
+            stroke="#5c3108"
+            strokeWidth="1.6"
+          />
+          <g stroke="#c8730a" strokeWidth="0.9" opacity="0.72" fill="none">
+            <line x1="7.5" y1="6" x2="7.5" y2="25" />
+            <line x1="12.5" y1="6" x2="12.5" y2="25" />
+            <path d="M4.5 11 Q10 12.6 15.5 11 M4.2 17 Q10 18.6 15.8 17 M5 23 Q10 24.4 15 23" />
+          </g>
+          <ellipse cx="7.4" cy="9" rx="1.3" ry="2.2" fill="rgba(255,255,255,0.72)" />
+          <path d="M10 33 C5 32 1.5 26 1 18 C4.5 19.5 7.5 23 9.5 29 Z" fill="url(#homeCornHusk)" stroke="#1f5414" strokeWidth="1.4" strokeLinejoin="round" />
+          <path d="M10 33 C15 32 18.5 26 19 18 C15.5 19.5 12.5 23 10.5 29 Z" fill="url(#homeCornHusk)" stroke="#1f5414" strokeWidth="1.4" strokeLinejoin="round" />
+        </g>
+        <g transform="translate(74 44) rotate(26) scale(0.84)">
+          <path
+            d="M10 3 C14 3 16.5 8 16.5 16 C16.5 23 14.5 29 10 30 C5.5 29 3.5 23 3.5 16 C3.5 8 6 3 10 3 Z"
+            fill="url(#homeCornCob)"
+            stroke="#5c3108"
+            strokeWidth="1.7"
+          />
+          <g stroke="#c8730a" strokeWidth="0.95" opacity="0.72" fill="none">
+            <line x1="7.5" y1="6" x2="7.5" y2="25" />
+            <line x1="12.5" y1="6" x2="12.5" y2="25" />
+            <path d="M4.5 11 Q10 12.6 15.5 11 M4.2 17 Q10 18.6 15.8 17 M5 23 Q10 24.4 15 23" />
+          </g>
+          <path d="M10 33 C5 32 1.5 26 1 18 C4.5 19.5 7.5 23 9.5 29 Z" fill="url(#homeCornHusk)" stroke="#1f5414" strokeWidth="1.5" strokeLinejoin="round" />
+          <path d="M10 33 C15 32 18.5 26 19 18 C15.5 19.5 12.5 23 10.5 29 Z" fill="url(#homeCornHusk)" stroke="#1f5414" strokeWidth="1.5" strokeLinejoin="round" />
+        </g>
+
+        {/* Grounded grass tufts flanking the picnic basket */}
+        <path
+          d="M6 74 Q3 65 0 61 M10 74 Q11 65 15 61 M72 74 Q76 66 82 63"
           stroke="#35822b"
           strokeWidth="2.6"
           strokeLinecap="round"
@@ -1041,26 +872,18 @@ function MascotTractor({
       </g>
 
       {/* ---------- Left Sweet Pink Prairie Clover ---------- */}
-      <g className="meadow-sway meadow-sway-1" style={{ transformOrigin: '115px 168px' }}>
-        <g
-          ref={(el) => {
-            flowerRefs.current.clover = el;
-          }}
-          style={{ transformOrigin: '115px 168px' }}
-        >
-          <path d="M115 168 Q112 150 115 130" stroke="#35822b" strokeWidth="3.4" strokeLinecap="round" fill="none" />
-          <ellipse cx="107" cy="154" rx="7" ry="4" transform="rotate(-24 107 154)" fill="#49a838" />
-          <ellipse cx="123" cy="151" rx="7" ry="4" transform="rotate(24 123 151)" fill="#49a838" />
-          <circle cx="115" cy="127" r="9.5" fill="#ec4899" stroke="#9d174d" strokeWidth="1.6" />
-          <circle cx="111.5" cy="124" r="5.2" fill="#f472b6" />
-          <circle cx="118.5" cy="125" r="4.6" fill="#f9a8d4" opacity="0.85" />
-          <circle cx="115" cy="121.5" r="3.4" fill="#fbcfe8" opacity="0.85" />
-        </g>
+      <g className="meadow-sway meadow-sway-1" style={{ transformOrigin: '118px 168px' }}>
+        <path d="M118 168 Q115 150 118 130" stroke="#35822b" strokeWidth="3.4" strokeLinecap="round" fill="none" />
+        <ellipse cx="110" cy="154" rx="7" ry="4" transform="rotate(-24 110 154)" fill="#49a838" />
+        <ellipse cx="126" cy="151" rx="7" ry="4" transform="rotate(24 126 151)" fill="#49a838" />
+        <circle cx="118" cy="127" r="9.5" fill="#ec4899" stroke="#9d174d" strokeWidth="1.6" />
+        <circle cx="114.5" cy="124" r="5.2" fill="#f472b6" />
+        <circle cx="121.5" cy="125" r="4.6" fill="#f9a8d4" opacity="0.85" />
+        <circle cx="118" cy="121.5" r="3.4" fill="#fbcfe8" opacity="0.85" />
       </g>
 
       {/* ---------- Right Iowa Prairie Wildflower Patch (3 Blossoms + Lush Foliage) ---------- */}
       <g>
-        {/* Back foliage & prairie grass blades */}
         <path
           d="M224 170 Q216 146 210 132 M258 170 Q256 142 262 124 M296 170 Q302 146 312 134 M322 170 Q328 154 333 144"
           stroke="#2f7d28"
@@ -1069,165 +892,219 @@ function MascotTractor({
           fill="none"
         />
 
-        {/* 1. Golden Black-Eyed Susan (x=238, y=110) */}
+        {/* 1. Golden Black-Eyed Susan */}
         <g className="meadow-sway meadow-sway-2" style={{ transformOrigin: '240px 169px' }}>
-          <g
-            ref={(el) => {
-              flowerRefs.current.susan = el;
-            }}
-            style={{ transformOrigin: '240px 169px' }}
-          >
-            <path d="M242 169 Q234 142 238 112" stroke="#3b8c2e" strokeWidth="3.8" strokeLinecap="round" fill="none" />
-            <ellipse cx="229" cy="146" rx="9" ry="4.4" transform="rotate(-28 229 146)" fill="#4cb03c" />
-            <ellipse cx="247" cy="140" rx="8.5" ry="4.2" transform="rotate(25 247 140)" fill="#4cb03c" />
-            <g transform="translate(238 110)">
-              {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (
-                <ellipse
-                  key={deg}
-                  cx="10.5"
-                  cy="0"
-                  rx="7.5"
-                  ry="3.6"
-                  transform={`rotate(${deg})`}
-                  fill="#facc15"
-                  stroke="#ca8a04"
-                  strokeWidth="1.1"
-                />
-              ))}
-              <circle cx="0" cy="0" r="6.2" fill="#451a03" stroke="#290f02" strokeWidth="1.3" />
-              <circle cx="-1.8" cy="-1.6" r="1.4" fill="#f59e0b" opacity="0.85" />
-            </g>
+          <path d="M242 169 Q234 142 238 112" stroke="#3b8c2e" strokeWidth="3.8" strokeLinecap="round" fill="none" />
+          <ellipse cx="229" cy="146" rx="9" ry="4.4" transform="rotate(-28 229 146)" fill="#4cb03c" />
+          <ellipse cx="247" cy="140" rx="8.5" ry="4.2" transform="rotate(25 247 140)" fill="#4cb03c" />
+          <g transform="translate(238 110)">
+            {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (
+              <ellipse
+                key={deg}
+                cx="10.5"
+                cy="0"
+                rx="7.5"
+                ry="3.6"
+                transform={`rotate(${deg})`}
+                fill="#facc15"
+                stroke="#ca8a04"
+                strokeWidth="1.1"
+              />
+            ))}
+            <circle cx="0" cy="0" r="6.2" fill="#451a03" stroke="#290f02" strokeWidth="1.3" />
+            <circle cx="-1.8" cy="-1.6" r="1.4" fill="#f59e0b" opacity="0.85" />
           </g>
         </g>
 
-        {/* 2. Tall Purple Prairie Coneflower (x=278, y=96) */}
+        {/* 2. Tall Purple Prairie Coneflower */}
         <g className="meadow-sway meadow-sway-3" style={{ transformOrigin: '276px 170px' }}>
-          <g
-            ref={(el) => {
-              flowerRefs.current.coneflower = el;
-            }}
-            style={{ transformOrigin: '276px 170px' }}
-          >
-            <path d="M275 170 Q282 136 278 98" stroke="#2f7d28" strokeWidth="4" strokeLinecap="round" fill="none" />
-            <ellipse cx="268" cy="138" rx="10" ry="4.6" transform="rotate(-24 268 138)" fill="#4cb03c" />
-            <ellipse cx="288" cy="132" rx="9.5" ry="4.5" transform="rotate(24 288 132)" fill="#4cb03c" />
-            <g transform="translate(278 96)">
-              {[-62, -38, -14, 14, 38, 62].map((deg, idx) => (
-                <ellipse
-                  key={idx}
-                  cx="0"
-                  cy="10.5"
-                  rx="3.8"
-                  ry="9.2"
-                  transform={`rotate(${deg})`}
-                  fill="#c084fc"
-                  stroke="#7e22ce"
-                  strokeWidth="1.1"
-                />
-              ))}
-              <ellipse cx="0" cy="-1.5" rx="7.2" ry="6.2" fill="#ea580c" stroke="#7c2d12" strokeWidth="1.4" />
-              <circle cx="-2.2" cy="-3" r="1.3" fill="#fde047" />
-              <circle cx="2" cy="-2.2" r="1.2" fill="#fde047" />
-            </g>
+          <path d="M275 170 Q282 136 278 98" stroke="#2f7d28" strokeWidth="4" strokeLinecap="round" fill="none" />
+          <ellipse cx="268" cy="138" rx="10" ry="4.6" transform="rotate(-24 268 138)" fill="#4cb03c" />
+          <ellipse cx="288" cy="132" rx="9.5" ry="4.5" transform="rotate(24 288 132)" fill="#4cb03c" />
+          <g transform="translate(278 96)">
+            {[-62, -38, -14, 14, 38, 62].map((deg, idx) => (
+              <ellipse
+                key={idx}
+                cx="0"
+                cy="10.5"
+                rx="3.8"
+                ry="9.2"
+                transform={`rotate(${deg})`}
+                fill="#c084fc"
+                stroke="#7e22ce"
+                strokeWidth="1.1"
+              />
+            ))}
+            <ellipse cx="0" cy="-1.5" rx="7.2" ry="6.2" fill="#ea580c" stroke="#7c2d12" strokeWidth="1.4" />
+            <circle cx="-2.2" cy="-3" r="1.3" fill="#fde047" />
+            <circle cx="2" cy="-2.2" r="1.2" fill="#fde047" />
           </g>
         </g>
 
-        {/* 3. Sunny Prairie Daisy (x=308, y=128) */}
+        {/* 3. Prairie Daisy */}
         <g className="meadow-sway meadow-sway-1" style={{ transformOrigin: '304px 169px' }}>
-          <g
-            ref={(el) => {
-              flowerRefs.current.daisy = el;
-            }}
-            style={{ transformOrigin: '304px 169px' }}
-          >
-            <path d="M303 169 Q310 150 308 130" stroke="#3b8c2e" strokeWidth="3.5" strokeLinecap="round" fill="none" />
-            <ellipse cx="316" cy="152" rx="8" ry="4" transform="rotate(28 316 152)" fill="#4cb03c" />
-            <g transform="translate(308 128)">
-              {[0, 51, 102, 153, 204, 255, 306].map((deg) => (
-                <ellipse
-                  key={deg}
-                  cx="8.5"
-                  cy="0"
-                  rx="6.2"
-                  ry="3.2"
-                  transform={`rotate(${deg})`}
-                  fill="#fffbeb"
-                  stroke="#d97706"
-                  strokeWidth="1"
-                />
-              ))}
-              <circle cx="0" cy="0" r="5" fill="#f59e0b" stroke="#92400e" strokeWidth="1.2" />
-            </g>
+          <path d="M303 169 Q310 150 308 130" stroke="#3b8c2e" strokeWidth="3.5" strokeLinecap="round" fill="none" />
+          <ellipse cx="316" cy="152" rx="8" ry="4" transform="rotate(28 316 152)" fill="#4cb03c" />
+          <g transform="translate(308 128)">
+            {[0, 51, 102, 153, 204, 255, 306].map((deg) => (
+              <ellipse
+                key={deg}
+                cx="8.5"
+                cy="0"
+                rx="6.2"
+                ry="3.2"
+                transform={`rotate(${deg})`}
+                fill="#fffbeb"
+                stroke="#d97706"
+                strokeWidth="1"
+              />
+            ))}
+            <circle cx="0" cy="0" r="5" fill="#f59e0b" stroke="#92400e" strokeWidth="1.2" />
           </g>
         </g>
       </g>
 
-      {/* Fading golden flight ribbon & floating pollen sparkles */}
-      <path
-        ref={flightTrailRef}
-        d=""
-        fill="none"
-        stroke={trailStroke}
-        strokeWidth="2.8"
-        strokeLinecap="round"
-        strokeDasharray="3 5"
-        opacity="0"
-      />
-      <g ref={sparkGroupRef} />
+      {/* ---------- Cheerful Grounded Midwest Raccoon Mascot (Center Grass, Cozy Idle Bounce & Wave) ---------- */}
+      <g ref={bodyBounceRef}>
+        {/* Fluffy ringed tail wagging cleanly behind the left hip */}
+        <g ref={tailRef}>
+          <path
+            d="M152 151 C124 156 112 138 124 123 C133 112 146 121 153 139 Z"
+            fill="#9e9890"
+            stroke="#2c221b"
+            strokeWidth="2.4"
+            strokeLinejoin="round"
+          />
+          <path d="M123 131 Q134 128 144 134" stroke="#2d2520" strokeWidth="5.6" strokeLinecap="round" fill="none" />
+          <path d="M123 144 Q135 142 146 146" stroke="#2d2520" strokeWidth="5.6" strokeLinecap="round" fill="none" />
+          <ellipse cx="127" cy="123" rx="5.2" ry="3.1" transform="rotate(-32 127 123)" fill="#2d2520" />
+        </g>
 
-      {/* ---------- Sunny the Prairie Honeybee (Autonomous 60fps Flyer) ---------- */}
-      <g ref={beeGroupRef} transform="translate(162 78) rotate(-4)">
-        <g ref={beeBodyFlipRef}>
-          {/* Back fluttering wing */}
-          <ellipse
-            ref={wingBackRef}
-            cx="-7"
-            cy="-17"
-            rx="17"
-            ry="8.5"
-            transform="rotate(-22 -7 -17)"
-            fill={wingFill}
-            stroke={wingStroke}
-            strokeWidth="1.6"
+        {/* Grounded paws planted firmly on the grass */}
+        <ellipse cx="161" cy="164.5" rx="11.5" ry="6.2" fill="#3a3029" stroke="#2c221b" strokeWidth="2.2" />
+        <ellipse cx="187" cy="164.5" rx="11.5" ry="6.2" fill="#3a3029" stroke="#2c221b" strokeWidth="2.2" />
+        <ellipse cx="158" cy="162.8" rx="3.4" ry="1.4" fill="rgba(255,255,255,0.22)" />
+        <ellipse cx="184" cy="162.8" rx="3.4" ry="1.4" fill="rgba(255,255,255,0.22)" />
+
+        {/* Plump warm-grey clay raccoon torso */}
+        <ellipse cx="174" cy="135" rx="28" ry="30" fill="#9a948c" stroke="#2c221b" strokeWidth="2.6" />
+        <ellipse cx="174" cy="142" rx="17.5" ry="19" fill="#dfd9d0" />
+
+        {/* Cozy stitched road-trip vest (Clean Water sky-blue flair when supporter pass is active) */}
+        <path
+          d="M148 117 Q174 110 200 117 C203 134 201 146 196 152 Q184 155 182 146 V121 H166 V146 Q164 155 152 152 C147 146 145 134 148 117 Z"
+          fill="url(#homeRacVest)"
+          stroke={vestStroke}
+          strokeWidth="2.2"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M153 121 V147 M195 121 V147"
+          stroke="rgba(255,255,255,0.42)"
+          strokeWidth="1.4"
+          strokeDasharray="3 3"
+          strokeLinecap="round"
+        />
+        {hasSupporterPass && (
+          <path
+            d="M190 128 C190 128 193.2 132 193.2 134.1 A3.2 3.2 0 1 1 186.8 134.1 C186.8 132 190 128 190 128 Z"
+            fill="#e0f2fe"
+            stroke="#075985"
+            strokeWidth="1.1"
           />
-          {/* Front fluttering wing */}
-          <ellipse
-            ref={wingFrontRef}
-            cx="7"
-            cy="-19"
-            rx="15.5"
-            ry="8"
-            transform="rotate(18 7 -19)"
-            fill={wingFill}
-            stroke={wingStroke}
-            strokeWidth="1.6"
+        )}
+
+        {/* Friendly Midwest bandana around neck */}
+        <path
+          d="M152 108 Q174 119 196 108 L184 123 Q174 129 164 123 Z"
+          fill={bandanaFill}
+          stroke={bandanaStroke}
+          strokeWidth="2"
+          strokeLinejoin="round"
+        />
+        <circle cx="174" cy="119.5" r="2.2" fill="rgba(255,255,255,0.6)" />
+
+        {/* Left arm resting cheerfully on its hip */}
+        <g>
+          <path
+            d="M150 119 C139 125 140 138 151 141"
+            fill="none"
+            stroke="#2c221b"
+            strokeWidth="11.5"
+            strokeLinecap="round"
           />
-          {/* Plump striped honeybee abdomen */}
-          <ellipse cx="-6" cy="0" rx="22" ry="15.5" fill="#fbbf24" stroke="#3b200c" strokeWidth="2.4" />
-          <path d="M-17 -13 Q-20 0 -17 13" stroke="#3b200c" strokeWidth="5.2" strokeLinecap="round" fill="none" />
-          <path d="M-4 -14.5 Q-7 0 -4 14.5" stroke="#3b200c" strokeWidth="5.5" strokeLinecap="round" fill="none" />
-          {/* Little stinger tip */}
-          <path d="M-28 -1.5 L-34 0.5 L-28 2.5 Z" fill="#3b200c" />
-          {/* Warm sunlit back highlight */}
-          <ellipse cx="-10" cy="-7" rx="10.5" ry="3.6" fill="#fef08a" opacity="0.62" />
-          {/* Golden pollen basket on hind leg */}
-          <circle cx="-8" cy="14" r="4.2" fill="#f59e0b" stroke="#78350f" strokeWidth="1.2" />
-          {/* Cheerful fuzzy head + antennae */}
-          <circle cx="15" cy="-2.5" r="12.8" fill="#6b3d17" stroke="#3b200c" strokeWidth="2.2" />
-          <path d="M11 -14 Q16 -25 24 -26.5" stroke="#3b200c" strokeWidth="2.1" strokeLinecap="round" fill="none" />
-          <path d="M18 -13 Q24 -22.5 32 -22.5" stroke="#3b200c" strokeWidth="2.1" strokeLinecap="round" fill="none" />
-          <circle cx="24" cy="-26.5" r="2.4" fill="#fbbf24" />
-          <circle cx="32" cy="-22.5" r="2.4" fill="#fbbf24" />
-          {/* Friendly eyes, rosy cheeks & smile */}
-          <circle cx="14.5" cy="-5" r="3.9" fill="#fff" />
-          <circle cx="23.5" cy="-5" r="3.9" fill="#fff" />
-          <circle cx="15.8" cy="-4.7" r="2" fill="#26323a" />
-          <circle cx="24.8" cy="-4.7" r="2" fill="#26323a" />
-          <circle cx="16.4" cy="-5.6" r="0.8" fill="#fff" />
-          <circle cx="25.4" cy="-5.6" r="0.8" fill="#fff" />
-          <circle cx="10.8" cy="1.2" r="2.4" fill="#ff8aa0" opacity="0.65" />
-          <circle cx="26.8" cy="1.2" r="2.4" fill="#ff8aa0" opacity="0.65" />
-          <path d="M15 3.2 q4.4 3.8 8.8 0" stroke="#fde68a" strokeWidth="2" fill="none" strokeLinecap="round" />
+          <path
+            d="M150 119 C139 125 140 138 151 141"
+            fill="none"
+            stroke="#9a948c"
+            strokeWidth="7.5"
+            strokeLinecap="round"
+          />
+          <circle cx="152" cy="141" r="5.5" fill="#3a3029" stroke="#2c221b" strokeWidth="1.8" />
+        </g>
+
+        {/* Raised right arm giving a friendly Midwest wave */}
+        <g ref={waveArmRef}>
+          <path
+            d="M196 118 C208 112 214 102 214 91"
+            fill="none"
+            stroke="#2c221b"
+            strokeWidth="11.5"
+            strokeLinecap="round"
+          />
+          <path
+            d="M196 118 C208 112 214 102 214 91"
+            fill="none"
+            stroke="#9a948c"
+            strokeWidth="7.5"
+            strokeLinecap="round"
+          />
+          <ellipse cx="214" cy="88" rx="6.5" ry="6.2" fill="#3a3029" stroke="#2c221b" strokeWidth="1.8" />
+          <circle cx="212" cy="86.2" r="1.4" fill="rgba(255,255,255,0.28)" />
+        </g>
+
+        {/* Adorable rounded clay-toy raccoon head */}
+        <g ref={headTiltRef}>
+          {/* Cute pointed/rounded ears */}
+          <path d="M148 72 L144 48 L166 59 Z" fill="#736d66" stroke="#2c221b" strokeWidth="2.5" strokeLinejoin="round" />
+          <path d="M151 67 L149 55 L162 61 Z" fill="#f3d6c6" />
+          <path d="M200 72 L204 48 L182 59 Z" fill="#736d66" stroke="#2c221b" strokeWidth="2.5" strokeLinejoin="round" />
+          <path d="M197 67 L199 55 L186 61 Z" fill="#f3d6c6" />
+
+          {/* Plump rounded head dome */}
+          <ellipse cx="174" cy="84" rx="33" ry="27.5" fill="url(#homeRacHead)" stroke="#2c221b" strokeWidth="2.6" />
+          {/* Glossy top-left toy highlight */}
+          <ellipse cx="163" cy="67" rx="13" ry="5.5" transform="rotate(-14 163 67)" fill="rgba(255, 255, 255, 0.34)" />
+
+          {/* Soft cream cheek mask & snout base */}
+          <path
+            d="M144 90 Q174 114 204 90 Q190 81 174 83 Q158 81 144 90 Z"
+            fill="#f8f3eb"
+          />
+
+          {/* Classic dark espresso-charcoal bandit eye mask */}
+          <ellipse cx="160" cy="81" rx="12.5" ry="9.2" transform="rotate(-14 160 81)" fill="#2d2520" />
+          <ellipse cx="188" cy="81" rx="12.5" ry="9.2" transform="rotate(14 188 81)" fill="#2d2520" />
+
+          {/* Big glossy cartoon eyes with catchlights */}
+          <circle cx="161.5" cy="80.5" r="5.3" fill="#ffffff" />
+          <circle cx="186.5" cy="80.5" r="5.3" fill="#ffffff" />
+          <circle cx="162.5" cy="80.8" r="3" fill="#17110d" />
+          <circle cx="185.5" cy="80.8" r="3" fill="#17110d" />
+          <circle cx="163.8" cy="79.3" r="1.25" fill="#ffffff" />
+          <circle cx="186.8" cy="79.3" r="1.25" fill="#ffffff" />
+          <circle cx="161.2" cy="82.2" r="0.55" fill="#ffffff" />
+          <circle cx="184.2" cy="82.2" r="0.55" fill="#ffffff" />
+
+          {/* Warm rosy cheeks */}
+          <circle cx="149" cy="91.5" r="4.2" fill="#fda4af" opacity="0.65" />
+          <circle cx="199" cy="91.5" r="4.2" fill="#fda4af" opacity="0.65" />
+
+          {/* Cream muzzle, glossy dark button nose & warm Midwest smile */}
+          <ellipse cx="174" cy="93.5" rx="12.5" ry="8.8" fill="#fffaf3" />
+          <ellipse cx="174" cy="89.8" rx="5.2" ry="3.7" fill="#1a120d" />
+          <ellipse cx="172.3" cy="88.6" rx="1.6" ry="0.9" fill="rgba(255,255,255,0.85)" />
+          <path d="M167.5 96.5 Q174 102.2 180.5 96.5" fill="none" stroke="#2c221b" strokeWidth="2.3" strokeLinecap="round" />
         </g>
       </g>
     </svg>
@@ -1289,8 +1166,8 @@ function FarmScene() {
 /* ---------- tabs ---------- */
 
 const TILLY_QUIPS = [
-  'Ope! Ready to buzz, neighbor?',
-  'Clover honey’s sweet after a summer rain!',
+  'Ope! Ready for a picnic road trip, neighbor?',
+  'Iowa sweet corn’s best right off the roadside stand!',
   'Save room for gas-station breakfast pizza!',
   'Found any spring morels in the timber?',
   'Pork tenderloin bigger than the plate!',
@@ -1482,20 +1359,23 @@ function HomeTab({
 
   const standing = rankForPopCans(displayedPopCans);
 
-  const today = todayDateKey();
-  const dailyDone = progress.lastDailyDate === today;
-  const todayBestCleanMs = progress.bestCleanDailyMs[today];
-  const todayBestLabel =
-    todayBestCleanMs !== undefined
-      ? todayBestCleanMs < 60_000
-        ? `${Math.max(0.1, todayBestCleanMs / 1000).toFixed(1)}s`
-        : `${Math.floor(todayBestCleanMs / 60_000)}:${((todayBestCleanMs % 60_000) / 1000).toFixed(1).padStart(4, '0')}`
-      : null;
   const now = useNow(15_000);
+  const today = todayDateKey(now);
+  const weekKey = currentWeekKey(now);
+  const weeklyDone = isWeeklyDone(progress, weekKey);
   const showdownState = settleShowdown(progress, now).showdown;
   const sponsorBundle = useLiveSponsors();
   const weeklyPresenter = ENABLE_SPONSORS ? resolvePrizePresenter(sponsorBundle, 'week', now) : null;
   const weekReset = periodResetInfo('week', now);
+  const weeklyCountdownLabel = (() => {
+    const msLeft = Math.max(0, weekReset.remainingMs);
+    const totalHours = Math.max(1, Math.ceil(msLeft / (60 * 60 * 1000)));
+    if (totalHours >= 24) {
+      const days = Math.max(1, Math.floor(totalHours / 24));
+      return `New in ${days}d`;
+    }
+    return `New in ${totalHours}h`;
+  })();
   const sponsoredDaily =
     ENABLE_SPONSORS && featuredToday
       ? (featuredToday.sponsorName ??
@@ -1503,6 +1383,10 @@ function HomeTab({
           ? resolveSponsoredPuzzleFlight(sponsorBundle, today)?.sponsorName
           : null) ??
         null)
+      : null;
+  const neighborWeeklyTag =
+    featuredToday && !sponsoredDaily
+      ? featuredToday.county?.replace(/\s+County$/i, '').trim() || 'By Neighbor'
       : null;
 
   return (
@@ -1585,12 +1469,12 @@ function HomeTab({
       )}
 
       <button
-        className={`daily-stop ${dailyDone ? 'is-done' : ''} ${featuredToday ? 'is-featured' : ''}`}
+        className={`daily-stop ${weeklyDone ? 'is-done' : ''} ${featuredToday ? 'is-featured' : ''}`}
         onClick={onPlayDaily}
-        aria-label={`Daily Puzzle${sponsoredDaily ? ` (Sponsored by ${sponsoredDaily})` : featuredToday ? `: a neighbor's photo, ${featuredToday.title}` : ''}${dailyDone ? ', completed today — tap to replay for a faster clean 3-star time (0 Pop Cans)' : `, earn +${DAILY_BONUS_COINS} bonus coins`}. Streak: ${progress.dailyStreak} days.`}
+        aria-label={`Weekly Puzzle${sponsoredDaily ? ` (Sponsored by ${sponsoredDaily})` : featuredToday ? `: a neighbor's photo from ${featuredToday.county}, ${featuredToday.title}` : ''}${weeklyDone ? `, completed this week — ${weeklyCountdownLabel}. Tap to replay for a faster clean 3-star time (0 Pop Cans)` : `, earn +${DAILY_BONUS_COINS} bonus coins`}. Streak: ${progress.dailyStreak} weeks.`}
       >
         <span className="daily-stop-emblem">
-          <DailyRibbonBadge done={dailyDone} featured={Boolean(featuredToday)} />
+          <DailyRibbonBadge done={weeklyDone} featured={Boolean(featuredToday)} />
           {progress.dailyStreak > 0 && (
             <span className="daily-streak-badge">
               <Flame size={11} fill="currentColor" /> {progress.dailyStreak}
@@ -1604,13 +1488,14 @@ function HomeTab({
         )}
         <span className="daily-stop-label">
           {sponsoredDaily
-            ? 'Sponsored Daily'
-            : dailyDone
-              ? todayBestLabel
-                ? `Daily · ⏱ ${todayBestLabel}`
-                : 'Daily · Replay Time'
-              : 'Daily Puzzle'}
+            ? 'Sponsored Weekly'
+            : weeklyDone
+              ? weeklyCountdownLabel
+              : 'Weekly Puzzle'}
         </span>
+        {!weeklyDone && neighborWeeklyTag && (
+          <span className="weekly-local-tag">{neighborWeeklyTag}</span>
+        )}
       </button>
 
       <DailyRewardsButton
@@ -1723,7 +1608,7 @@ function HomeTab({
           setQuipVisible(true);
           setBeeZipNonce((n) => n + 1);
         }}
-        aria-label="Tap Sunny the honeybee for an Iowa saying"
+        aria-label="Tap the raccoon mascot for an Iowa saying"
       >
         {quipVisible && (
           <span className="tilly-quip" key={quipIndex} role="status">
@@ -1869,13 +1754,13 @@ export function CleanWaterPassCard({
         <li>
           <Check size={14} strokeWidth={3} />
           <span>
-            <b>Clean Water Bee Flair</b> — shimmering sky-blue honeybee wings &amp; aqua-gold pollen trail in puzzles
+            <b>Clean Water Flair</b> — shimmering sky-blue raccoon vest &amp; aqua-gold harvest sparkles in puzzles
           </span>
         </li>
         <li>
           <Check size={14} strokeWidth={3} />
           <span>
-            <b>100% Fair Play</b> — zero Pop Cans, coins, boosters, Honey Jars, or speed advantages
+            <b>100% Fair Play</b> — zero Pop Cans, coins, boosters, Sweet Corn, or speed advantages
           </span>
         </li>
       </ul>
@@ -2048,7 +1933,7 @@ function ShopTab({
         )}
         {!ENABLE_REAL_MONEY_PURCHASES && (
           <p className="noads-disclaimer">
-            Coins are earned by playing. Clear new levels, finish counties, and play the Daily Puzzle to earn more.
+            Coins are earned by playing. Clear new levels, finish counties, and play the Weekly Puzzle to earn more.
           </p>
         )}
       </div>
@@ -2064,12 +1949,31 @@ function ShopTab({
 function TractorBadge() {
   return (
     <svg viewBox="0 0 40 40" aria-hidden="true">
-      <ellipse cx="13" cy="18" rx="8.5" ry="5" transform="rotate(-24 13 18)" fill="rgba(255,255,255,0.9)" stroke="#93c5fd" strokeWidth="1.4" />
-      <ellipse cx="27" cy="18" rx="8.5" ry="5" transform="rotate(24 27 18)" fill="rgba(255,255,255,0.9)" stroke="#93c5fd" strokeWidth="1.4" />
-      <ellipse cx="20" cy="24" rx="7.6" ry="9.4" fill="#fbbf24" stroke="#3b200c" strokeWidth="2" />
-      <path d="M13.4 22 Q20 23.6 26.6 22 M13.8 26.8 Q20 28.4 26.2 26.8" stroke="#3b200c" strokeWidth="2.6" strokeLinecap="round" fill="none" />
-      <circle cx="20" cy="13.5" r="5" fill="#6b3d17" stroke="#3b200c" strokeWidth="1.6" />
-      <path d="M17.5 9.2 Q15.5 5.6 13.2 5.4 M22.5 9.2 Q24.5 5.6 26.8 5.4" stroke="#3b200c" strokeWidth="1.8" strokeLinecap="round" fill="none" />
+      {/* Pointed raccoon ears */}
+      <path d="M9.5 16.5 L8.2 6.8 L17 11.2 Z" fill="#6f6a64" stroke="#2c221b" strokeWidth="1.7" strokeLinejoin="round" />
+      <path d="M10.8 14.5 L10.2 9.4 L15 11.8 Z" fill="#f2d5c4" />
+      <path d="M30.5 16.5 L31.8 6.8 L23 11.2 Z" fill="#6f6a64" stroke="#2c221b" strokeWidth="1.7" strokeLinejoin="round" />
+      <path d="M29.2 14.5 L29.8 9.4 L25 11.8 Z" fill="#f2d5c4" />
+      {/* Plump warm-grey raccoon face */}
+      <ellipse cx="20" cy="22" rx="13.5" ry="11.6" fill="#9c968e" stroke="#2c221b" strokeWidth="1.8" />
+      <ellipse cx="16.5" cy="15.8" rx="6.5" ry="3.2" fill="rgba(255,255,255,0.28)" />
+      {/* Soft cream cheeks & forehead highlight */}
+      <path d="M9 24.5 Q20 33.8 31 24.5 Q26 21 20 21.8 Q14 21 9 24.5 Z" fill="#f7f2ea" />
+      {/* Classic dark bandit mask */}
+      <ellipse cx="14.2" cy="20.4" rx="5.3" ry="3.8" transform="rotate(-14 14.2 20.4)" fill="#2d2520" />
+      <ellipse cx="25.8" cy="20.4" rx="5.3" ry="3.8" transform="rotate(14 25.8 20.4)" fill="#2d2520" />
+      {/* Bright friendly eyes with catchlights */}
+      <circle cx="14.8" cy="20.2" r="2.2" fill="#ffffff" />
+      <circle cx="25.2" cy="20.2" r="2.2" fill="#ffffff" />
+      <circle cx="15.1" cy="20.4" r="1.25" fill="#17110d" />
+      <circle cx="24.9" cy="20.4" r="1.25" fill="#17110d" />
+      <circle cx="15.5" cy="19.8" r="0.5" fill="#ffffff" />
+      <circle cx="25.3" cy="19.8" r="0.5" fill="#ffffff" />
+      {/* Cream snout, glossy button nose & friendly smile */}
+      <ellipse cx="20" cy="25.6" rx="5.2" ry="3.7" fill="#fffaf3" />
+      <ellipse cx="20" cy="24.4" rx="2.3" ry="1.6" fill="#1d1510" />
+      <circle cx="19.2" cy="23.9" r="0.55" fill="rgba(255,255,255,0.8)" />
+      <path d="M17.4 27.6 Q20 29.8 22.6 27.6" fill="none" stroke="#2c221b" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
 }
@@ -2493,6 +2397,19 @@ export function NeighborPhotoModal({
           </div>
         )}
 
+        <NeighborThanksButton
+          targetKind={photo.id.startsWith('featured-') && !photo.submissionId ? 'featured_puzzle' : 'community_photo'}
+          targetKey={
+            photo.submissionId
+              ? photo.submissionId
+              : photo.id.startsWith('featured-')
+                ? photo.id.replace(/^featured-/, '')
+                : photo.id
+          }
+          localKey={photo.submissionId ? `sub:${photo.submissionId}` : `photo:${photo.id}`}
+          initialCount={photo.thanksCount ?? 0}
+        />
+
         <div className="neighbor-modal-actions">
           <button type="button" className="neighbor-share-btn" onClick={() => void handleShare()}>
             <Share2 size={14} /> {copied ? 'Copied!' : 'Share Postcard'}
@@ -2502,6 +2419,102 @@ export function NeighborPhotoModal({
           </button>
         </div>
       </NeighborPostcardCard>
+    </div>
+  );
+}
+
+function PhotoRewardPopup({
+  notice,
+  inviteCode,
+  onClose,
+}: {
+  notice: PhotoXpNotice;
+  inviteCode?: string | null;
+  onClose: () => void;
+}) {
+  const [sharedFeedback, setSharedFeedback] = useState(false);
+  const isFeatured = notice.kind === 'featured';
+  const shortCounty = notice.county.replace(/\s+County$/i, '').trim() || 'Iowa';
+
+  const handleShare = async () => {
+    const text = isFeatured
+      ? buildNeighborFeaturedShareText({ title: notice.title, county: notice.county, inviteCode })
+      : buildNeighborApprovedShareText({ title: notice.title, county: notice.county, inviteCode });
+    const outcome = await shareContent({
+      title: isFeatured ? "I'm This Week's Featured Neighbor!" : `My ${shortCounty} postcard is live!`,
+      text,
+      url: shareLinkWithInvite(inviteCode),
+      dialogTitle: isFeatured ? 'Share Featured Neighbor Spotlight' : 'Share Live Postcard',
+      surface: isFeatured ? 'photo_featured' : 'photo_approved',
+    });
+    if (outcome === 'copied' || outcome === 'shared') {
+      setSharedFeedback(true);
+      window.setTimeout(() => setSharedFeedback(false), 2400);
+    }
+  };
+
+  return (
+    <div
+      className="overlay photo-reward-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="photo-reward-title"
+      onClick={onClose}
+    >
+      <div
+        className={`photo-reward-card ${isFeatured ? 'is-blue-ribbon' : 'is-approved'}`}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <button type="button" className="sheet-close" onClick={onClose} aria-label="Close reward popup">
+          <X size={18} />
+        </button>
+
+        <div className="photo-reward-ribbon" aria-hidden="true">
+          {isFeatured ? <Award size={26} /> : <Sparkles size={24} />}
+        </div>
+
+        <span className="photo-reward-eyebrow">
+          {isFeatured ? 'Blue Ribbon Spotlight' : 'Iowa Neighbors Album'}
+        </span>
+
+        <h2 id="photo-reward-title" className="photo-reward-title">
+          {isFeatured ? "You're This Week's Featured Neighbor!" : `Your ${shortCounty} postcard is live!`}
+        </h2>
+
+        {notice.photo && (
+          <div className="photo-reward-thumb-wrap">
+            <img src={notice.photo} alt={notice.title} className="photo-reward-thumb" />
+          </div>
+        )}
+
+        <p className="photo-reward-desc">
+          {isFeatured
+            ? `"${notice.title}" was picked as this week's Weekly Neighbor Puzzle for players across Iowa!`
+            : `"${notice.title}" has been approved and added to the Iowa Neighbors Album!`}
+        </p>
+
+        <div className="photo-reward-pills" aria-label="Rewards credited">
+          {notice.coins > 0 && (
+            <span className="photo-reward-pill">
+              <span className="coin-dot" /> +{notice.coins} Coins
+            </span>
+          )}
+          {notice.diesel > 0 && (
+            <span className="photo-reward-pill is-corn">
+              <DieselCan count={`+${notice.diesel}`} size={18} /> +{notice.diesel} Sweet Corn
+            </span>
+          )}
+        </div>
+
+        <div className="photo-reward-actions">
+          <button type="button" className="chunky chunky-blue" onClick={() => void handleShare()}>
+            <Share2 size={17} /> {sharedFeedback ? 'Shared!' : 'Share the News'}
+          </button>
+          <button type="button" className="chunky chunky-green" onClick={onClose}>
+            <Check size={17} /> Awesome!
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -2546,7 +2559,7 @@ function MidwestRackModal({
         </div>
 
         <div className="midwest-vote-head">
-          <h3>Where Should Our Honeybees Buzz Next?</h3>
+          <h3>Where Should Our Raccoons Road-Trip Next?</h3>
           <span>Tap a state to cast a vote for Chapter Two+</span>
         </div>
 
@@ -2975,6 +2988,9 @@ export function HomeScreen({
   showdownMatching,
   onWatchAdShowdownTicket,
   onBuyCoinShowdownTicket,
+  photoNotices,
+  onDismissPhotoNotice,
+  openSubmitSignal,
   backActionRef,
 }: {
   progress: Progress;
@@ -3024,6 +3040,11 @@ export function HomeScreen({
   showdownMatching?: boolean;
   onWatchAdShowdownTicket: () => void;
   onBuyCoinShowdownTicket: () => void;
+  /** Newly earned photo approval / Weekly Neighbor Puzzle feature reward popups. */
+  photoNotices?: PhotoXpNotice[];
+  onDismissPhotoNotice?: (notice: PhotoXpNotice) => void;
+  /** Optional nonce signal from GameApp to open SubmitPhotoModal immediately on Home. */
+  openSubmitSignal?: number;
   /** Optional ref allowing Android hardware back button to dismiss open Home modals/tabs cleanly. */
   backActionRef?: MutableRefObject<(() => boolean) | null>;
 }) {
@@ -3057,6 +3078,13 @@ export function HomeScreen({
   );
   // undefined = closed; '' = open without a county; otherwise the county tapped on the map.
   const [sendCounty, setSendCounty] = useState<string | undefined>(undefined);
+  const lastSubmitSignalRef = useRef(openSubmitSignal ?? 0);
+  useEffect(() => {
+    if (openSubmitSignal && openSubmitSignal !== lastSubmitSignalRef.current) {
+      lastSubmitSignalRef.current = openSubmitSignal;
+      setSendCounty('');
+    }
+  }, [openSubmitSignal]);
   const go = (next: Tab) => {
     onTap();
     setTab(next);
@@ -3390,6 +3418,16 @@ export function HomeScreen({
           onSubmitted={onPhotoSubmitted}
           onClose={() => setSendCounty(undefined)}
           onTap={onTap}
+        />
+      )}
+      {!welcomeOpen && photoNotices && photoNotices.length > 0 && (
+        <PhotoRewardPopup
+          notice={photoNotices[0]}
+          inviteCode={progress.leaderboardProfile?.handle || progress.inviteCode}
+          onClose={() => {
+            onTap();
+            onDismissPhotoNotice?.(photoNotices[0]);
+          }}
         />
       )}
     </div>

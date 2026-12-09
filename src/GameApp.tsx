@@ -4,7 +4,6 @@ import { App as CapApp } from '@capacitor/app';
 import {
   ArrowRight,
   Award,
-  Bird,
   Coins,
   Eye,
   FastForward,
@@ -31,7 +30,6 @@ import {
   canPickUpSlot,
   CHAPTERS,
   createGame,
-  dailyChallengeLevel,
   gameReducer,
   isComplete,
   isJam,
@@ -45,11 +43,20 @@ import {
   type Level,
   type ScoreBreakdown,
 } from './game';
-import { Cube, cubeVars, GameBoard, HitchLinks, SlotTornadoLayer, type Sprite } from './BoardRenderer';
-import { NeighborPostcardCard, PixelPostcard, PostcardPhoto, PostmarkStamp, photoUrl } from './Postcard';
+import { Cube, cubeVars, GameBoard, HitchLinks, SlotTornadoLayer } from './BoardRenderer';
+import { NeighborPostcardCard, NeighborThanksButton, PixelPostcard, PostcardPhoto, PostmarkStamp, photoUrl } from './Postcard';
 import { CleanWaterPassCard, HomeScreen, WELCOME_INTRO_FEATURE, type HomeHarvestDrop } from './HomeView';
 import { DieselCan, DieselSheet, dieselStatus } from './diesel';
-import { cachedFeatured, featuredKey, featuredLevel, loadFeatured, type FeaturedPuzzle } from './featured';
+import {
+  cachedFeatured,
+  featuredForWeek,
+  featuredKey,
+  featuredLevel,
+  formatWeekRange,
+  loadFeatured,
+  weeklyFallbackLevel,
+  type FeaturedPuzzle,
+} from './featured';
 import {
   cachedCommunityPhotos,
   loadCommunityPhotos,
@@ -113,8 +120,10 @@ import {
   COUNTY_BONUS_COINS,
   COUNTY_BONUS_DIESEL,
   currentLevelId,
+  currentWeekKey,
   DAILY_BONUS_COINS,
   defaultProgress,
+  isWeeklyDone,
   levelStars,
   loadProgress,
   nextLevelId,
@@ -151,6 +160,7 @@ import {
   todayDateKey,
   willCompleteChapter,
   type LeaderboardProfile,
+  type PhotoXpNotice,
   type Progress,
   type Settings,
   type ShowdownOutcomeSummary,
@@ -200,54 +210,79 @@ import {
 // Dev Tools (level picker, overlays) only exist in `npm run dev`; release builds play strictly in order.
 const DEV_TOOLS = import.meta.env.DEV;
 
-function HoneybeeIcon({ size = 16 }: { size?: number }) {
+function RaccoonIcon({ size = 16 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{ flex: '0 0 auto' }}>
-      <ellipse cx="7.2" cy="11.2" rx="5.2" ry="3.1" transform="rotate(-24 7.2 11.2)" fill="rgba(255,255,255,0.88)" stroke="#7c98ad" strokeWidth="1" />
-      <ellipse cx="16.8" cy="11.2" rx="5.2" ry="3.1" transform="rotate(24 16.8 11.2)" fill="rgba(255,255,255,0.88)" stroke="#7c98ad" strokeWidth="1" />
-      <ellipse cx="12" cy="14.5" rx="4.6" ry="5.6" fill="#fbbf24" stroke="#3b200c" strokeWidth="1.4" />
-      <path d="M8.1 13.2 Q12 14.2 15.9 13.2 M8.2 16.1 Q12 17.1 15.8 16.1" stroke="#3b200c" strokeWidth="1.8" strokeLinecap="round" fill="none" />
-      <circle cx="12" cy="8.2" r="3.1" fill="#5c3415" />
-      <path d="M10.4 5.6 Q9.2 3.4 7.8 3.2 M13.6 5.6 Q14.8 3.4 16.2 3.2" stroke="#3b200c" strokeWidth="1.3" strokeLinecap="round" fill="none" />
+      <path d="M5.5 9.5 L4.8 3.6 L10.2 6.4 Z" fill="#6f6a64" stroke="#2c221b" strokeWidth="1.2" strokeLinejoin="round" />
+      <path d="M18.5 9.5 L19.2 3.6 L13.8 6.4 Z" fill="#6f6a64" stroke="#2c221b" strokeWidth="1.2" strokeLinejoin="round" />
+      <ellipse cx="12" cy="13.2" rx="8.4" ry="7.2" fill="#9c968e" stroke="#2c221b" strokeWidth="1.3" />
+      <path d="M5.2 14.8 Q12 20.4 18.8 14.8 Q15.5 12.6 12 13.1 Q8.5 12.6 5.2 14.8 Z" fill="#f7f2ea" />
+      <ellipse cx="8.5" cy="12.2" rx="3.2" ry="2.3" transform="rotate(-14 8.5 12.2)" fill="#2d2520" />
+      <ellipse cx="15.5" cy="12.2" rx="3.2" ry="2.3" transform="rotate(14 15.5 12.2)" fill="#2d2520" />
+      <circle cx="8.9" cy="12.1" r="1.2" fill="#ffffff" />
+      <circle cx="15.1" cy="12.1" r="1.2" fill="#ffffff" />
+      <circle cx="9.1" cy="12.2" r="0.65" fill="#17110d" />
+      <circle cx="14.9" cy="12.2" r="0.65" fill="#17110d" />
+      <ellipse cx="12" cy="14.9" rx="1.5" ry="1.05" fill="#1d1510" />
+      <path d="M10.4 16.8 Q12 18.2 13.6 16.8" fill="none" stroke="#2c221b" strokeWidth="1.1" strokeLinecap="round" />
     </svg>
   );
 }
 
-function SadHoneybee() {
+function SadRaccoon() {
   return (
-    <svg className="sad-tilly" viewBox="0 0 220 155" role="img" aria-label="Sleepy prairie honeybee">
-      <ellipse cx="110" cy="143" rx="74" ry="8" fill="rgba(0,0,0,.32)" />
+    <svg className="sad-tilly" viewBox="0 0 220 155" role="img" aria-label="Sleepy Midwest raccoon">
+      <ellipse cx="110" cy="143" rx="76" ry="8.5" fill="rgba(0,0,0,.3)" />
       {/* cozy prairie clover */}
-      <g transform="translate(46 92)">
+      <g transform="translate(38 92)">
         <path d="M12 44 Q14 24 10 10" stroke="#3f8f38" strokeWidth="4" strokeLinecap="round" fill="none" />
         <circle cx="10" cy="10" r="9" fill="#f472b6" />
         <circle cx="5" cy="6" r="5" fill="#fbcfe8" opacity=".7" />
       </g>
       {/* sleepy zzz */}
-      <g fill="#dbeafe" fontWeight="900" fontFamily="system-ui, sans-serif" opacity=".82">
+      <g fill="#dbeafe" fontWeight="900" fontFamily="system-ui, sans-serif" opacity=".85">
         <text x="150" y="36" fontSize="14">z</text>
         <text x="164" y="24" fontSize="18">z</text>
       </g>
-      {/* drooping translucent wings */}
-      <ellipse cx="86" cy="66" rx="34" ry="18" transform="rotate(-18 86 66)" fill="rgba(244,250,255,.84)" stroke="#93b4cc" strokeWidth="2.2" />
-      <ellipse cx="136" cy="68" rx="34" ry="18" transform="rotate(20 136 68)" fill="rgba(244,250,255,.84)" stroke="#93b4cc" strokeWidth="2.2" />
-      {/* plump striped honeybee body */}
-      <g transform="rotate(4 112 96)">
-        <ellipse cx="98" cy="100" rx="44" ry="30" fill="#fbbf24" stroke="#3b200c" strokeWidth="3.2" />
-        <path d="M74 74 Q70 100 74 126" stroke="#3b200c" strokeWidth="9" strokeLinecap="round" fill="none" />
-        <path d="M98 70 Q94 100 98 130" stroke="#3b200c" strokeWidth="9.5" strokeLinecap="round" fill="none" />
-        <path d="M54 100 L42 103 L54 107 Z" fill="#3b200c" />
-        {/* fuzzy head + sleepy face */}
-        <circle cx="138" cy="96" r="24" fill="#6b3d17" stroke="#3b200c" strokeWidth="3" />
-        <path d="M132 74 Q138 56 150 54" stroke="#3b200c" strokeWidth="3" strokeLinecap="round" fill="none" />
-        <path d="M144 76 Q154 60 166 60" stroke="#3b200c" strokeWidth="3" strokeLinecap="round" fill="none" />
-        <circle cx="150" cy="54" r="3.4" fill="#fbbf24" />
-        <circle cx="166" cy="60" r="3.4" fill="#fbbf24" />
-        <path d="M128 93 q6 5 12 0 M145 93 q6 5 12 0" stroke="#fff7ed" strokeWidth="2.8" fill="none" strokeLinecap="round" />
-        <circle cx="127" cy="104" r="4" fill="#fda4af" opacity=".65" />
-        <circle cx="155" cy="104" r="4" fill="#fda4af" opacity=".65" />
-        <path d="M136 109 q6 -4 12 0" stroke="#fde68a" strokeWidth="2.8" fill="none" strokeLinecap="round" />
+      {/* Curled bushy ringed tail */}
+      <g>
+        <path
+          d="M84 128 C54 134 44 114 58 98 C66 89 80 96 86 112 Z"
+          fill="#9d978f"
+          stroke="#2c221b"
+          strokeWidth="3"
+          strokeLinejoin="round"
+        />
+        <path d="M56 105 Q67 104 75 112" stroke="#2d2520" strokeWidth="6.5" strokeLinecap="round" fill="none" />
+        <path d="M53 119 Q64 118 73 125" stroke="#2d2520" strokeWidth="6.5" strokeLinecap="round" fill="none" />
       </g>
+      {/* Plump seated raccoon body + cozy red gingham bandana */}
+      <ellipse cx="112" cy="112" rx="34" ry="27" fill="#9a948c" stroke="#2c221b" strokeWidth="3.2" />
+      <ellipse cx="112" cy="116" rx="22" ry="18" fill="#d8d1c7" />
+      {/* Little seated paws resting on the grass */}
+      <ellipse cx="90" cy="134" rx="11" ry="7" fill="#3a3029" stroke="#2c221b" strokeWidth="2.4" />
+      <ellipse cx="134" cy="134" rx="11" ry="7" fill="#3a3029" stroke="#2c221b" strokeWidth="2.4" />
+      {/* Red neckerchief */}
+      <path d="M88 94 Q112 108 136 94 L122 110 Q112 116 102 110 Z" fill="#dc2626" stroke="#7f1d1d" strokeWidth="2.2" strokeLinejoin="round" />
+      {/* Droopy raccoon ears */}
+      <path d="M84 64 L72 46 L96 54 Z" fill="#736d66" stroke="#2c221b" strokeWidth="3" strokeLinejoin="round" />
+      <path d="M84 60 L78 51 L92 55 Z" fill="#f2d5c4" />
+      <path d="M140 64 L152 46 L128 54 Z" fill="#736d66" stroke="#2c221b" strokeWidth="3" strokeLinejoin="round" />
+      <path d="M140 60 L146 51 L132 55 Z" fill="#f2d5c4" />
+      {/* Rounded raccoon head with sleepy bandit mask */}
+      <ellipse cx="112" cy="76" rx="33" ry="26" fill="#a6a098" stroke="#2c221b" strokeWidth="3.2" />
+      <path d="M82 81 Q112 105 142 81 Q128 73 112 75 Q96 73 82 81 Z" fill="#f7f2ea" />
+      <ellipse cx="98" cy="73" rx="12.5" ry="9" transform="rotate(-12 98 73)" fill="#2d2520" />
+      <ellipse cx="126" cy="73" rx="12.5" ry="9" transform="rotate(12 126 73)" fill="#2d2520" />
+      {/* Sleepy closed eyes */}
+      <path d="M92 73 q6 5 12 0 M120 73 q6 5 12 0" stroke="#fff7ed" strokeWidth="2.8" fill="none" strokeLinecap="round" />
+      {/* Rosy cheeks, snout, nose & little sighing frown */}
+      <circle cx="88" cy="84" r="4.2" fill="#fda4af" opacity=".65" />
+      <circle cx="136" cy="84" r="4.2" fill="#fda4af" opacity=".65" />
+      <ellipse cx="112" cy="86" rx="12" ry="8.5" fill="#fffaf3" />
+      <ellipse cx="112" cy="82.5" rx="5.2" ry="3.6" fill="#1d1510" />
+      <circle cx="110.2" cy="81.4" r="1.2" fill="#ffffff" opacity=".75" />
+      <path d="M106 91 q6 -4 12 0" stroke="#2c221b" strokeWidth="2.4" fill="none" strokeLinecap="round" />
     </svg>
   );
 }
@@ -431,7 +466,7 @@ function HudStopwatch({
           isShowdown
             ? `Duel time ${formatted}`
             : isDaily
-              ? `Daily Puzzle timer ${formatted}, ${isCleanRun ? '3-star clean tiebreaker active' : '2-star run, not timed for tiebreaker'}`
+              ? `Weekly Puzzle timer ${formatted}, ${isCleanRun ? '3-star clean tiebreaker active' : '2-star run, not timed for tiebreaker'}`
               : `Elapsed time ${formatted}`
         }
       >
@@ -444,7 +479,7 @@ function HudStopwatch({
         )}
       </span>
       {isDaily && bestCleanMs !== undefined && (
-        <span className="hud-daily-best" title="Your fastest clean 3-star Daily Puzzle clear today">
+        <span className="hud-daily-best" title="Your fastest clean 3-star Weekly Puzzle clear this week">
           Best {formatDailyClearMs(bestCleanMs)}
         </span>
       )}
@@ -542,27 +577,43 @@ function SpeedUpModal({
 
             <ellipse cx="150" cy="133" rx="68" ry="11" fill="rgba(92, 52, 18, 0.2)" />
 
-            <g transform="translate(68 24) rotate(-5 90 70)">
-              {/* fluttering double wings */}
-              <ellipse cx="58" cy="36" rx="30" ry="15" transform="rotate(-24 58 36)" fill="rgba(255,255,255,0.9)" stroke="#93c5fd" strokeWidth="2" />
-              <ellipse cx="82" cy="32" rx="28" ry="14" transform="rotate(16 82 32)" fill="rgba(255,255,255,0.85)" stroke="#93c5fd" strokeWidth="2" />
-              {/* plump golden honeybee body */}
-              <ellipse cx="66" cy="70" rx="38" ry="25" fill="#fbbf24" stroke="#3b200c" strokeWidth="2.8" />
-              <path d="M46 48 Q42 70 46 92" stroke="#3b200c" strokeWidth="8" strokeLinecap="round" fill="none" />
-              <path d="M68 45 Q64 70 68 95" stroke="#3b200c" strokeWidth="8.5" strokeLinecap="round" fill="none" />
-              <path d="M28 70 L18 72 L28 75 Z" fill="#3b200c" />
-              <ellipse cx="58" cy="60" rx="18" ry="6" fill="#fef08a" opacity="0.55" />
-              {/* cheerful head & antennae */}
-              <circle cx="102" cy="66" r="20" fill="#6b3d17" stroke="#3b200c" strokeWidth="2.6" />
-              <path d="M98 48 Q106 32 118 30" stroke="#3b200c" strokeWidth="2.6" strokeLinecap="round" fill="none" />
-              <path d="M108 50 Q118 36 130 36" stroke="#3b200c" strokeWidth="2.6" strokeLinecap="round" fill="none" />
-              <circle cx="118" cy="30" r="3" fill="#fbbf24" />
-              <circle cx="130" cy="36" r="3" fill="#fbbf24" />
-              <circle cx="103" cy="63" r="5.6" fill="#ffffff" />
-              <circle cx="116" cy="63" r="5.6" fill="#ffffff" />
-              <circle cx="105" cy="63.5" r="2.8" fill="#1e2a32" />
-              <circle cx="118" cy="63.5" r="2.8" fill="#1e2a32" />
-              <path d="M103 75 q7 6 14 0" stroke="#fde68a" strokeWidth="2.6" fill="none" strokeLinecap="round" />
+            <g transform="translate(62 28) rotate(-3 90 70)">
+              {/* Ringed raccoon tail streaming behind */}
+              <path
+                d="M36 86 C8 92 0 72 16 62 C26 56 38 66 42 78 Z"
+                fill="#9e9890"
+                stroke="#2c221b"
+                strokeWidth="2.6"
+                strokeLinejoin="round"
+              />
+              <path d="M14 68 Q23 68 29 76" stroke="#2d2520" strokeWidth="5.5" strokeLinecap="round" fill="none" />
+              <path d="M11 81 Q20 80 27 87" stroke="#2d2520" strokeWidth="5.5" strokeLinecap="round" fill="none" />
+              {/* Scurrying back leg */}
+              <ellipse cx="48" cy="100" rx="11" ry="6.5" transform="rotate(-18 48 100)" fill="#3b312a" stroke="#2c221b" strokeWidth="2.2" />
+              {/* Chunky clay raccoon body + cobalt vest */}
+              <ellipse cx="70" cy="78" rx="32" ry="23" fill="#9a948c" stroke="#2c221b" strokeWidth="2.8" />
+              <path d="M46 66 Q72 56 95 66 Q97 84 91 96 Q70 101 49 95 Q42 82 46 66 Z" fill="#2f7de8" stroke="#183f7a" strokeWidth="2.4" />
+              <path d="M52 72 Q70 67 88 72" stroke="rgba(255,255,255,0.45)" strokeWidth="2.2" strokeLinecap="round" fill="none" />
+              {/* Scurrying front leg & outstretched paw pushing the block */}
+              <ellipse cx="88" cy="100" rx="11" ry="6.5" transform="rotate(14 88 100)" fill="#3b312a" stroke="#2c221b" strokeWidth="2.2" />
+              <ellipse cx="132" cy="76" rx="11" ry="6.5" transform="rotate(-8 132 76)" fill="#3b312a" stroke="#2c221b" strokeWidth="2.2" />
+              {/* Cute pointed ears */}
+              <path d="M88 45 L82 28 L100 36 Z" fill="#736d66" stroke="#2c221b" strokeWidth="2.4" strokeLinejoin="round" />
+              <path d="M89 42 L86 33 L96 37 Z" fill="#f2d5c4" />
+              <path d="M112 43 L122 27 L124 44 Z" fill="#736d66" stroke="#2c221b" strokeWidth="2.4" strokeLinejoin="round" />
+              <path d="M114 41 L120 33 L121 42 Z" fill="#f2d5c4" />
+              {/* Cheerful raccoon head, bandit mask & bright eyes */}
+              <ellipse cx="106" cy="58" rx="23" ry="19" fill="#aba59d" stroke="#2c221b" strokeWidth="2.6" />
+              <ellipse cx="116" cy="60" rx="12" ry="8.5" fill="#2d2520" />
+              <circle cx="110" cy="57" r="4.6" fill="#ffffff" />
+              <circle cx="122" cy="57" r="4.6" fill="#ffffff" />
+              <circle cx="111.6" cy="57.2" r="2.4" fill="#17110d" />
+              <circle cx="123.6" cy="57.2" r="2.4" fill="#17110d" />
+              <circle cx="112.4" cy="56.2" r="0.9" fill="#ffffff" />
+              <circle cx="124.4" cy="56.2" r="0.9" fill="#ffffff" />
+              <ellipse cx="126" cy="66" rx="8.5" ry="6.2" fill="#fffaf3" stroke="#2c221b" strokeWidth="1.6" />
+              <ellipse cx="132.5" cy="64" rx="3.8" ry="2.8" fill="#17110d" />
+              <path d="M118 69 q5 4.5 10 0" stroke="#2c221b" strokeWidth="2" fill="none" strokeLinecap="round" />
 
               <g transform="translate(142 44)">
                 <path d="M28 4 L56 17 L56 49 L28 63 L0 49 L0 17 Z" fill="#2a6fdb" stroke="#163f87" strokeWidth="2.2" strokeLinejoin="round" />
@@ -765,7 +816,6 @@ function App() {
   const activeAttemptRef = useRef(0);
   const [paused, setPaused] = useState(false);
   const [showAccessible, setShowAccessible] = useState(false);
-  const [sprite, setSprite] = useState<Sprite>('bee');
   const [toolsOpen, setToolsOpen] = useState(false);
   const [dismissedPostcard, setDismissedPostcard] = useState(false);
   // Boosters: an armed booster waits for the player to tap a box; the offer sheet sells more.
@@ -789,6 +839,9 @@ function App() {
     forfeited?: boolean;
   } | null>(null);
   const [openRanksSignal, setOpenRanksSignal] = useState<{ subTab: RanksSubTab; nonce: number } | null>(null);
+  const [photoNotices, setPhotoNotices] = useState<PhotoXpNotice[]>([]);
+  const [openSubmitSignal, setOpenSubmitSignal] = useState(0);
+  const [weeklySpotlightPuzzle, setWeeklySpotlightPuzzle] = useState<FeaturedPuzzle | null>(null);
   const showdownSettledAttemptRef = useRef(-1);
   const activeElapsedMsRef = useRef(0);
   const activeClockTickRef = useRef<number | null>(null);
@@ -805,18 +858,25 @@ function App() {
   const isCustom = Boolean(game.customLevel);
   const isShowdown = Boolean(activeShowdown && game.customLevel?.key.startsWith('showdown-'));
   const cacheLocked = Boolean(level.campaignLayout?.pollination?.cache) && remainingPollen(game.board) > 0;
-  const todayKey = todayDateKey();
+  const weekKey = currentWeekKey();
+  const featuredToday = featuredForWeek(featured, weekKey);
   const isFeatured = Boolean(game.customLevel?.key.startsWith('featured-'));
-  // A featured puzzle from an earlier day, replayed from the Neighbors' Postcards album (free, no coins).
-  const isAlbum = isFeatured && game.customLevel?.key !== featuredKey(todayKey);
+  // A featured puzzle from an earlier week, replayed from the Neighbors' Postcards album (free, no coins).
+  const activeWeekFeaturedKey = featuredToday ? featuredKey(featuredToday.day) : featuredKey(weekKey);
+  const isAlbum = isFeatured && game.customLevel?.key !== activeWeekFeaturedKey;
   const isDaily = isCustom && !isAlbum && !isShowdown;
-  const activeFeaturedDay = isFeatured ? game.customLevel?.key.replace(/^featured-/, '') ?? '' : todayKey;
+  const activeFeaturedDay = isFeatured ? game.customLevel?.key.replace(/^featured-/, '') ?? '' : weekKey;
   const activeFeaturedItem = isFeatured ? featured.find((f) => f.day === activeFeaturedDay) ?? null : null;
   const isSponsoredPuzzle = Boolean(
     ENABLE_SPONSORS &&
       activeFeaturedItem &&
       (activeFeaturedItem.sponsorName || activeFeaturedItem.sponsorshipId || activeFeaturedItem.sponsorId),
   );
+  const isNeighborWeekly = Boolean(isDaily && isFeatured && activeFeaturedItem && !isSponsoredPuzzle);
+  const weeklyNeighborAttribution =
+    isNeighborWeekly && activeFeaturedItem
+      ? `Weekly Neighbor Spotlight · ${activeFeaturedItem.county.replace(/\s+County$/i, '')} County, IA · Photo by ${activeFeaturedItem.credit}`
+      : null;
   const remaining = totalRemainingTiles(game.board);
   const reachable = useMemo(() => {
     const colors = new Set<number>();
@@ -1334,10 +1394,10 @@ function App() {
         return finalNext;
       });
     } else if (isDaily) {
-      const today = todayDateKey();
-      const alreadyDoneToday = progress.lastDailyDate === today;
-      const dailyCoins = alreadyDoneToday ? 0 : DAILY_BONUS_COINS;
-      const xpSummary = devFinished ? undefined : previewDailyWinXp(progress, today);
+      const activeWeek = currentWeekKey();
+      const alreadyDoneThisWeek = isWeeklyDone(progress, activeWeek);
+      const dailyCoins = alreadyDoneThisWeek ? 0 : DAILY_BONUS_COINS;
+      const xpSummary = devFinished ? undefined : previewDailyWinXp(progress, activeWeek);
       earnedPopCansForAudio = xpSummary?.rawTotal ?? 0;
       if (rankForPopCans(progress.popCans + earnedPopCansForAudio).index > prevRankIdx) {
         hasMilestoneForAudio = true;
@@ -1347,7 +1407,7 @@ function App() {
         0,
       );
       const cleanDailyRun = breakdown.stars === 3 && !usedBooster && !usedRescue && !devFinished;
-      const prevBestCleanMs = progress.bestCleanDailyMs[today];
+      const prevBestCleanMs = progress.bestCleanDailyMs[activeWeek];
       const nextBestCleanMs = cleanDailyRun
         ? prevBestCleanMs === undefined
           ? activeWallMs
@@ -1363,11 +1423,11 @@ function App() {
         dailyCleanMs: cleanDailyRun ? activeWallMs : undefined,
         dailyBestCleanMs: nextBestCleanMs,
         dailyImprovedBest: improvedBest,
-        dailyWasReplay: alreadyDoneToday,
+        dailyWasReplay: alreadyDoneThisWeek,
       });
       let resultingStreak = progress.dailyStreak;
       updateProgress((current) => {
-        const next = recordDailyWin(current, today, dailyCoins, breakdown.clearSeconds, breakdown.totalPoints, isFeatured, {
+        const next = recordDailyWin(current, activeWeek, dailyCoins, breakdown.clearSeconds, breakdown.totalPoints, isFeatured, {
           stars: breakdown.stars,
           usedBooster,
           usedRescue,
@@ -1382,16 +1442,16 @@ function App() {
         return finalNext;
       });
       if (!devFinished) {
-        const finalStreak = alreadyDoneToday ? progress.dailyStreak : Math.max(1, resultingStreak);
-        if (!alreadyDoneToday && (finalStreak === 3 || finalStreak === 7 || finalStreak === 14 || finalStreak % 10 === 0)) {
+        const finalStreak = alreadyDoneThisWeek ? progress.dailyStreak : Math.max(1, resultingStreak);
+        if (!alreadyDoneThisWeek && (finalStreak === 3 || finalStreak === 7 || finalStreak === 14 || finalStreak % 10 === 0)) {
           hasMilestoneForAudio = true;
         }
         trackDailyPuzzleCompleted({
-          date_ct: today,
+          date_ct: activeWeek,
           stars: breakdown.stars,
           streak: finalStreak,
           elapsed_ms: activeWallMs,
-          is_replay: alreadyDoneToday,
+          is_replay: alreadyDoneThisWeek,
         });
       }
     } else {
@@ -1467,7 +1527,7 @@ function App() {
       const latest = progressRef.current.coins >= settledAfterWin.coins ? progressRef.current : settledAfterWin;
       const unlockedPostcardLevel = !isCustom && level.postcard && !wasClearedBefore ? level : null;
       const levelTitle = isDaily
-        ? 'Daily Puzzle Clear!'
+        ? 'Weekly Puzzle Clear!'
         : isAlbum
           ? 'Snapshot Clear!'
           : countyCompletedNow
@@ -1819,6 +1879,7 @@ function App() {
     else goHome();
   };
   const requestLeave = (kind: 'restart' | 'home') => {
+    setPaused(false);
     if (levelInProgress && !hasUnlimitedDiesel(progress)) {
       sfx.tap(progress.settings);
       setLeaveIntent(kind);
@@ -2004,15 +2065,28 @@ function App() {
     setScreen('game');
   };
 
-  const featuredToday = featured.find((item) => item.day === todayKey) ?? null;
-
-  // Today's Daily Puzzle: the featured player photo when one is scheduled, otherwise a picture puzzle.
-  const playDaily = () => {
+  // This week's Weekly Puzzle: the scheduled neighbor photo when one is set, otherwise an Iowa Classics fallback.
+  const launchWeeklyPuzzleNow = (puzzleOverride?: FeaturedPuzzle | null) => {
     sfx.playUiPop(progress.settings);
     sfx.playTransitionWhoosh(progress.settings);
-    const daily = featuredToday ? featuredLevel(featuredToday) : dailyChallengeLevel(todayKey);
-    restart(daily.id, daily);
+    const chosen = puzzleOverride !== undefined ? puzzleOverride : featuredToday;
+    const weekly = chosen ? featuredLevel(chosen) : weeklyFallbackLevel(weekKey);
+    setWeeklySpotlightPuzzle(null);
+    restart(weekly.id, weekly);
     setScreen('game');
+  };
+
+  const playDaily = () => {
+    const isNeighborSpotlight = Boolean(
+      featuredToday &&
+        !(ENABLE_SPONSORS && (featuredToday.sponsorName || featuredToday.sponsorshipId || featuredToday.sponsorId)),
+    );
+    if (screen === 'home' && isNeighborSpotlight && featuredToday) {
+      sfx.playUiPop(progress.settings);
+      setWeeklySpotlightPuzzle(featuredToday);
+      return;
+    }
+    launchWeeklyPuzzleNow();
   };
 
   const playNeighbor = (puzzle: FeaturedPuzzle) => {
@@ -2071,19 +2145,21 @@ function App() {
         .list()
         .then((items) => {
           if (cancelled || items.length === 0) return;
-          let photoToast: string | null = null;
+          let earnedNotices: PhotoXpNotice[] = [];
           updateProgress((current) => {
             const res = reconcilePhotoSubmissionXp(current, items);
             if (res.notices.length > 0) {
-              const first = res.notices[0];
-              photoToast =
-                first.kind === 'featured'
-                  ? `"${first.title}" featured! +${first.coins} Coins`
-                  : `"${first.title}" approved! +${first.coins} Coins`;
+              earnedNotices = res.notices;
             }
             return res.progress;
           });
-          if (photoToast) flashToast(photoToast);
+          if (earnedNotices.length > 0) {
+            setPhotoNotices((prev) => {
+              const existingKeys = new Set(prev.map((n) => `${n.kind}:${n.id}`));
+              const additions = earnedNotices.filter((n) => !existingKeys.has(`${n.kind}:${n.id}`));
+              return [...prev, ...additions];
+            });
+          }
         })
         .catch(() => undefined);
 
@@ -2277,7 +2353,7 @@ function App() {
           via_ad: claimedTier.requiresAd,
         });
         if (claimedTier.kind === 'unlimited_diesel') {
-          flashToast(`Daily Free Gift: ${claimedTier.amount}m Unlimited Honey!`);
+          flashToast(`Daily Free Gift: ${claimedTier.amount}m Unlimited Sweet Corn!`);
         } else if (claimedTier.kind === 'booster' && wonBooster) {
           flashToast(`Daily Reward: +1 ${boosterById(wonBooster).name}!`);
         } else {
@@ -2293,19 +2369,20 @@ function App() {
     sfx.tap(progress.settings);
     const invite = activeInviteCode(progress);
     const text = buildDailyResultShareText({
+      dateLabel: formatWeekRange(weekKey, { withPrefix: false }),
       stars: winSummary?.breakdown.stars === 2 ? 2 : 3,
       usedBooster,
       streak: progress.dailyStreak,
       inviteCode: invite,
     });
     const outcome = await shareContent({
-      title: `${APP_NAME} • Daily Puzzle`,
+      title: `${APP_NAME} • Weekly Puzzle`,
       text,
-      dialogTitle: 'Share Daily Puzzle Result',
+      dialogTitle: 'Share Weekly Puzzle Result',
       surface: 'daily_result',
     });
     if (outcome === 'copied') {
-      flashToast('Daily Puzzle result copied! Paste in any group chat.');
+      flashToast('Weekly Puzzle result copied! Paste in any group chat.');
     }
   };
 
@@ -2440,8 +2517,55 @@ function App() {
             onBuyCoinShowdownTicket={() => {
               buyCoinShowdownTicket();
             }}
+            photoNotices={photoNotices}
+            onDismissPhotoNotice={(dismissed) =>
+              setPhotoNotices((prev) => prev.filter((n) => !(n.id === dismissed.id && n.kind === dismissed.kind)))
+            }
+            openSubmitSignal={openSubmitSignal}
             backActionRef={homeBackRef}
           />
+          {weeklySpotlightPuzzle && (
+            <div
+              className="overlay weekly-spotlight-overlay"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="weekly-spotlight-title"
+              onClick={() => setWeeklySpotlightPuzzle(null)}
+            >
+              <div className="weekly-spotlight-card" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  className="sheet-close"
+                  onClick={() => setWeeklySpotlightPuzzle(null)}
+                  aria-label="Close weekly spotlight"
+                >
+                  <X size={18} />
+                </button>
+                <span className="weekly-spotlight-eyebrow">
+                  <Sparkles size={13} /> {formatWeekRange(weekKey)}
+                </span>
+                <h2 id="weekly-spotlight-title" className="weekly-spotlight-heading">
+                  Weekly Neighbor Puzzle
+                </h2>
+                <p className="weekly-spotlight-attribution">
+                  Weekly Neighbor Spotlight · {weeklySpotlightPuzzle.county.replace(/\s+County$/i, '')} County, IA · Photo by{' '}
+                  <b>{weeklySpotlightPuzzle.credit}</b>
+                </p>
+                <p className="weekly-spotlight-teaser">
+                  Clear the board to stamp and reveal <b>{weeklySpotlightPuzzle.title}</b> as a full postcard!
+                </p>
+                <div className="weekly-spotlight-actions">
+                  <button
+                    type="button"
+                    className="chunky chunky-green"
+                    onClick={() => launchWeeklyPuzzleNow(weeklySpotlightPuzzle)}
+                  >
+                    Play Weekly Puzzle <ArrowRight size={17} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
           {toastMsg && (
             <div className="toast" role="status">
               {toastMsg}
@@ -2473,13 +2597,16 @@ function App() {
               {isShowdown
                 ? 'Iowa Showdown'
                 : isSponsoredPuzzle
-                  ? 'Sponsored Puzzle'
+                  ? 'Sponsored Weekly'
                   : isAlbum
                     ? "Neighbor's Postcard"
                     : isDaily
-                      ? 'Daily Puzzle'
+                      ? 'Weekly Puzzle'
                       : `Level ${game.levelId}`}
             </h1>
+            {weeklyNeighborAttribution && (
+              <p className="hud-neighbor-attribution">{weeklyNeighborAttribution}</p>
+            )}
             <div className="hud-meta">
               <span className={`tier-badge tier-${tierClass}`}>{level.difficulty.tier}</span>
               <span className="hud-county">
@@ -2489,7 +2616,7 @@ function App() {
                   : isFeatured
                     ? level.county
                     : isDaily
-                      ? todayKey
+                      ? formatWeekRange(weekKey, { withPrefix: false })
                       : `${chapter.county} · ${chapterStep}/${chapter.levelIds.length}`}
               </span>
               <span className="hud-stats-pair">
@@ -2506,7 +2633,7 @@ function App() {
                   isDaily={isDaily || isShowdown}
                   isShowdown={isShowdown}
                   isCleanRun={!usedBooster && !usedRescue}
-                  bestCleanMs={isDaily ? progress.bestCleanDailyMs[todayKey] : undefined}
+                  bestCleanMs={isDaily ? progress.bestCleanDailyMs[weekKey] : undefined}
                 />
               </span>
             </div>
@@ -2574,7 +2701,6 @@ function App() {
           <GameBoard
             game={game}
             showAccessible={showAccessible}
-            sprite={sprite}
             hasSupporterPass={progress.hasSupporterPass}
             speed={isShowdown ? 1 : speed}
             paused={frozen}
@@ -2786,17 +2912,6 @@ function App() {
                     onChange={(event) => setShowAccessible(event.target.checked)}
                   />
                 </label>
-                <div className="dev-row">
-                  <span>Collector</span>
-                  <div className="segmented">
-                    <button className={sprite === 'bee' || sprite === 'tractor' ? 'on' : ''} onClick={() => setSprite('bee')}>
-                      <HoneybeeIcon size={13} /> Honeybee
-                    </button>
-                    <button className={sprite === 'goldfinch' ? 'on' : ''} onClick={() => setSprite('goldfinch')}>
-                      <Bird size={13} /> Goldfinch
-                    </button>
-                  </div>
-                </div>
                 <label className="dev-row">
                   <span>Level</span>
                   <select value={game.levelId} onChange={(event) => restart(Number(event.target.value))}>
@@ -2877,7 +2992,7 @@ function App() {
                   </button>
                 </div>
                 <div className="dev-row">
-                  <span>Honey Jars: {dieselNow.cans}/{MAX_DIESEL}</span>
+                  <span>Sweet Corn: {dieselNow.cans}/{MAX_DIESEL}</span>
                   <span className="segmented">
                     <button onClick={() => updateProgress((current) => ({ ...current, diesel: 0, dieselRefillAt: Date.now() + 60_000 }))}>Empty</button>
                     <button onClick={() => updateProgress((current) => spendDiesel(current))}>−1</button>
@@ -3089,49 +3204,7 @@ function App() {
           </div>
         )}
 
-        {leaveIntent && (
-          <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="leave-title">
-            <div className="sheet">
-              <h2 id="leave-title">{leaveIntent === 'home' ? 'Leave this level?' : 'Restart this level?'}</h2>
-              <p className="sheet-sub leave-sub">
-                <DieselCan count={dieselNow.cans} size={30} />
-                <span>
-                  This uses 1 Honey Jar. You have {dieselNow.cans} of {MAX_DIESEL}.
-                </span>
-              </p>
-              <div className="sheet-actions">
-                <button className="chunky chunky-green" onClick={() => setLeaveIntent(null)}>
-                  <Play size={18} fill="currentColor" /> Keep playing
-                </button>
-                <button
-                  className="chunky chunky-orange"
-                  onClick={() => {
-                    const tankAfter = spendDiesel(progress);
-                    burnDiesel();
-                    setPaused(false);
-                    doLeave(leaveIntent, tankAfter);
-                  }}
-                >
-                  {leaveIntent === 'home' ? <HomeIcon size={18} /> : <RotateCcw size={18} />}{' '}
-                  {leaveIntent === 'home' ? 'Leave' : 'Restart'} · −1 Honey Jar
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {speedOfferOpen && (
-          <SpeedUpModal
-            coins={progress.coins}
-            onWatchAd={() => void speedWithAd()}
-            onBuyWithCoins={speedWithCoins}
-            onClose={() => setSpeedOfferOpen(false)}
-          />
-        )}
-        {dieselSheetView}
-        {adView}
-
-        {paused && (
+        {paused && !leaveIntent && (
           <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="pause-title">
             <div className="sheet">
               <h2 id="pause-title">Paused</h2>
@@ -3162,6 +3235,54 @@ function App() {
             </div>
           </div>
         )}
+
+        {leaveIntent && (
+          <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="leave-title">
+            <div className="sheet">
+              <h2 id="leave-title">{leaveIntent === 'home' ? 'Leave this level?' : 'Restart this level?'}</h2>
+              <p className="sheet-sub leave-sub">
+                <DieselCan count={dieselNow.cans} size={30} />
+                <span>
+                  This uses 1 Sweet Corn. You have {dieselNow.cans} of {MAX_DIESEL}.
+                </span>
+              </p>
+              <div className="sheet-actions">
+                <button
+                  className="chunky chunky-green"
+                  onClick={() => {
+                    setLeaveIntent(null);
+                    setPaused(false);
+                  }}
+                >
+                  <Play size={18} fill="currentColor" /> Keep playing
+                </button>
+                <button
+                  className="chunky chunky-orange"
+                  onClick={() => {
+                    const tankAfter = spendDiesel(progress);
+                    burnDiesel();
+                    setPaused(false);
+                    doLeave(leaveIntent, tankAfter);
+                  }}
+                >
+                  {leaveIntent === 'home' ? <HomeIcon size={18} /> : <RotateCcw size={18} />}{' '}
+                  {leaveIntent === 'home' ? 'Leave' : 'Restart'} · −1 Sweet Corn
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {speedOfferOpen && (
+          <SpeedUpModal
+            coins={progress.coins}
+            onWatchAd={() => void speedWithAd()}
+            onBuyWithCoins={speedWithCoins}
+            onClose={() => setSpeedOfferOpen(false)}
+          />
+        )}
+        {dieselSheetView}
+        {adView}
 
         {showdownResult && (() => {
           const { match, playerResult, outcome, forfeited } = showdownResult;
@@ -3278,7 +3399,7 @@ function App() {
                     )}
                     {outcome.honeyJarsGained > 0 && (
                       <span className="sd-reward-chip is-honey">
-                        <DieselCan size={13} /> +{outcome.honeyJarsGained} Honey Jar
+                        <DieselCan size={13} /> +{outcome.honeyJarsGained} Sweet Corn
                       </span>
                     )}
                   </div>
@@ -3345,7 +3466,7 @@ function App() {
                 <Coins size={16} /> <b>{progress.coins.toLocaleString()}</b>
               </span>
               {!isCustom && (
-                <span className="rescue-coins rescue-diesel" aria-label={`${dieselNow.cans} Honey Jars. Giving up uses 1.`}>
+                <span className="rescue-coins rescue-diesel" aria-label={`${dieselNow.cans} Sweet Corn. Giving up uses 1.`}>
                   <DieselCan count={dieselNow.unlimited ? '∞' : dieselNow.cans} size={20} />
                   <b>{dieselNow.unlimited ? 'Unlimited' : dieselNow.full ? 'FULL' : `${dieselNow.cans}/${MAX_DIESEL}`}</b>
                 </span>
@@ -3414,16 +3535,16 @@ function App() {
               <h2 id="failed-title" className="failed-title">
                 Level Failed
               </h2>
-              <SadHoneybee />
-              <p className="failed-sub">Honeybees got boxed in — give it another spin!</p>
+              <SadRaccoon />
+              <p className="failed-sub">Raccoons got boxed in — give it another spin!</p>
               {!isCustom && (
                 <p className={`failed-diesel ${dieselNow.cans === 0 && !dieselNow.unlimited ? 'is-empty' : ''}`}>
                   <DieselCan count={dieselNow.unlimited ? '∞' : dieselNow.cans} size={26} />
                   {dieselNow.unlimited
-                    ? 'Unlimited Honey: none used'
+                    ? 'Unlimited Sweet Corn: none used'
                     : dieselNow.cans === 0
-                      ? `Out of Honey · next jar in ${formatCountdown(dieselNow.nextMs)}`
-                      : `−1 Honey Jar · ${dieselNow.cans} left`}
+                      ? `Out of Sweet Corn · next ear in ${formatCountdown(dieselNow.nextMs)}`
+                      : `−1 Sweet Corn · ${dieselNow.cans} left`}
                 </p>
               )}
               <div className="failed-actions">
@@ -3477,7 +3598,7 @@ function App() {
             </div>
             <div className="victory">
               <p className="victory-level">
-                {isSponsoredPuzzle ? 'Sponsored Daily Puzzle' : isDaily ? 'Daily Puzzle' : `Level ${level.id}`}
+                {isSponsoredPuzzle ? 'Sponsored Weekly Puzzle' : isDaily ? 'Weekly Puzzle' : `Level ${level.id}`}
               </p>
               <h2 id="victory-title" className="victory-title">
                 Victory!
@@ -3496,7 +3617,7 @@ function App() {
               <p className="victory-chapter">
                 {isDaily ? (
                   <>
-                    <Flame size={13} style={{ display: 'inline', verticalAlign: '-2px' }} /> {progress.dailyStreak} day
+                    <Flame size={13} style={{ display: 'inline', verticalAlign: '-2px' }} /> {progress.dailyStreak} week
                     harvest streak!
                   </>
                 ) : (
@@ -3533,7 +3654,7 @@ function App() {
                       ) : (
                         winSummary.dailyBestCleanMs !== undefined && (
                           <span className="daily-speed-best">
-                            Best today: {formatDailyClearMs(winSummary.dailyBestCleanMs)}
+                            Best this week: {formatDailyClearMs(winSummary.dailyBestCleanMs)}
                           </span>
                         )
                       )}
@@ -3610,9 +3731,17 @@ function App() {
                     <>
                       <Award size={13} /> County #{chapter.index + 1} of {CHAPTERS.length} · Chapter One
                     </>
+                  ) : isNeighborWeekly ? (
+                    <>
+                      <Sparkles size={13} /> Weekly Neighbor Spotlight
+                    </>
                   ) : isFeatured ? (
                     <>
                       <Sparkles size={13} /> Neighbor&apos;s Postcard
+                    </>
+                  ) : isDaily ? (
+                    <>
+                      <Sparkles size={13} /> Weekly Puzzle · Iowa Classics
                     </>
                   ) : (
                     <>
@@ -3623,8 +3752,8 @@ function App() {
                 <h2 id="celebrate-heading" className="celebrate-title">
                   {!isCustom && chapterDone
                     ? `${chapter.county} Complete!`
-                    : isDaily && isFeatured
-                      ? 'Daily Postcard Stamped!'
+                    : isDaily
+                      ? 'Weekly Postcard Stamped!'
                       : 'New Postcard Collected!'}
                 </h2>
                 <p className="celebrate-sub">
@@ -3632,7 +3761,9 @@ function App() {
                     ? 'Postcard stamped & added to your Chapter One map'
                     : isFeatured
                       ? 'Stamped & saved to Neighbors’ Postcards'
-                      : 'Landmark postcard stamped & added to your album'}
+                      : isDaily
+                        ? `${formatWeekRange(weekKey)} · Iowa Classics`
+                        : 'Landmark postcard stamped & added to your album'}
                 </p>
               </div>
 
@@ -3650,7 +3781,25 @@ function App() {
                   <p className="postcard-place">
                     <MapPin size={14} /> {level.location} · {level.county}
                   </p>
+                  {isFeatured && activeFeaturedItem && !isSponsoredPuzzle && (
+                    <p className="postcard-neighbor-credit">
+                      Photo by <b>{activeFeaturedItem.credit}</b>
+                    </p>
+                  )}
                   <p className="postcard-history">{level.history}</p>
+                  {isFeatured && activeFeaturedItem && !isSponsoredPuzzle && (
+                    <NeighborThanksButton
+                      targetKind="featured_puzzle"
+                      targetKey={activeFeaturedItem.day}
+                      localKey={
+                        activeFeaturedItem.submissionId
+                          ? `sub:${activeFeaturedItem.submissionId}`
+                          : `featured:${activeFeaturedItem.day}`
+                      }
+                      initialCount={activeFeaturedItem.thanksCount ?? 0}
+                      onTap={() => sfx.tap(progress.settings)}
+                    />
+                  )}
                   {winSummary && (
                     <ClearStars
                       summary={winSummary}
@@ -3689,7 +3838,7 @@ function App() {
                           {reward > 0 ? ` (+${reward} level)` : ''}
                         </span>
                         <span className="county-bonus-pill county-bonus-diesel">
-                          <DieselCan count={`+${COUNTY_BONUS_DIESEL}`} size={18} /> +{COUNTY_BONUS_DIESEL} Honey Jars
+                          <DieselCan count={`+${COUNTY_BONUS_DIESEL}`} size={18} /> +{COUNTY_BONUS_DIESEL} Sweet Corn
                         </span>
                         <span className="county-bonus-pill">
                           <PopCan size={15} /> +300 Pop Cans
@@ -3703,10 +3852,10 @@ function App() {
                       </p>
                     )
                   )}
-                  {isDaily && isFeatured && (
+                  {isDaily && (
                     <p className="victory-chapter postcard-streak">
-                      <Flame size={13} style={{ display: 'inline', verticalAlign: '-2px' }} /> {progress.dailyStreak} day streak · saved to
-                      Neighbors&apos; Postcards
+                      <Flame size={13} style={{ display: 'inline', verticalAlign: '-2px' }} /> {progress.dailyStreak} week streak
+                      {isFeatured ? " · saved to Neighbors' Postcards" : ''}
                     </p>
                   )}
                   {isDaily && winSummary && (
@@ -3740,24 +3889,37 @@ function App() {
                     className="chunky chunky-blue celebrate-share-btn"
                     onClick={() => void shareCelebrationPostcard()}
                   >
-                    <Share2 size={17} /> {isDaily && isFeatured ? 'Share Daily Postcard' : 'Send Postcard'}
+                    <Share2 size={17} /> {isDaily ? 'Share Weekly Postcard' : 'Send Postcard'}
                   </button>
-                  {isDaily && isFeatured && (
+                  {isDaily && (
                     <button
                       type="button"
                       className="link-button celebrate-share-daily-link"
                       onClick={() => void shareDailyResult()}
                     >
-                      <Share2 size={14} /> Share Wordle-style Daily Result
+                      <Share2 size={14} /> Share Spoiler-Free Weekly Result
                     </button>
                   )}
                   {isDaily && (
                     <button
                       type="button"
                       className="chunky chunky-orange celebrate-replay-daily-btn"
-                      onClick={playDaily}
+                      onClick={() => launchWeeklyPuzzleNow()}
                     >
                       <RotateCcw size={16} /> Replay for Faster Time (0 Pop Cans)
+                    </button>
+                  )}
+                  {isDaily && isFeatured && !isSponsoredPuzzle && (
+                    <button
+                      type="button"
+                      className="link-button celebrate-submit-own-link"
+                      onClick={() => {
+                        sfx.tap(progress.settings);
+                        setOpenSubmitSignal((n) => n + 1);
+                        goHome();
+                      }}
+                    >
+                      Submit Your Own Photo
                     </button>
                   )}
                   {ENABLE_SPONSORS && !isCustom && chapterDone && (
@@ -3816,7 +3978,7 @@ function App() {
                     </button>
                   ) : enteringNewCounty && nextChapter ? (
                     <button className="chunky chunky-green celebrate-drive-btn" onClick={startNext}>
-                      <HoneybeeIcon size={19} /> Buzz to {nextChapter.county} <ArrowRight size={18} />
+                      <RaccoonIcon size={19} /> Head to {nextChapter.county} <ArrowRight size={18} />
                     </button>
                   ) : upcomingLevel ? (
                     <button className="chunky chunky-green" onClick={startNext}>

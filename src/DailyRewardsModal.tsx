@@ -12,33 +12,75 @@ import { dailyResetRemainingMs, formatPeriodCountdown } from './xp';
 function UnlimitedDieselArt() {
   return (
     <svg className="daily-tier-svg" viewBox="0 0 64 64" aria-hidden="true">
-      {/* Warm amber Prairie Honey Jar with cozy cloth lid & golden infinity badge */}
+      <defs>
+        <linearGradient id="dailyCornCob" x1="0.2" y1="0.1" x2="0.85" y2="0.9">
+          <stop offset="0%" stopColor="#fff282" />
+          <stop offset="40%" stopColor="#ffc524" />
+          <stop offset="82%" stopColor="#eb930e" />
+          <stop offset="100%" stopColor="#c46b06" />
+        </linearGradient>
+        <linearGradient id="dailyCornHusk" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#85e056" />
+          <stop offset="60%" stopColor="#4bae2d" />
+          <stop offset="100%" stopColor="#28731a" />
+        </linearGradient>
+      </defs>
+      {/* Back husk tips */}
+      <path d="M16 42 C9 34 8 24 13 18 C15 24 17 29 19 35 Z" fill="#378d22" stroke="#1f5414" strokeWidth="2" strokeLinejoin="round" />
+      <path d="M38 42 C45 34 46 24 41 18 C39 24 37 29 35 35 Z" fill="#2f7f1c" stroke="#1f5414" strokeWidth="2" strokeLinejoin="round" />
+      {/* Plump glossy golden ear of Iowa Sweet Corn */}
       <path
-        d="M16 21 H38 C42.2 24 43.8 28.5 43.8 36 V46.5 C43.8 51.2 40.2 54 35.2 54 H18.8 C13.8 54 10.2 51.2 10.2 46.5 V36 C10.2 28.5 11.8 24 16 21 Z"
-        fill="#ffd84d"
-        stroke="#6b3410"
+        d="M27 6 C35 6 40.5 13.5 40.6 26.5 C40.7 39 36.5 50.5 27 52 C17.5 50.5 13.3 39 13.4 26.5 C13.5 13.5 19 6 27 6 Z"
+        fill="url(#dailyCornCob)"
+        stroke="#5c3108"
         strokeWidth="2.5"
         strokeLinejoin="round"
       />
+      {/* Kernel grid shading */}
+      <g stroke="#c8730a" strokeWidth="1.4" strokeLinecap="round" fill="none" opacity="0.78">
+        <path d="M21 9.5 C19.5 20.5 19.3 33.5 20.6 46" />
+        <path d="M27 7.8 V48" />
+        <path d="M33 9.5 C34.5 20.5 34.7 33.5 33.4 46" />
+        <path d="M17.2 16.5 Q27 19 36.8 16.5" />
+        <path d="M15.2 24.5 Q27 27.2 38.8 24.5" />
+        <path d="M14.8 32.5 Q27 35.2 39.2 32.5" />
+        <path d="M15.8 40.2 Q27 42.5 38.2 40.2" />
+      </g>
+      {/* Glossy kernel speculars */}
+      <g fill="rgba(255,255,255,0.78)">
+        <ellipse cx="22.8" cy="12.5" rx="2" ry="2.7" transform="rotate(-14 22.8 12.5)" />
+        <ellipse cx="19" cy="20.5" rx="1.8" ry="2.6" transform="rotate(-10 19 20.5)" />
+        <ellipse cx="24" cy="21" rx="1.7" ry="2.4" />
+        <ellipse cx="18.4" cy="28.5" rx="1.5" ry="2.3" />
+      </g>
+      {/* Fresh peeled green husks cradling the base */}
       <path
-        d="M12.2 29 Q20 31.2 27 29.2 T41.8 29 V46 C41.8 49.8 38.8 51.8 34.8 51.8 H19.2 C15.2 51.8 12.2 49.8 12.2 46 Z"
-        fill="#ea9612"
-      />
-      <path d="M15.4 26 C14.2 30.5 14 40 14.5 47" fill="none" stroke="rgba(255,255,255,0.72)" strokeWidth="2.8" strokeLinecap="round" />
-      <path
-        d="M13 13.5 C13 9.2 18.2 7 27 7 C35.8 7 41 9.2 41 13.5 L43.2 19.2 C40.2 21.4 37.2 19.2 34.6 20.8 C32 22.4 29.5 19.8 27 21.2 C24.5 19.8 22 22.4 19.4 20.8 C16.8 19.2 13.8 21.4 10.8 19.2 Z"
-        fill="#fff3d1"
-        stroke="#6b3410"
-        strokeWidth="2.3"
+        d="M27 56.5 C18 55.5 9.5 48.2 6.8 35 C12.4 37 18.8 41 25 48.8 Z"
+        fill="url(#dailyCornHusk)"
+        stroke="#1f5414"
+        strokeWidth="2.2"
         strokeLinejoin="round"
       />
-      <rect x="14.5" y="16" width="25" height="3.6" rx="1.8" fill="#b86b1b" stroke="#6b3410" strokeWidth="1.6" />
+      <path
+        d="M27 56.5 C36 55.5 44.5 48.2 47.2 35 C41.6 37 35.2 41 29 48.8 Z"
+        fill="url(#dailyCornHusk)"
+        stroke="#1f5414"
+        strokeWidth="2.2"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M17.5 45.5 Q27 51 36.5 45.5 L30.8 55.8 Q27 57.6 23.2 55.8 Z"
+        fill="url(#dailyCornHusk)"
+        stroke="#1f5414"
+        strokeWidth="2.1"
+        strokeLinejoin="round"
+      />
       {/* Golden infinity pill */}
-      <circle cx="46" cy="43" r="13.5" fill="#ffd447" stroke="#6b3410" strokeWidth="2.5" />
+      <circle cx="46" cy="43" r="13.5" fill="#ffd447" stroke="#5c3108" strokeWidth="2.5" />
       <path
         d="M40.8 43c-1.7 0-3.1-1.3-3.1-2.9s1.4-2.9 3.1-2.9c2 0 3.5 2.1 5.2 5.8 1.7-3.7 3.2-5.8 5.2-5.8 1.7 0 3.1 1.3 3.1 2.9S53 43 51.2 43c-2 0-3.5-2.1-5.2-5.8-1.7 3.7-3.2 5.8-5.2 5.8z"
         fill="none"
-        stroke="#6b3410"
+        stroke="#5c3108"
         strokeWidth="2.4"
         strokeLinecap="round"
         strokeLinejoin="round"
@@ -250,7 +292,7 @@ export function DailyRewardsModal({
 
             const subCaption =
               tier.kind === 'unlimited_diesel'
-                ? 'Unlimited Honey'
+                ? 'Unlimited Sweet Corn'
                 : tier.kind === 'booster'
                   ? 'Random Unlocked'
                   : 'Coins';
@@ -309,7 +351,7 @@ export function DailyRewardsModal({
         </div>
 
         <p className="daily-fairplay-note">
-          Fair Play: Daily Rewards grant Coins, Boosters &amp; Honey Jars (0 Pop Cans) so Prize Boards stay 100% puzzle
+          Fair Play: Daily Rewards grant Coins, Boosters &amp; Sweet Corn (0 Pop Cans) so Prize Boards stay 100% puzzle
           skill.
         </p>
       </div>

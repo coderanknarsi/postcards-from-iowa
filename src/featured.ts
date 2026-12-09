@@ -9,7 +9,7 @@
  * without Supabase simply have no featured puzzles.
  */
 import type { Level } from './game';
-import type { ArtFile } from './levels';
+import { dailyChallengeLevel, type ArtFile } from './levels';
 import { makePhotoLevel, type StudioSettings } from './photoToLevel';
 import { STORAGE_PREFIX } from './brand';
 import { FEATURED_STORE, withStore } from './submissions';
@@ -31,7 +31,9 @@ export interface FeaturedPuzzle {
   /** Photo URL (public https URL, or a data URL in the local store). */
   photo: string;
   submissionId?: string;
-  /** Optional sponsor attribution when scheduled as a Sponsored Daily Puzzle. */
+  /** Number of neighbor thanks hearts received on this postcard. */
+  thanksCount?: number;
+  /** Optional sponsor attribution when scheduled as a Sponsored Weekly Puzzle. */
   sponsorId?: string;
   sponsorshipId?: string;
   sponsorName?: string;
@@ -83,6 +85,7 @@ interface FeaturedRow {
   seed: number;
   photo_path: string;
   submission_id: string | null;
+  thanks_count?: number | null;
   sponsor_id?: string | null;
   sponsorship_id?: string | null;
   sponsor_name?: string | null;
@@ -106,6 +109,7 @@ class SupabaseFeaturedSource implements FeaturedSource {
       seed: row.seed,
       photo: supabase.storage.from('featured').getPublicUrl(row.photo_path).data.publicUrl,
       submissionId: row.submission_id ?? undefined,
+      thanksCount: typeof row.thanks_count === 'number' ? row.thanks_count : 0,
       sponsorId: row.sponsor_id ?? undefined,
       sponsorshipId: row.sponsorship_id ?? undefined,
       sponsorName: row.sponsor_name ?? undefined,
@@ -172,6 +176,77 @@ export async function loadFeatured(today: string): Promise<FeaturedPuzzle[]> {
   }
 }
 
+/** Monday YYYY-MM-DD of the Monday–Sunday week containing `dateKey` (YYYY-MM-DD). */
+export function weekKeyForDate(dateKey: string): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const utc = new Date(Date.UTC(y, m - 1, d));
+  const dowSunday0 = utc.getUTCDay();
+  const mondayOffset = dowSunday0 === 0 ? 6 : dowSunday0 - 1;
+  utc.setUTCDate(utc.getUTCDate() - mondayOffset);
+  return utc.toISOString().slice(0, 10);
+}
+
+/** Sunday YYYY-MM-DD (end of the Monday–Sunday week) for a Monday `weekKey`. */
+export function weekEndForKey(weekStart: string): string {
+  const [y, m, d] = weekKeyForDate(weekStart).split('-').map(Number);
+  const utc = new Date(Date.UTC(y, m - 1, d + 6));
+  return utc.toISOString().slice(0, 10);
+}
+
+/** Previous week's Monday YYYY-MM-DD (-7 days). */
+export function previousWeekKey(weekStart: string): string {
+  const [y, m, d] = weekKeyForDate(weekStart).split('-').map(Number);
+  const utc = new Date(Date.UTC(y, m - 1, d - 7));
+  return utc.toISOString().slice(0, 10);
+}
+
+/** Friendly range like "Week of Dec 7 – Dec 13" or "Dec 7 – Dec 13". */
+export function formatWeekRange(dateKey: string, opts: { withPrefix?: boolean } = {}): string {
+  const start = weekKeyForDate(dateKey);
+  const end = weekEndForKey(start);
+  const [sy, sm, sd] = start.split('-').map(Number);
+  const [ey, em, ed] = end.split('-').map(Number);
+  const startLabel = new Date(sy, sm - 1, sd).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const endLabel = new Date(ey, em - 1, ed).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const range = `${startLabel} – ${endLabel}`;
+  return opts.withPrefix === false ? range : `Week of ${range}`;
+}
+
+/** Next Monday on or after the week of `from` (YYYY-MM-DD) that has no scheduled puzzle in that Monday–Sunday week. */
+export function nextOpenWeek(from: string, takenDays: string[]): string {
+  const takenWeeks = new Set(takenDays.map((d) => weekKeyForDate(d)));
+  const start = weekKeyForDate(from);
+  const [y, m, d] = start.split('-').map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  for (let guard = 0; guard < 260; guard += 1) {
+    const key = date.toISOString().slice(0, 10);
+    if (!takenWeeks.has(key)) return key;
+    date.setUTCDate(date.getUTCDate() + 7);
+  }
+  return start;
+}
+
+/** Lists `count` upcoming Monday week keys starting from the week of `from`. */
+export function upcomingWeekKeys(from: string, count = 16): string[] {
+  const start = weekKeyForDate(from);
+  const [y, m, d] = start.split('-').map(Number);
+  const out: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const date = new Date(Date.UTC(y, m - 1, d + i * 7));
+    out.push(date.toISOString().slice(0, 10));
+  }
+  return out;
+}
+
+/** Finds the featured puzzle scheduled for the Monday–Sunday week of `weekKey` (prefers exact Monday match). */
+export function featuredForWeek(items: FeaturedPuzzle[], weekKey: string): FeaturedPuzzle | null {
+  const start = weekKeyForDate(weekKey);
+  const end = weekEndForKey(start);
+  const exact = items.find((item) => item.day === start);
+  if (exact) return exact;
+  return items.find((item) => item.day >= start && item.day <= end) ?? null;
+}
+
 /** Next Sunday on or after `from` (YYYY-MM-DD) that has no puzzle yet. */
 export function nextOpenSunday(from: string, taken: string[]): string {
   const [y, m, d] = from.split('-').map(Number);
@@ -196,6 +271,21 @@ export function featuredLevel(puzzle: FeaturedPuzzle): Level {
     puzzle.seed,
   );
   return { ...level, key: featuredKey(puzzle.day) };
+}
+
+/**
+ * Curated Iowa Classics fallback level for a week without a scheduled neighbor photo.
+ * Wraps `dailyChallengeLevel(weekKey)` without altering `src/levels.ts`, giving a clean postcard reveal
+ * with landmark title and county and no fake neighbor attribution.
+ */
+export function weeklyFallbackLevel(weekKey: string): Level {
+  const base = dailyChallengeLevel(weekKey);
+  return {
+    ...base,
+    name: base.name.replace(/^Daily Harvest:\s*/i, ''),
+    county: 'Iowa Classics',
+    postcard: true,
+  };
 }
 
 /** Friendly date like "Sun, Nov 23". */

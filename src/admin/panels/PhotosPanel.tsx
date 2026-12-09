@@ -19,7 +19,14 @@ import {
   formatCommunityPhotoTitle,
   type CommunityPhoto,
 } from '../../communityPhotos';
-import { formatDay, nextOpenSunday, publicCredit, type FeaturedPuzzle } from '../../featured';
+import {
+  formatWeekRange,
+  nextOpenWeek,
+  publicCredit,
+  upcomingWeekKeys,
+  weekKeyForDate,
+  type FeaturedPuzzle,
+} from '../../featured';
 import { parSeconds, type Level, type Tier } from '../../game';
 import { tuneSeed, type LevelCheck } from '../../levelCheck';
 import { INSPIRATION_DESIGNS, type ArtFile } from '../../levels';
@@ -162,6 +169,7 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
 
   const addRef = useRef<HTMLInputElement | null>(null);
   const today = todayDateKey();
+  const currentWeek = weekKeyForDate(today);
   const [featureDay, setFeatureDay] = useState('');
   const [publicCreditInput, setPublicCreditInput] = useState('');
   const [galleryHome, setGalleryHome] = useState(true);
@@ -182,7 +190,7 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
     try {
       const [subs, sched, gal, sps] = await Promise.all([
         adminListSubmissions(),
-        adminListScheduledFeatured(today),
+        adminListScheduledFeatured(currentWeek),
         adminListCommunityPhotos().catch(() => [] as CommunityPhoto[]),
         adminListSponsors().catch(() => [] as SponsorAdminRecord[]),
       ]);
@@ -212,7 +220,7 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
       slug: item.slug ?? slugify(item.title),
     });
     setNote(item.reviewNote ?? '');
-    setFeatureDay(item.featuredOn ?? '');
+    setFeatureDay(item.featuredOn ? weekKeyForDate(item.featuredOn) : '');
     setPublicCreditInput(existingGallery?.credit ?? '');
     setGalleryHome(existingGallery ? existingGallery.showOnHome : true);
     setGalleryBetween(existingGallery ? existingGallery.showBetweenLevels : true);
@@ -369,8 +377,22 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
     }
   };
 
-  const defaultDay = nextOpenSunday(today, takenDays);
-  const dayToFeature = featureDay || defaultDay;
+  const defaultWeek = nextOpenWeek(today, takenDays);
+  const dayToFeature = featureDay ? weekKeyForDate(featureDay) : defaultWeek;
+  const weekOptions = useMemo(() => {
+    const base = upcomingWeekKeys(today, 16);
+    if (dayToFeature && !base.includes(dayToFeature)) {
+      return [dayToFeature, ...base].sort();
+    }
+    return base;
+  }, [today, dayToFeature]);
+  const scheduledByWeek = useMemo(() => {
+    const map = new Map<string, FeaturedPuzzle>();
+    for (const item of scheduled) {
+      map.set(weekKeyForDate(item.day), item);
+    }
+    return map;
+  }, [scheduled]);
   const creditForGallery = publicCreditInput.trim() || publicCredit(meta.credit, meta.town);
   const creditToFeature = creditForGallery;
   const resolvedGalleryTitle = formatCommunityPhotoTitle(meta.title, meta.town, meta.county);
@@ -476,11 +498,11 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
       await refreshAll();
       onToast(
         chosenSponsor
-          ? `Sponsored Puzzle (${chosenSponsor.name}) scheduled for ${formatDay(dayToFeature)}.`
-          : `Featured Daily Puzzle scheduled for ${formatDay(dayToFeature)}.`,
+          ? `Sponsored Weekly Puzzle (${chosenSponsor.name}) scheduled for ${formatWeekRange(dayToFeature)}.`
+          : `Weekly Neighbor Puzzle scheduled for ${formatWeekRange(dayToFeature)}.`,
       );
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Could not schedule Daily Puzzle.');
+      onToast(err instanceof Error ? err.message : 'Could not schedule Weekly Puzzle.');
     } finally {
       setBusy(false);
     }
@@ -535,7 +557,9 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
                 <small>
                   {item.county || 'No county'} · {new Date(item.createdAt).toLocaleDateString()}
                 </small>
-                {item.featuredOn && <em className="adm-tag-pill">Featured {item.featuredOn}</em>}
+                {item.featuredOn && (
+                  <em className="adm-tag-pill">{formatWeekRange(item.featuredOn)}</em>
+                )}
                 {galleryBySubmissionId.has(item.id) && (
                   <em className="adm-tag-pill">Neighbor Gallery</em>
                 )}
@@ -596,15 +620,15 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
 
         <div className="adm-schedule-list">
           <h4>
-            <Star size={14} /> Upcoming Daily Puzzles ({scheduled.length})
+            <Star size={14} /> Upcoming Weekly Puzzles ({scheduled.length})
           </h4>
           {scheduled.length === 0 && (
-            <p className="adm-empty">No scheduled neighbor/sponsored puzzles. Open days serve built-in Iowa puzzles.</p>
+            <p className="adm-empty">No scheduled weekly neighbor/sponsored puzzles. Open weeks serve Iowa Classics puzzles.</p>
           )}
           {scheduled.map((puz) => (
             <div key={puz.day} className="adm-schedule-row">
               <div>
-                <b>{formatDay(puz.day)}</b>
+                <b>{formatWeekRange(puz.day)}</b>
                 <small>
                   {puz.title}
                   {puz.sponsorName ? ` · Sponsored by ${puz.sponsorName}` : ''}
@@ -614,7 +638,7 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
                 type="button"
                 className="adm-icon-btn"
                 onClick={() => setConfirmUnscheduleDay(puz.day)}
-                aria-label={`Unschedule ${formatDay(puz.day)}`}
+                aria-label={`Unschedule ${formatWeekRange(puz.day)}`}
               >
                 <X size={14} />
               </button>
@@ -631,7 +655,7 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
             <p>
               The photo inspires the puzzle without becoming it: its subject and colors pick a hand-made Iowa design
               and paint it in the photo&apos;s palette, and the real photo is the postcard reveal. Verify solvability,
-              playtest in an isolated sandbox, then schedule as a Daily Puzzle or export an official campaign bundle.
+              playtest in an isolated sandbox, then schedule as a Weekly Neighbor Puzzle or export an official campaign bundle.
             </p>
           </div>
         ) : (
@@ -792,7 +816,7 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
                 <input value={meta.credit} onChange={(e) => setMeta({ ...meta, credit: e.target.value })} />
               </label>
               <label className="adm-field">
-                <span>Public Credit Line (Gallery &amp; Daily Puzzle)</span>
+                <span>Public Credit Line (Gallery &amp; Weekly Puzzle)</span>
                 <input
                   value={publicCreditInput || creditForGallery}
                   maxLength={48}
@@ -895,20 +919,25 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
               </div>
             </div>
 
-            {/* Schedule as Daily Puzzle */}
+            {/* Schedule as Weekly Neighbor Puzzle */}
             <div className="adm-subpanel">
               <h4>
-                <Star size={15} /> Schedule as Live Daily Puzzle (America/Chicago)
+                <Star size={15} /> Schedule as Weekly Neighbor Puzzle (Mon–Sun, CT)
               </h4>
               <div className="adm-form-grid">
                 <label className="adm-field">
-                  <span>Target Date (CT)</span>
-                  <input
-                    type="date"
-                    min={today}
-                    value={dayToFeature}
-                    onChange={(e) => setFeatureDay(e.target.value)}
-                  />
+                  <span>Target Week (Mon–Sun CT)</span>
+                  <select value={dayToFeature} onChange={(e) => setFeatureDay(e.target.value)}>
+                    {weekOptions.map((wk) => {
+                      const existing = scheduledByWeek.get(wk);
+                      return (
+                        <option key={wk} value={wk}>
+                          {formatWeekRange(wk)}
+                          {existing ? ` — Scheduled: ${existing.title}` : ' (Open)'}
+                        </option>
+                      );
+                    })}
+                  </select>
                 </label>
                 <label className="adm-field">
                   <span>Sponsor Attribution (Cleared Sponsors Only)</span>
@@ -928,15 +957,18 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
                     disabled={!verified || !meta.title.trim() || !meta.county || busy}
                     onClick={() => void scheduleDailyPuzzle()}
                   >
-                    <CalendarPlus size={15} /> {busy ? 'Scheduling…' : `Publish for ${formatDay(dayToFeature)}`}
+                    <CalendarPlus size={15} />{' '}
+                    {busy ? 'Scheduling…' : `Assign ${formatWeekRange(dayToFeature, { withPrefix: false })}`}
                   </button>
                 </div>
               </div>
-              {takenDays.includes(dayToFeature) && selected.featuredOn !== dayToFeature && (
-                <p className="adm-hint-warn">
-                  Note: {formatDay(dayToFeature)} already has a scheduled puzzle; publishing will atomically replace it.
-                </p>
-              )}
+              {scheduledByWeek.has(dayToFeature) &&
+                scheduledByWeek.get(dayToFeature)?.submissionId !== selected.id && (
+                  <p className="adm-hint-warn">
+                    Note: {formatWeekRange(dayToFeature)} already has a scheduled puzzle (
+                    {scheduledByWeek.get(dayToFeature)?.title}); publishing will atomically replace it.
+                  </p>
+                )}
             </div>
 
             {/* Action Bar */}
@@ -1033,9 +1065,9 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
 
       {confirmUnscheduleDay && (
         <ConfirmDialog
-          title="Unschedule Featured Daily Puzzle?"
-          description={`Remove the scheduled puzzle on ${formatDay(confirmUnscheduleDay)}? Players on that day will fall back to the built-in Iowa picture puzzle.`}
-          confirmLabel="Unschedule Day"
+          title="Unschedule Weekly Neighbor Puzzle?"
+          description={`Remove the scheduled puzzle for ${formatWeekRange(confirmUnscheduleDay)}? Players that week will fall back to an Iowa Classics puzzle.`}
+          confirmLabel="Unschedule Week"
           tone="warn"
           busy={busy}
           onCancel={() => setConfirmUnscheduleDay(null)}
@@ -1046,9 +1078,9 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
               await adminUnscheduleFeaturedPuzzle(day);
               setConfirmUnscheduleDay(null);
               await refreshAll();
-              onToast(`Unscheduled ${formatDay(day)}.`);
+              onToast(`Unscheduled ${formatWeekRange(day)}.`);
             } catch (err) {
-              onToast(err instanceof Error ? err.message : 'Could not unschedule day.');
+              onToast(err instanceof Error ? err.message : 'Could not unschedule week.');
             } finally {
               setBusy(false);
             }

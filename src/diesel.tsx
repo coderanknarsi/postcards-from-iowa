@@ -1,9 +1,9 @@
 /*
- * Honey Jars (internally stored as `diesel` to preserve player saves, Supabase schemas & analytics):
- * Prairie Honeybees fly on golden wildflower honey, and losing a road-trip level uses one jar.
+ * Sweet Corn lives/energy (internally stored as `diesel` to preserve player saves, Supabase schemas & analytics):
+ * Raccoons road-trip on golden Iowa sweet corn, and losing a road-trip level uses one ear.
  * Rules and numbers live in progress.ts (MAX_DIESEL, DIESEL_REFILL_MS, DIESEL_TANK_COST).
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Coins, Infinity as InfinityIcon, Tv, X } from 'lucide-react';
 import {
   DIESEL_REFILL_MS,
@@ -54,98 +54,139 @@ export function dieselStatus(progress: Progress, now: number): DieselStatus {
   };
 }
 
-/** Warm amber Prairie Honey Jar with a cozy cloth lid & twine tie. `count` is drawn on its label. */
+/** Chunky, glossy golden-amber ear of Iowa Sweet Corn with fresh green husks. `count` sits over the cob. */
 export function DieselCan({ count, empty = false, size = 30 }: { count?: number | string; empty?: boolean; size?: number }) {
-  const honeyTop = empty ? '#efe7d8' : '#ffd84d';
-  const honeyDeep = empty ? '#d8ccb6' : '#ec9b12';
-  const honeyRim = empty ? '#c2b49b' : '#c97806';
-  const clothMain = empty ? '#d7cbb7' : '#fff3d1';
-  const clothCheck = empty ? '#bfb199' : '#f0a83a';
-  const line = empty ? '#9b8b70' : '#6e3f06';
-  return (
-    <svg className="diesel-can honey-jar" width={size} height={(size * 36) / 32} viewBox="0 0 32 36" aria-hidden="true">
-      {/* Grounded jar base shadow */}
-      <ellipse cx="16" cy="33.4" rx="10.2" ry="2.1" fill="rgba(78, 42, 6, 0.2)" />
+  const uid = useId();
+  const cobGradId = `corn-cob-${uid}`;
+  const huskLeftId = `corn-hl-${uid}`;
+  const huskRightId = `corn-hr-${uid}`;
+  const shadowId = `corn-txt-sh-${uid}`;
+  const line = empty ? '#8c7e68' : '#5c3108';
+  const huskStroke = empty ? '#7f8776' : '#1f5414';
+  const kernelGroove = empty ? '#c9bca5' : '#c8730a';
 
-      {/* Plump rounded glass jar body */}
+  return (
+    <svg className="diesel-can sweet-corn" width={size} height={(size * 36) / 32} viewBox="0 0 32 36" aria-hidden="true">
+      <defs>
+        <linearGradient id={cobGradId} x1="0.18" y1="0.08" x2="0.88" y2="0.92">
+          <stop offset="0%" stopColor={empty ? '#f5efe2' : '#fff282'} />
+          <stop offset="38%" stopColor={empty ? '#e3d8c3' : '#ffc524'} />
+          <stop offset="78%" stopColor={empty ? '#d0c2a9' : '#eb930e'} />
+          <stop offset="100%" stopColor={empty ? '#baa98c' : '#c46b06'} />
+        </linearGradient>
+        <linearGradient id={huskLeftId} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor={empty ? '#cfd4c7' : '#85e056'} />
+          <stop offset="55%" stopColor={empty ? '#b5bca9' : '#4bae2d'} />
+          <stop offset="100%" stopColor={empty ? '#98a08c' : '#2d7a1d'} />
+        </linearGradient>
+        <linearGradient id={huskRightId} x1="1" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={empty ? '#c9cfc1' : '#74d647'} />
+          <stop offset="55%" stopColor={empty ? '#adb5a2' : '#3f9c25'} />
+          <stop offset="100%" stopColor={empty ? '#8e9782' : '#256917'} />
+        </linearGradient>
+        <filter id={shadowId} x="-30%" y="-30%" width="160%" height="160%">
+          <feDropShadow dx="0" dy="1.2" stdDeviation="0.9" floodColor="#3b1803" floodOpacity="0.65" />
+        </filter>
+      </defs>
+
+      {/* Soft grounded shadow */}
+      <ellipse cx="16" cy="33.8" rx="9.4" ry="2" fill="rgba(78, 42, 6, 0.22)" />
+
+      {/* Back green husk tips framing the cob */}
       <path
-        d="M8.5 11.5 H23.5 C26.2 13.4 27.2 16.5 27.2 21.5 V28.4 C27.2 31.6 24.8 33.5 21.4 33.5 H10.6 C7.2 33.5 4.8 31.6 4.8 28.4 V21.5 C4.8 16.5 5.8 13.4 8.5 11.5 Z"
-        fill={honeyTop}
-        stroke={line}
-        strokeWidth="1.6"
+        d="M9.6 25.5 C5.4 20.5 4.8 14.5 7.4 10.6 C8.4 14.5 9.8 17.5 11.4 21 Z"
+        fill={empty ? '#a9b19e' : '#388e22'}
+        stroke={huskStroke}
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M22.4 25.5 C26.6 20.5 27.2 14.5 24.6 10.6 C23.6 14.5 22.2 17.5 20.6 21 Z"
+        fill={empty ? '#a9b19e' : '#2f7f1c'}
+        stroke={huskStroke}
+        strokeWidth="1.2"
         strokeLinejoin="round"
       />
 
-      {/* Rich golden-amber honey fill inside the glass */}
+      {/* Plump tapered ear of golden Iowa sweet corn */}
       <path
-        d="M6.1 16.2 Q11 17.5 16 16.3 T25.9 16.2 V28.1 C25.9 30.6 24.0 32.1 21.2 32.1 H10.8 C8.0 32.1 6.1 30.6 6.1 28.1 Z"
-        fill={honeyDeep}
+        d="M16 2.2 C20.8 2.2 24.1 6.8 24.2 14.6 C24.3 22.2 21.8 29.2 16 30.2 C10.2 29.2 7.7 22.2 7.8 14.6 C7.9 6.8 11.2 2.2 16 2.2 Z"
+        fill={`url(#${cobGradId})`}
+        stroke={line}
+        strokeWidth="1.65"
+        strokeLinejoin="round"
       />
 
-      {/* Deeper amber honey meniscus wave */}
+      {/* Staggered sweet-corn kernel rows + warm shading */}
+      <g stroke={kernelGroove} strokeWidth="0.95" strokeLinecap="round" opacity={empty ? 0.52 : 0.78} fill="none">
+        {/* Vertical kernel columns */}
+        <path d="M12.4 4.2 C11.4 11 11.3 19 12.1 26.2" />
+        <path d="M16 3.2 V27.4" />
+        <path d="M19.6 4.2 C20.6 11 20.7 19 19.9 26.2" />
+        {/* Horizontal kernel ribs */}
+        <path d="M10.1 8.4 Q16 9.8 21.9 8.4" />
+        <path d="M8.9 13.0 Q16 14.5 23.1 13.0" />
+        <path d="M8.6 17.6 Q16 19.1 23.4 17.6" />
+        <path d="M9.1 22.1 Q16 23.4 22.9 22.1" />
+      </g>
+
+      {/* Glossy top-left specular highlights across upper kernels */}
+      {!empty && (
+        <g fill="rgba(255, 255, 255, 0.78)">
+          <ellipse cx="13.5" cy="6.1" rx="1.25" ry="1.65" transform="rotate(-14 13.5 6.1)" />
+          <ellipse cx="11.2" cy="10.7" rx="1.1" ry="1.65" transform="rotate(-10 11.2 10.7)" />
+          <ellipse cx="14.2" cy="10.9" rx="1.05" ry="1.5" />
+          <ellipse cx="10.7" cy="15.4" rx="0.95" ry="1.45" />
+          <ellipse cx="14.0" cy="15.7" rx="0.9" ry="1.35" opacity="0.65" />
+        </g>
+      )}
+
+      {/* Fresh peeled green husks cradling the base of the ear */}
+      <path
+        d="M16 33.4 C10.4 32.8 5.2 28.4 3.4 20.2 C6.8 21.4 10.8 23.8 14.8 28.6 Z"
+        fill={`url(#${huskLeftId})`}
+        stroke={huskStroke}
+        strokeWidth="1.45"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M16 33.4 C21.6 32.8 26.8 28.4 28.6 20.2 C25.2 21.4 21.2 23.8 17.2 28.6 Z"
+        fill={`url(#${huskRightId})`}
+        stroke={huskStroke}
+        strokeWidth="1.45"
+        strokeLinejoin="round"
+      />
+      {/* Front center husk collar + cute stem nub */}
+      <path
+        d="M10.4 26.6 Q16 29.8 21.6 26.6 L18.2 32.8 Q16 34 13.8 32.8 Z"
+        fill={`url(#${huskLeftId})`}
+        stroke={huskStroke}
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
       {!empty && (
         <path
-          d="M6.2 16.2 Q11 14.9 16 16.2 T25.8 16.2"
+          d="M5.6 22.5 C7.6 24.4 10.4 26.4 13.2 28.6"
           fill="none"
-          stroke="#ffe98a"
-          strokeWidth="1.5"
+          stroke="rgba(220, 255, 185, 0.72)"
+          strokeWidth="1.15"
           strokeLinecap="round"
         />
       )}
 
-      {/* Curved glass highlight along the left shoulder */}
-      <path
-        d="M8.4 14.6 C7.5 17.2 7.4 23.5 7.7 28.6"
-        fill="none"
-        stroke="rgba(255, 255, 255, 0.7)"
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
-
-      {/* Subtle honey label band */}
-      <rect
-        x="7.6"
-        y="18.2"
-        width="16.8"
-        height="10.2"
-        rx="3.2"
-        fill={empty ? 'rgba(255,255,255,0.34)' : 'rgba(255, 246, 214, 0.32)'}
-        stroke={honeyRim}
-        strokeWidth="0.9"
-      />
-
-      {/* Cozy gathered cloth lid cover + scalloped ruffle skirt */}
-      <path
-        d="M6.2 6.8 C6.2 3.8 9.8 2.2 16 2.2 C22.2 2.2 25.8 3.8 25.8 6.8 L27.2 10.6 C25.2 12.1 23.2 10.6 21.4 11.8 C19.6 12.9 17.8 11.0 16 12.0 C14.2 11.0 12.4 12.9 10.6 11.8 C8.8 10.6 6.8 12.1 4.8 10.6 Z"
-        fill={clothMain}
-        stroke={line}
-        strokeWidth="1.5"
-        strokeLinejoin="round"
-      />
-      {/* Warm country gingham accent stripes on the cloth top */}
-      <path
-        d="M11 3.3 L10.2 10.7 M16 2.6 V11.2 M21 3.3 L21.8 10.7"
-        stroke={clothCheck}
-        strokeWidth="1.3"
-        strokeLinecap="round"
-        opacity="0.72"
-      />
-
-      {/* Snug twine cord & little bow around jar neck */}
-      <rect x="7.4" y="8.4" width="17.2" height="2.4" rx="1.2" fill={empty ? '#b5a387' : '#b86b1b'} stroke={line} strokeWidth="1.1" />
-      <circle cx="16" cy="9.6" r="1.35" fill={empty ? '#cbbba1' : '#e09132'} stroke={line} strokeWidth="0.9" />
-
       {count !== undefined && (
         <text
           x="16"
-          y="26.6"
+          y="23.5"
           textAnchor="middle"
           fontSize="14.5"
           fontWeight="700"
-          fill="#fff"
-          stroke="#6e3f06"
-          strokeWidth="3.2"
+          fill="#ffffff"
+          stroke="#4a2204"
+          strokeWidth="4.2"
+          strokeLinejoin="round"
           paintOrder="stroke"
+          filter={`url(#${shadowId})`}
           fontFamily="Fredoka, system-ui, sans-serif"
         >
           {count}
@@ -155,7 +196,7 @@ export function DieselCan({ count, empty = false, size = 30 }: { count?: number 
   );
 }
 
-/** Top-bar pill: "5 FULL", "3 12:04" until the next honey jar, or unlimited time left. */
+/** Top-bar pill: "5 FULL", "3 12:04" until the next sweet corn, or unlimited time left. */
 export function DieselPill({
   progress,
   overrideCans,
@@ -185,8 +226,8 @@ export function DieselPill({
       onClick={onClick}
       aria-label={
         status.unlimited
-          ? `Unlimited Honey for ${label}. Open Honey Jars.`
-          : `${status.cans} of ${MAX_DIESEL} Honey Jars${status.full ? ', jars full' : `, next Honey Jar in ${label}`}. Open Refill Honey.`
+          ? `Unlimited Sweet Corn for ${label}. Open Sweet Corn.`
+          : `${status.cans} of ${MAX_DIESEL} Sweet Corn${status.full ? ', basket full' : `, next Sweet Corn in ${label}`}. Open Refill Sweet Corn.`
       }
     >
       {status.unlimited ? (
@@ -207,7 +248,7 @@ export function DieselPill({
   );
 }
 
-/** Honey Jars modal: jar count, refill countdown, and ways to refill honey. */
+/** Sweet Corn modal: ear count, refill countdown, and ways to refill sweet corn. */
 export function DieselSheet({
   progress,
   outOfDiesel,
@@ -217,11 +258,11 @@ export function DieselSheet({
   onClose,
 }: {
   progress: Progress;
-  /** Opened because the player tried to start a level with zero Honey Jars. */
+  /** Opened because the player tried to start a level with zero Sweet Corn. */
   outOfDiesel: boolean;
   onWatchAd: () => void;
   onFillTank: () => void;
-  /** Offered when out of honey: the Daily Puzzle never needs honey. */
+  /** Offered when out of sweet corn: the Daily Puzzle never needs sweet corn. */
   onPlayDaily?: () => void;
   onClose: () => void;
 }) {
@@ -243,8 +284,8 @@ export function DieselSheet({
         <div className="sheet-badge diesel-badge">
           <DieselCan size={30} />
         </div>
-        <h2 id="diesel-title">{empty && outOfDiesel ? 'Out of Honey!' : status.full ? 'Honey Jars' : 'Refill Honey'}</h2>
-        <div className="diesel-tank" aria-label={`${status.cans} of ${MAX_DIESEL} Honey Jars`}>
+        <h2 id="diesel-title">{empty && outOfDiesel ? 'Out of Sweet Corn!' : status.full ? 'Sweet Corn' : 'Refill Sweet Corn'}</h2>
+        <div className="diesel-tank" aria-label={`${status.cans} of ${MAX_DIESEL} Sweet Corn`}>
           {Array.from({ length: MAX_DIESEL }, (_, index) => (
             <DieselCan key={index} empty={!status.unlimited && index >= status.cans} size={38} />
           ))}
@@ -252,30 +293,30 @@ export function DieselSheet({
         <p className="sheet-sub diesel-status">
           {status.unlimited ? (
             <>
-              <b>Unlimited Honey</b> for {formatCountdown(status.unlimitedMs)}
+              <b>Unlimited Sweet Corn</b> for {formatCountdown(status.unlimitedMs)}
             </>
           ) : status.full ? (
-            <>Honey Jars full. Your Prairie Honeybees are ready to fly!</>
+            <>Sweet Corn basket full. Your raccoons are ready to roll!</>
           ) : (
             <>
               <span>
-                Next Honey Jar in <b>{formatCountdown(status.nextMs)}</b>
+                Next Sweet Corn in <b>{formatCountdown(status.nextMs)}</b>
               </span>
-              <small>All jars full in {formatCountdown(status.fullMs)}</small>
+              <small>Basket full in {formatCountdown(status.fullMs)}</small>
             </>
           )}
         </p>
         {!status.full && !status.unlimited && (
           <div className="sheet-actions">
             <button className="chunky chunky-green" onClick={onWatchAd}>
-              <Tv size={18} /> Watch an ad for +1 Honey Jar
+              <Tv size={18} /> Watch an ad for +1 Sweet Corn
             </button>
             <button className="chunky chunky-orange" onClick={onFillTank} disabled={progress.coins < DIESEL_TANK_COST}>
-              <Coins size={18} /> Refill Honey for {DIESEL_TANK_COST} coins
+              <Coins size={18} /> Refill Sweet Corn for {DIESEL_TANK_COST} coins
             </button>
             {empty && onPlayDaily && (
               <button className="link-button" onClick={onPlayDaily}>
-                Play the Daily Puzzle while you wait (no Honey needed)
+                Play the Weekly Puzzle while you wait (no Sweet Corn needed)
               </button>
             )}
           </div>
@@ -288,7 +329,7 @@ export function DieselSheet({
           onOpenOffers={() => setOffersOpen(true)}
         />
         <p className="diesel-note">
-          A lost road-trip level uses 1 Honey Jar, and 1 jar refills every {DIESEL_REFILL_MS / 60000} minutes. The Daily
+          A lost road-trip level uses 1 Sweet Corn, and 1 ear refills every {DIESEL_REFILL_MS / 60000} minutes. The Daily
           Puzzle and Neighbors&apos; Postcards are always free.
         </p>
       </div>
