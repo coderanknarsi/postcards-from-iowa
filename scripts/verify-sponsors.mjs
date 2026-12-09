@@ -269,10 +269,11 @@ const xp = await loadTsModule('src/xp.ts');
   assert.equal(/\b(casey'?s|kum\s*&\s*go|kwik\s*star|hy-?vee|4-h|ffa|ragbrai)\b/i.test(serialized), false);
 
   const bundle = sp.sponsorService().getCachedBundle();
-  const madison = sp.resolveCountyPostageSponsor(bundle, 'Madison County', noonChicagoNov17);
+  const nowMs = Date.now();
+  const madison = sp.resolveCountyPostageSponsor(bundle, 'Madison County', nowMs);
   assert.equal(madison?.sponsorName, 'Covered Bridge Mercantile', 'Specific county sponsor should take priority');
 
-  const polkFallback = sp.resolveCountyPostageSponsor(bundle, 'Polk County', noonChicagoNov17);
+  const polkFallback = sp.resolveCountyPostageSponsor(bundle, 'Polk County', nowMs);
   assert.equal(polkFallback?.sponsorName, 'Prairie Heritage Goods', 'Unclaimed county should fall back to statewide sponsor');
 
   const emptyBundle = { day: '2026-11-17', sponsorships: [], roster: [], offers: [] };
