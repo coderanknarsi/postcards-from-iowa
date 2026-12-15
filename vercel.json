@@ -32,6 +32,13 @@
       ]
     },
     {
+      "source": "/postcards/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=86400" },
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+      ]
+    },
+    {
       "source": "/",
       "headers": [
         { "key": "X-Robots-Tag", "value": "all" }
@@ -71,7 +78,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!assets/|site/|favicon\\.svg|privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt|robots\\.txt|sitemap\\.xml).*)",
+      "source": "/((?!assets/|site/|postcards/|favicon\\.svg|privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt|robots\\.txt|sitemap\\.xml).*)",
       "has": [
         { "type": "host", "value": "postcards-from-iowa-admin.vercel.app" }
       ],
@@ -90,7 +97,7 @@
       "destination": "/ops.html"
     },
     {
-      "source": "/((?!assets/|site/|favicon\\.svg|ops\\.html|privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt|robots\\.txt|sitemap\\.xml).*)",
+      "source": "/((?!assets/|site/|postcards/|favicon\\.svg|ops\\.html|privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt|robots\\.txt|sitemap\\.xml).*)",
       "destination": "/index.html"
     }
   ]

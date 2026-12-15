@@ -12,5 +12,6 @@ supabase/.branches/
 *.jks
 *.keystore
 android/keystore.properties
+reports/
 
 

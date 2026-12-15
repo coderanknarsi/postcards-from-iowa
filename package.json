@@ -9,6 +9,7 @@
     "build": "tsc -b && vite build",
     "build:admin": "tsc -b && vite build --config vite.admin.config.ts",
     "levels:verify": "node scripts/verify-levels.mjs",
+    "levels:audit": "node scripts/audit-level-art.mjs",
     "xp:verify": "node scripts/verify-xp.mjs",
     "sponsors:verify": "node scripts/verify-sponsors.mjs",
     "admin:verify": "node scripts/verify-admin.mjs",

@@ -4,6 +4,7 @@ import {
   Camera,
   HeartHandshake,
   History,
+  Layers,
   LogOut,
   Menu,
   ShieldCheck,
@@ -14,6 +15,7 @@ import {
 import { APP_NAME } from '../brand';
 import { AdminAuthGate } from './auth/AdminAuthGate';
 import { ActivityPanel } from './panels/ActivityPanel';
+import { LevelAuditPanel } from './panels/LevelAuditPanel';
 import { OffersPanel } from './panels/OffersPanel';
 import { PhotosPanel } from './panels/PhotosPanel';
 import { PrizesPanel } from './panels/PrizesPanel';
@@ -21,10 +23,11 @@ import { ReportsPanel } from './panels/ReportsPanel';
 import { SponsorsPanel } from './panels/SponsorsPanel';
 import { getAdminEnvLabel } from './supabaseAdmin';
 
-type AdminTab = 'photos' | 'prizes' | 'sponsors' | 'offers' | 'reports' | 'activity';
+type AdminTab = 'photos' | 'levels' | 'prizes' | 'sponsors' | 'offers' | 'reports' | 'activity';
 
 const NAV_ITEMS: Array<{ id: AdminTab; label: string; sub: string; icon: typeof Camera }> = [
   { id: 'photos', label: 'Photos & Daily', sub: 'Crop, playtest & schedule', icon: Camera },
+  { id: 'levels', label: 'Level Art Audit', sub: 'Compare real photos vs. puzzle boards', icon: Layers },
   { id: 'prizes', label: 'Prizes & Standings', sub: 'Audits, periods & shipping', icon: Trophy },
   { id: 'sponsors', label: 'Sponsors & Flights', sub: 'Agreements & placements', icon: HeartHandshake },
   { id: 'offers', label: 'Neighbor Perks', sub: 'Single-use Iowa codes', icon: Ticket },
@@ -124,6 +127,7 @@ export function AdminApp() {
               </div>
 
               {activeTab === 'photos' && <PhotosPanel onToast={notify} />}
+              {activeTab === 'levels' && <LevelAuditPanel onToast={notify} />}
               {activeTab === 'prizes' && <PrizesPanel onToast={notify} />}
               {activeTab === 'sponsors' && <SponsorsPanel onToast={notify} />}
               {activeTab === 'offers' && <OffersPanel onToast={notify} />}
