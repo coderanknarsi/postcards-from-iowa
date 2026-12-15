@@ -3,7 +3,9 @@ import {
   AlertTriangle,
   Award,
   CheckCircle2,
+  Copy,
   Gift,
+  Mail,
   Play,
   RefreshCw,
   ShieldAlert,
@@ -35,6 +37,41 @@ type PendingAction =
   | { kind: 'close_period'; period: LeaderboardPeriod; periodKey: string }
   | { kind: 'dq'; award: AdminPrizeAward; status: 'disqualified' | 'forfeited' }
   | { kind: 'ship'; award: AdminPrizeAward };
+
+function formatPayoutLabel(method?: string | null, handle?: string | null): string {
+  switch (method) {
+    case 'venmo':
+      return `Venmo${handle ? `: ${handle}` : ''}`;
+    case 'paypal':
+      return `PayPal${handle ? `: ${handle}` : ''}`;
+    case 'zelle':
+      return `Zelle${handle ? `: ${handle}` : ''}`;
+    case 'shipped':
+      return 'Physical Shipment';
+    case 'check':
+    default:
+      return 'Mailed Check (Iowa Address)';
+  }
+}
+
+function buildWinnerMailto(award: AdminPrizeAward, email: string): string {
+  const periodLabel =
+    award.periodKind === 'week' ? 'Weekly' : award.periodKind === 'month' ? 'Monthly' : 'Yearly Grand';
+  const subject = `You Won the ${periodLabel} Prize in Postcards from Iowa!`;
+  const greeting = award.recipientName || award.playerHandle || 'Iowa Neighbor';
+  const body =
+    award.status === 'claimed' || award.status === 'shipped'
+      ? `Hi ${greeting},\n\n` +
+        `Thanks for claiming your ${periodLabel} Prize (${award.prizeTitle}) in Postcards from Iowa!\n\n` +
+        `We're getting your prize sent out now. We'll also be celebrating your win on Postcards from Iowa's social media pages — feel free to reply with a quick winner photo if you'd like us to include it, and we'd love for you to share & tag us when your prize arrives!\n\n` +
+        `Congrats again,\nPostcards from Iowa`
+      : `Hi ${greeting},\n\n` +
+        `Congratulations! You finished #${award.rankFinished} on the Iowa 18+ Prize Board (${award.periodKey}) and won the ${award.prizeTitle}!\n\n` +
+        `Please open the Postcards from Iowa app within 14 days to submit your winner claim (your Iowa residency check, preferred payout method, and publicity release).\n\n` +
+        `Once confirmed, we'll get your prize right out and celebrate your win on our social media pages!\n\n` +
+        `Congrats again,\nPostcards from Iowa`;
+  return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
 
 export function PrizesPanel({ onToast }: { onToast: (msg: string) => void }) {
   const [period, setPeriod] = useState<LeaderboardPeriod>('week');
@@ -302,7 +339,11 @@ export function PrizesPanel({ onToast }: { onToast: (msg: string) => void }) {
           </p>
           {awards.length === 0 && <p className="adm-empty">No closed period awards queued yet.</p>}
           <div className="adm-table-list">
-            {awards.map((award) => (
+            {awards.map((award) => {
+              const bestEmail = award.recipientEmail || award.contactEmail || '';
+              const bestSocial = award.socialHandle || award.contactSocialHandle || '';
+              const hasPublicityConsent = Boolean(award.showcaseOk || award.contactPublicityConsent);
+              return (
               <div key={award.id} className="adm-award-card">
                 <div className="adm-award-top">
                   <div>
@@ -318,17 +359,59 @@ export function PrizesPanel({ onToast }: { onToast: (msg: string) => void }) {
                   <span className={`adm-status-badge st-${award.status}`}>{award.status}</span>
                 </div>
 
+                {(bestEmail || bestSocial || hasPublicityConsent) && (
+                  <div className="adm-shipping-box" style={{ marginTop: 8 }}>
+                    <b>Winner Contact &amp; Socials:</b>
+                    {bestEmail ? (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                        <span>{bestEmail}</span>
+                        <a
+                          href={buildWinnerMailto(award, bestEmail)}
+                          className="adm-btn adm-btn-blue adm-btn-sm"
+                          style={{ textDecoration: 'none' }}
+                        >
+                          <Mail size={12} /> Email Winner
+                        </a>
+                        <button
+                          type="button"
+                          className="adm-btn adm-btn-ghost adm-btn-sm"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(bestEmail);
+                            onToast(`Copied ${bestEmail}`);
+                          }}
+                        >
+                          <Copy size={12} /> Copy
+                        </button>
+                      </div>
+                    ) : (
+                      <small style={{ display: 'block', color: '#b45309' }}>
+                        No private email on file yet (enrolled before contact email update — they will see the Home
+                        Screen claim popup in-app).
+                      </small>
+                    )}
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 4, fontSize: 12 }}>
+                      {bestSocial && <span>Social tag: <b>{bestSocial}</b></span>}
+                      <span>
+                        Publicity Release: <b>{hasPublicityConsent ? 'Agreed ✓' : 'Pending Claim'}</b>
+                      </span>
+                      {award.sharePledge && <span>Winner Share Pledge: <b>Yes ✓</b></span>}
+                    </div>
+                  </div>
+                )}
+
                 {award.recipientName && (
                   <div className="adm-shipping-box">
-                    <b>Ship To (Iowa Verified):</b>
+                    <b>Payout &amp; Verified Iowa Address:</b>
+                    <div>
+                      Payout: <b>{formatPayoutLabel(award.payoutMethod, award.payoutHandle)}</b>
+                    </div>
                     <div>{award.recipientName}</div>
                     {award.shippingLine1 && <div>{award.shippingLine1}</div>}
                     {award.shippingLine2 && <div>{award.shippingLine2}</div>}
                     <div>
                       {[award.shippingCity, award.shippingState, award.shippingZip].filter(Boolean).join(', ')}
                     </div>
-                    {award.recipientEmail && <small>Email: {award.recipientEmail}</small>}
-                    {award.trackingNote && <small style={{ display: 'block' }}>Tracking: {award.trackingNote}</small>}
+                    {award.trackingNote && <small style={{ display: 'block' }}>Fulfillment Note: {award.trackingNote}</small>}
                   </div>
                 )}
 
@@ -341,7 +424,7 @@ export function PrizesPanel({ onToast }: { onToast: (msg: string) => void }) {
                         disabled={busy}
                         onClick={() =>
                           void adminApproveAward(award.id).then(() => {
-                            onToast('Winner approved & notified (14-day claim window opened).');
+                            onToast('Winner approved & notified in-app (14-day claim window opened). Use Email Winner to notify by email too!');
                             return refreshAll();
                           })
                         }
@@ -375,12 +458,13 @@ export function PrizesPanel({ onToast }: { onToast: (msg: string) => void }) {
                       disabled={busy}
                       onClick={() => setPendingAction({ kind: 'ship', award })}
                     >
-                      <Truck size={13} /> Mark Prize Shipped
+                      <Truck size={13} /> Mark Paid / Fulfilled
                     </button>
                   )}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </section>
 
@@ -558,12 +642,20 @@ export function PrizesPanel({ onToast }: { onToast: (msg: string) => void }) {
 
       {pendingAction?.kind === 'ship' && (
         <ConfirmDialog
-          title={`Mark Prize Shipped to ${pendingAction.award.playerHandle ?? 'Winner'}?`}
-          description={`Confirm shipment of "${pendingAction.award.prizeTitle}" to ${pendingAction.award.shippingCity ?? 'Iowa'}.`}
-          confirmLabel="Mark Shipped"
+          title={`Mark Prize Fulfilled for ${pendingAction.award.playerHandle ?? 'Winner'}?`}
+          description={`Confirm payout or shipment of "${pendingAction.award.prizeTitle}" (${formatPayoutLabel(pendingAction.award.payoutMethod, pendingAction.award.payoutHandle)}) to ${pendingAction.award.shippingCity ?? 'Iowa'}.`}
+          confirmLabel="Mark Paid / Fulfilled"
           tone="primary"
-          inputLabel="Carrier & Tracking Note"
-          inputDefaultValue="USPS Priority — shipped from Des Moines"
+          inputLabel="Payout Reference or Carrier Tracking Note"
+          inputDefaultValue={
+            pendingAction.award.payoutMethod === 'venmo'
+              ? `Paid via Venmo (${pendingAction.award.payoutHandle ?? ''})`
+              : pendingAction.award.payoutMethod === 'paypal'
+                ? `Paid via PayPal (${pendingAction.award.payoutHandle ?? ''})`
+                : pendingAction.award.payoutMethod === 'zelle'
+                  ? `Paid via Zelle (${pendingAction.award.payoutHandle ?? ''})`
+                  : 'Check / prize mailed via USPS from Iowa'
+          }
           inputRequired
           busy={busy}
           onCancel={() => setPendingAction(null)}
@@ -572,10 +664,10 @@ export function PrizesPanel({ onToast }: { onToast: (msg: string) => void }) {
             try {
               await adminMarkAwardShipped(pendingAction.award.id, trackingNote);
               setPendingAction(null);
-              onToast('Award marked shipped!');
+              onToast('Award marked paid / fulfilled!');
               await refreshAll();
             } catch (err) {
-              onToast(err instanceof Error ? err.message : 'Could not mark award shipped.');
+              onToast(err instanceof Error ? err.message : 'Could not mark award fulfilled.');
             } finally {
               setBusy(false);
             }

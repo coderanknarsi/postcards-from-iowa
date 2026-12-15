@@ -336,12 +336,16 @@ create policy "admins update players" on public.players for update to authentica
 
 -- Controlled profile create/update so players can never edit banned or integrity_verified directly.
 drop function if exists public.upsert_player_profile(text, text, boolean, boolean);
+drop function if exists public.upsert_player_profile(text, text, boolean, boolean, boolean);
 create or replace function public.upsert_player_profile(
   p_handle text,
   p_home_county text,
   p_age_13 boolean,
   p_prize_eligible boolean,
-  p_has_supporter_pass boolean default null
+  p_has_supporter_pass boolean default null,
+  p_contact_email text default null,
+  p_publicity_consent boolean default false,
+  p_social_handle text default null
 ) returns public.players
 language plpgsql security definer set search_path = public as $$
 declare
@@ -350,6 +354,8 @@ declare
   v_lower text := lower(v_clean);
   v_county text := btrim(coalesce(p_home_county, 'Outside Iowa'));
   v_eligible boolean := coalesce(p_prize_eligible, false) and v_county <> 'Outside Iowa';
+  v_email text := btrim(coalesce(p_contact_email, ''));
+  v_social text := left(btrim(coalesce(p_social_handle, '')), 80);
   v_row public.players;
 begin
   if v_uid is null then
@@ -370,6 +376,9 @@ begin
   if exists (select 1 from public.players where lower(handle) = v_lower and id <> v_uid) then
     raise exception 'That handle is already taken by another neighbor.';
   end if;
+  if v_email <> '' and (char_length(v_email) > 160 or v_email !~* '^[^@\s]+@[^@\s]+\.[^@\s]+$') then
+    raise exception 'Please enter a valid contact email address.';
+  end if;
 
   insert into public.players (
     id, handle, home_county, age_13_confirmed, prize_eligible, has_supporter_pass, updated_at
@@ -385,10 +394,68 @@ begin
         updated_at = now()
   returning * into v_row;
 
+  if v_eligible and v_email <> '' then
+    insert into public.player_private_contact (player_id, contact_email, social_handle, publicity_consent, updated_at)
+    values (v_uid, v_email, v_social, coalesce(p_publicity_consent, false), now())
+    on conflict (player_id) do update
+      set contact_email = excluded.contact_email,
+          social_handle = case when excluded.social_handle <> '' then excluded.social_handle else public.player_private_contact.social_handle end,
+          publicity_consent = excluded.publicity_consent or public.player_private_contact.publicity_consent,
+          updated_at = now();
+  end if;
+
   return v_row;
 end;
 $$;
-grant execute on function public.upsert_player_profile(text, text, boolean, boolean, boolean) to authenticated;
+grant execute on function public.upsert_player_profile(text, text, boolean, boolean, boolean, text, boolean, text) to authenticated;
+
+-- Private Prize Board contact info (only readable by the player themselves or aal2 admins; never public).
+create table if not exists public.player_private_contact (
+  player_id uuid primary key references public.players (id) on delete cascade,
+  contact_email text not null check (
+    char_length(contact_email) between 5 and 160
+    and contact_email ~* '^[^@\s]+@[^@\s]+\.[^@\s]+$'
+  ),
+  social_handle text not null default '' check (char_length(social_handle) <= 80),
+  publicity_consent boolean not null default false,
+  updated_at timestamptz not null default now()
+);
+alter table public.player_private_contact enable row level security;
+drop policy if exists "players and admins read private contact" on public.player_private_contact;
+create policy "players and admins read private contact"
+  on public.player_private_contact for select to authenticated
+  using (player_id = auth.uid() or public.is_admin());
+drop policy if exists "players manage own private contact" on public.player_private_contact;
+create policy "players manage own private contact"
+  on public.player_private_contact for insert to authenticated
+  with check (player_id = auth.uid());
+drop policy if exists "players update own private contact" on public.player_private_contact;
+create policy "players update own private contact"
+  on public.player_private_contact for update to authenticated
+  using (player_id = auth.uid()) with check (player_id = auth.uid());
+drop policy if exists "players and admins delete private contact" on public.player_private_contact;
+create policy "players and admins delete private contact"
+  on public.player_private_contact for delete to authenticated
+  using (player_id = auth.uid() or public.is_admin());
+
+create or replace function public.get_my_private_contact() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case
+    when auth.uid() is null then null
+    else (
+      select jsonb_build_object(
+        'contactEmail', c.contact_email,
+        'socialHandle', c.social_handle,
+        'publicityConsent', c.publicity_consent,
+        'updatedAt', c.updated_at
+      )
+      from public.player_private_contact c
+      where c.player_id = auth.uid()
+    )
+  end;
+$$;
+revoke all on function public.get_my_private_contact() from public, anon;
+grant execute on function public.get_my_private_contact() to authenticated;
 
 create or replace function public.set_my_supporter_pass(p_active boolean)
 returns void
@@ -1246,9 +1313,17 @@ create table if not exists public.prize_awards (
   shipping_state text,
   shipping_zip text,
   attested_iowa_18 boolean not null default false,
-  showcase_ok boolean not null default false
+  showcase_ok boolean not null default false,
+  payout_method text not null default 'check' check (payout_method in ('check', 'venmo', 'paypal', 'zelle', 'shipped')),
+  payout_handle text,
+  social_handle text,
+  share_pledge boolean not null default false
 );
 alter table public.prize_awards add column if not exists showcase_ok boolean not null default false;
+alter table public.prize_awards add column if not exists payout_method text not null default 'check';
+alter table public.prize_awards add column if not exists payout_handle text;
+alter table public.prize_awards add column if not exists social_handle text;
+alter table public.prize_awards add column if not exists share_pledge boolean not null default false;
 alter table public.prize_awards enable row level security;
 drop policy if exists "winners and admins read prize_awards" on public.prize_awards;
 create policy "winners and admins read prize_awards" on public.prize_awards for select to authenticated
@@ -1684,6 +1759,7 @@ revoke all on function public.sweep_expired_claims() from public, anon;
 grant execute on function public.sweep_expired_claims() to authenticated, service_role;
 
 drop function if exists public.submit_prize_claim(uuid, text, text, text, text, text, text, text, boolean);
+drop function if exists public.submit_prize_claim(uuid, text, text, text, text, text, text, text, boolean, boolean);
 create or replace function public.submit_prize_claim(
   p_award_id uuid,
   p_name text,
@@ -1694,19 +1770,39 @@ create or replace function public.submit_prize_claim(
   p_state text,
   p_zip text,
   p_attested_iowa_18 boolean,
-  p_showcase_ok boolean default false
+  p_showcase_ok boolean default false,
+  p_payout_method text default 'check',
+  p_payout_handle text default '',
+  p_social_handle text default '',
+  p_share_pledge boolean default false
 ) returns public.prize_awards
 language plpgsql security definer set search_path = public as $$
 declare
   v_uid uuid := auth.uid();
+  v_email text := btrim(coalesce(p_email, ''));
+  v_method text := lower(btrim(coalesce(p_payout_method, 'check')));
+  v_payout_handle text := left(btrim(coalesce(p_payout_handle, '')), 120);
+  v_social text := left(btrim(coalesce(p_social_handle, '')), 80);
   v_row public.prize_awards;
 begin
   if v_uid is null then raise exception 'Sign-in required.'; end if;
   if not coalesce(p_attested_iowa_18, false) then
     raise exception 'You must confirm you are 18+ and currently reside in Iowa.';
   end if;
+  if not coalesce(p_showcase_ok, false) then
+    raise exception 'Publicity release consent is required to claim a prize.';
+  end if;
+  if v_email = '' or char_length(v_email) > 160 or v_email !~* '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
+    raise exception 'Please enter a valid email address so we can confirm your prize.';
+  end if;
+  if v_method not in ('check', 'venmo', 'paypal', 'zelle', 'shipped') then
+    raise exception 'Please choose a valid payout or delivery method.';
+  end if;
+  if v_method in ('venmo', 'paypal', 'zelle') and char_length(v_payout_handle) < 2 then
+    raise exception 'Please enter your Venmo, PayPal, or Zelle handle/email for cash payout.';
+  end if;
   if upper(btrim(coalesce(p_state, ''))) not in ('IA', 'IOWA') then
-    raise exception 'Prize shipping addresses must be in Iowa (IA).';
+    raise exception 'Prize residency & mailing addresses must be in Iowa (IA).';
   end if;
   if char_length(btrim(coalesce(p_name, ''))) < 2 or char_length(btrim(coalesce(p_line1, ''))) < 4 or char_length(btrim(coalesce(p_city, ''))) < 2 then
     raise exception 'Please enter your full name and Iowa mailing address.';
@@ -1719,14 +1815,18 @@ begin
   set status = 'claimed',
       claimed_at = now(),
       recipient_name = btrim(p_name),
-      recipient_email = btrim(p_email),
+      recipient_email = v_email,
       shipping_line1 = btrim(p_line1),
       shipping_line2 = nullif(btrim(coalesce(p_line2, '')), ''),
       shipping_city = btrim(p_city),
       shipping_state = 'IA',
       shipping_zip = btrim(p_zip),
       attested_iowa_18 = true,
-      showcase_ok = coalesce(p_showcase_ok, false)
+      showcase_ok = true,
+      payout_method = v_method,
+      payout_handle = nullif(v_payout_handle, ''),
+      social_handle = nullif(v_social, ''),
+      share_pledge = coalesce(p_share_pledge, false)
   where id = p_award_id
     and player_id = v_uid
     and status = 'notified'
@@ -1737,10 +1837,18 @@ begin
     raise exception 'This prize claim is no longer active or has passed its 14-day deadline.';
   end if;
 
+  insert into public.player_private_contact (player_id, contact_email, social_handle, publicity_consent, updated_at)
+  values (v_uid, v_email, v_social, true, now())
+  on conflict (player_id) do update
+    set contact_email = excluded.contact_email,
+        social_handle = case when excluded.social_handle <> '' then excluded.social_handle else public.player_private_contact.social_handle end,
+        publicity_consent = true,
+        updated_at = now();
+
   return v_row;
 end;
 $$;
-grant execute on function public.submit_prize_claim(uuid, text, text, text, text, text, text, text, boolean, boolean) to authenticated;
+grant execute on function public.submit_prize_claim(uuid, text, text, text, text, text, text, text, boolean, boolean, text, text, text, boolean) to authenticated;
 
 -- Public Winners Wall: ONLY verified winners who opted into showcase_ok, returning handle + county + prize + sponsor (never PII).
 create or replace function public.winners_wall(p_limit int default 20) returns jsonb
@@ -2664,6 +2772,7 @@ begin
   from public.players
   where id = v_uid;
 
+  delete from public.player_private_contact where player_id = v_uid;
   delete from public.showdown_runs where player_id = v_uid;
   delete from public.showdown_profiles where player_id = v_uid;
 

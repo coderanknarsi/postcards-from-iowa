@@ -4,6 +4,7 @@ import {
   collectorSpeedForState,
   isComplete,
   levelHomePoints,
+  remainingKeyCount,
   remainingPollen,
   SIM_STEP_SECONDS,
   type Collector,
@@ -64,6 +65,120 @@ export interface BeeColorProfile {
   wingEdge: string;
   trailCore: string;
   trailUnder: string;
+}
+
+export interface VoxelShades {
+  topBright: string;
+  topMid: string;
+  topShade: string;
+  bevelDark: string;
+  bevelDarkRgb: [number, number, number];
+  wallTop: string;
+  wallBot: string;
+  topHighlightAlpha: number;
+  leftHighlightAlpha: number;
+}
+
+function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) / 2;
+  let h = 0;
+  let s = 0;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) * 60;
+    else if (max === gn) h = ((bn - rn) / d + 2) * 60;
+    else h = ((rn - gn) / d + 4) * 60;
+  }
+  return [h, s, l];
+}
+
+function hslToRgbTuple(h: number, s: number, l: number): [number, number, number] {
+  const hn = ((h % 360) + 360) % 360;
+  const sn = Math.max(0, Math.min(1, s));
+  const ln = Math.max(0, Math.min(1, l));
+  const c = (1 - Math.abs(2 * ln - 1)) * sn;
+  const x = c * (1 - Math.abs(((hn / 60) % 2) - 1));
+  const m = ln - c / 2;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (hn < 60) [r, g, b] = [c, x, 0];
+  else if (hn < 120) [r, g, b] = [x, c, 0];
+  else if (hn < 180) [r, g, b] = [0, c, x];
+  else if (hn < 240) [r, g, b] = [0, x, c];
+  else if (hn < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+}
+
+function hslStr(h: number, s: number, l: number): string {
+  const [r, g, b] = hslToRgbTuple(h, s, l);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+/** Perceptual hue shift so 3D shadow walls stay jewel-rich instead of turning muddy (yellow->amber, cyan->azure). */
+function shiftShadowHue(h: number, s: number): number {
+  if (s < 0.12) return h;
+  if (h >= 30 && h <= 78) return h - 13;
+  if (h > 78 && h <= 165) return h + 11;
+  if (h > 165 && h <= 228) return h + 12;
+  if (h > 280 && h <= 345) return h - 8;
+  if (h > 345 || h < 30) return h - 6;
+  return h + 5;
+}
+
+const voxelShadeCache = new Map<string, VoxelShades>();
+function voxelShades(hex: string): VoxelShades {
+  let entry = voxelShadeCache.get(hex);
+  if (entry) return entry;
+  const clean = hex.startsWith('#') ? hex.slice(1) : hex;
+  const value = parseInt(clean, 16);
+  const r = Number.isFinite(value) ? (value >> 16) & 255 : 220;
+  const g = Number.isFinite(value) ? (value >> 8) & 255 : 180;
+  const b = Number.isFinite(value) ? value & 255 : 120;
+  const [h, s, l] = rgbToHsl(r, g, b);
+  const isVeryLight = l > 0.85;
+  const isVeryDark = l < 0.24;
+  const sh = shiftShadowHue(h, s);
+  const shadowSat = s < 0.1 ? s : Math.min(1, s + 0.14);
+
+  const bevelDarkRgb = isVeryLight
+    ? hslToRgbTuple(h, Math.min(0.35, s * 0.8 + 0.05), Math.max(0.52, Math.min(0.78, l - 0.2)))
+    : isVeryDark
+      ? hslToRgbTuple(sh, shadowSat, Math.max(0.03, l - 0.1))
+      : hslToRgbTuple(sh, shadowSat, Math.max(0.06, Math.min(0.72, l - 0.19)));
+
+  entry = {
+    topBright: isVeryDark
+      ? hslStr(h, Math.min(1, s + 0.04), l + 0.16)
+      : hslStr(h, s, Math.min(0.98, l + 0.13)),
+    topMid: isVeryDark ? hslStr(h, s, l + 0.06) : hex,
+    topShade: isVeryDark
+      ? hslStr(sh, shadowSat, Math.max(0.05, l - 0.02))
+      : hslStr(sh, shadowSat, Math.max(0.08, Math.min(0.86, l - 0.08))),
+    bevelDark: `rgb(${bevelDarkRgb[0]}, ${bevelDarkRgb[1]}, ${bevelDarkRgb[2]})`,
+    bevelDarkRgb,
+    wallTop: isVeryLight
+      ? hslStr(h, Math.min(0.32, s * 0.8 + 0.04), Math.max(0.56, Math.min(0.8, l - 0.16)))
+      : isVeryDark
+        ? hslStr(sh, shadowSat, Math.max(0.05, l - 0.06))
+        : hslStr(sh, shadowSat, Math.max(0.09, Math.min(0.76, l - 0.15))),
+    wallBot: isVeryLight
+      ? hslStr(h, Math.min(0.38, s * 0.8 + 0.06), Math.max(0.45, Math.min(0.68, l - 0.28)))
+      : isVeryDark
+        ? hslStr(sh, shadowSat, Math.max(0.02, l - 0.12))
+        : hslStr(sh, shadowSat, Math.max(0.05, Math.min(0.66, l - 0.25))),
+    topHighlightAlpha: isVeryDark ? 0.38 : isVeryLight ? 0.86 : 0.62,
+    leftHighlightAlpha: isVeryDark ? 0.24 : isVeryLight ? 0.56 : 0.36,
+  };
+  voxelShadeCache.set(hex, entry);
+  return entry;
 }
 
 const shadeCache = new Map<string, Shades>();
@@ -367,13 +482,143 @@ function drawBackdrop(layer: HTMLCanvasElement, size: number, dpr = SCALE) {
 }
 
 function chicletRadius(w: number, h: number): number {
-  return Math.max(1.2, Math.min(Math.min(w, h) * 0.27, 7));
+  return Math.max(1.2, Math.min(Math.min(w, h) * 0.18, 4.4));
+}
+
+function tileGap(cell: number): number {
+  return Math.max(0.26, Math.min(0.62, cell * 0.024));
+}
+
+function tileExtrude(cell: number): number {
+  return Math.max(2.6, Math.min(5.4, cell * 0.36));
+}
+
+function tileLift(cell: number): number {
+  return Math.min(2.4, tileExtrude(cell) * 0.45);
 }
 
 /**
- * Glossy 2.5D toy "chiclet" block in `color`:
- * rounded top face with a rich saturated midtone, a darker 2–3px base lip for physical thickness,
- * a subtle inner bevel, and a crisp top-left specular highlight.
+ * Chunky Colony-Flow-style 3D voxel cube:
+ * - Raised square top face (`w x h`) with 4-sided sculpted studio bevels (lit top/left, hue-shifted shaded bottom/right)
+ * - Real downward 3D extruded vertical front wall (`extrude` px tall) with horizontal studio curvature shading
+ * - Crisp front-ridge specular glint and clean color-matched hairline separation (zero muddy brown outlines)
+ */
+function drawVoxelCubeAt(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  extrude: number,
+  vs: VoxelShades,
+) {
+  const minDim = Math.min(w, h);
+  const radius = chicletRadius(w, h);
+  const chamfer = Math.max(1.1, Math.min(3.5, minDim * 0.19));
+  const [br, bg, bb] = vs.bevelDarkRgb;
+
+  ctx.save();
+
+  // 1. 3D Extruded Vertical Front Wall protruding below the top face.
+  if (extrude > 0.15) {
+    const wallY = y + h * 0.42;
+    const wallH = h * 0.58 + extrude;
+    const wallGrad = ctx.createLinearGradient(0, y + h - 1, 0, y + h + extrude);
+    wallGrad.addColorStop(0, vs.wallTop);
+    wallGrad.addColorStop(1, vs.wallBot);
+    ctx.fillStyle = wallGrad;
+    rr(ctx, x, wallY, w, wallH, radius);
+    ctx.fill();
+
+    // Horizontal studio shading across the exposed vertical front wall (catch-light left, deeper corner right).
+    if (extrude >= 1.5) {
+      const horizGrad = ctx.createLinearGradient(x, 0, x + w, 0);
+      horizGrad.addColorStop(0, 'rgba(255, 255, 255, 0.18)');
+      horizGrad.addColorStop(0.24, 'rgba(255, 255, 255, 0)');
+      horizGrad.addColorStop(0.72, 'rgba(10, 4, 20, 0)');
+      horizGrad.addColorStop(1, 'rgba(10, 4, 20, 0.24)');
+      ctx.fillStyle = horizGrad;
+      rr(ctx, x, wallY, w, wallH, radius);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(16, 8, 28, 0.22)';
+      ctx.lineWidth = Math.max(0.4, minDim * 0.032);
+      rr(ctx, x + 0.2, wallY, w - 0.4, wallH - 0.2, radius);
+      ctx.stroke();
+    }
+  }
+
+  // 2. Raised square top face with top-left -> bottom-right studio gradient.
+  const faceGrad = ctx.createLinearGradient(x, y, x + w * 0.85, y + h);
+  faceGrad.addColorStop(0, vs.topBright);
+  faceGrad.addColorStop(0.36, vs.topMid);
+  faceGrad.addColorStop(0.78, vs.topMid);
+  faceGrad.addColorStop(1, vs.topShade);
+  ctx.fillStyle = faceGrad;
+  rr(ctx, x, y, w, h, radius);
+  ctx.fill();
+
+  // 3. Sculpted 4-sided 3D chamfered bevel + subtle domed sheen clipped cleanly to the top face.
+  ctx.save();
+  rr(ctx, x, y, w, h, radius);
+  ctx.clip();
+
+  const topBev = ctx.createLinearGradient(0, y, 0, y + chamfer);
+  topBev.addColorStop(0, `rgba(255, 255, 255, ${vs.topHighlightAlpha})`);
+  topBev.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = topBev;
+  ctx.fillRect(x, y, w, chamfer);
+
+  const leftBev = ctx.createLinearGradient(x, 0, x + chamfer * 0.9, 0);
+  leftBev.addColorStop(0, `rgba(255, 255, 255, ${vs.leftHighlightAlpha})`);
+  leftBev.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = leftBev;
+  ctx.fillRect(x, y, chamfer * 0.9, h);
+
+  const botBev = ctx.createLinearGradient(0, y + h - chamfer, 0, y + h);
+  botBev.addColorStop(0, `rgba(${br}, ${bg}, ${bb}, 0)`);
+  botBev.addColorStop(1, `rgba(${br}, ${bg}, ${bb}, 0.72)`);
+  ctx.fillStyle = botBev;
+  ctx.fillRect(x, y + h - chamfer, w, chamfer);
+
+  const rightBev = ctx.createLinearGradient(x + w - chamfer * 0.95, 0, x + w, 0);
+  rightBev.addColorStop(0, `rgba(${br}, ${bg}, ${bb}, 0)`);
+  rightBev.addColorStop(1, `rgba(${br}, ${bg}, ${bb}, 0.62)`);
+  ctx.fillStyle = rightBev;
+  ctx.fillRect(x + w - chamfer * 0.95, y, chamfer * 0.95, h);
+
+  // Subtle top-left convex plateau glow.
+  if (minDim >= 6) {
+    const gx = x + w * 0.28;
+    const gy = y + h * 0.25;
+    const glow = ctx.createRadialGradient(gx, gy, 0, gx, gy, minDim * 0.38);
+    glow.addColorStop(0, 'rgba(255, 255, 255, 0.26)');
+    glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(x, y, w, h);
+  }
+
+  // Crisp front-ridge specular glint where the top face folds down into an exposed 3D vertical wall.
+  if (extrude >= 1.5 && minDim >= 6) {
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.lineWidth = Math.max(0.6, minDim * 0.045);
+    ctx.beginPath();
+    ctx.moveTo(x + radius * 0.85, y + h - 0.65);
+    ctx.lineTo(x + w - radius * 0.85, y + h - 0.65);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 4. Clean color-matched hairline contour so same-color adjacent cubes pop without muddy dark outlines.
+  ctx.strokeStyle = `rgba(${br}, ${bg}, ${bb}, 0.36)`;
+  ctx.lineWidth = Math.max(0.4, minDim * 0.032);
+  rr(ctx, x + 0.2, y + 0.2, w - 0.4, h - 0.4, radius);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Standalone glossy 3D cube fitting strictly inside `(x, y, w, h)` (used for chest-carried cubes & pop particles).
  */
 function drawBlockTileAt(
   ctx: CanvasRenderingContext2D,
@@ -383,77 +628,48 @@ function drawBlockTileAt(
   h: number,
   color: Shades,
 ) {
-  const minDim = Math.min(w, h);
-  const radius = chicletRadius(w, h);
-  const lip = Math.max(0.9, Math.min(3, h * 0.17));
-  const topH = Math.max(1.5, h - lip);
-  const bevel = Math.max(0.45, Math.min(1.6, minDim * 0.075));
-
-  ctx.save();
-
-  // 1. Darker base lip (the block's thickness) peeking out under the top face.
-  const lipGrad = ctx.createLinearGradient(0, y + topH * 0.5, 0, y + h);
-  lipGrad.addColorStop(0, color.dark);
-  lipGrad.addColorStop(1, color.ink);
-  ctx.fillStyle = lipGrad;
-  rr(ctx, x, y, w, h, radius);
-  ctx.fill();
-
-  // 2. Rounded top face: bright upper-left, saturated midtone, shaded lower-right.
-  const faceGrad = ctx.createLinearGradient(x, y, x + w * 0.85, y + topH);
-  faceGrad.addColorStop(0, color.rimLight);
-  faceGrad.addColorStop(0.3, color.base);
-  faceGrad.addColorStop(0.72, color.base);
-  faceGrad.addColorStop(1, color.midDark);
-  ctx.fillStyle = faceGrad;
-  rr(ctx, x, y, w, topH, radius);
-  ctx.fill();
-
-  // 3. Subtle inner bevel: lit top-left rim, shaded bottom-right rim.
-  const bevelGrad = ctx.createLinearGradient(x, y, x + w, y + topH);
-  bevelGrad.addColorStop(0, 'rgba(255, 255, 255, 0.62)');
-  bevelGrad.addColorStop(0.45, 'rgba(255, 255, 255, 0.08)');
-  bevelGrad.addColorStop(0.6, 'rgba(0, 0, 0, 0.02)');
-  bevelGrad.addColorStop(1, 'rgba(0, 0, 0, 0.22)');
-  ctx.strokeStyle = bevelGrad;
-  ctx.lineWidth = bevel;
-  rr(ctx, x + bevel * 0.5, y + bevel * 0.5, w - bevel, topH - bevel, Math.max(0.6, radius - bevel * 0.5));
-  ctx.stroke();
-
-  // 4. Crisp glossy top-left highlight + tiny specular sparkle.
-  if (minDim >= 4) {
-    const hx = x + w * 0.16;
-    const hy = y + topH * 0.12;
-    const hw = w * 0.5;
-    const hh = Math.max(0.8, topH * 0.22);
-    const sheen = ctx.createLinearGradient(0, hy, 0, hy + hh);
-    sheen.addColorStop(0, 'rgba(255, 255, 255, 0.78)');
-    sheen.addColorStop(1, 'rgba(255, 255, 255, 0.08)');
-    ctx.fillStyle = sheen;
-    rr(ctx, hx, hy, hw, hh, hh * 0.5);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
-    ctx.beginPath();
-    ctx.arc(x + w * 0.76, y + topH * 0.24, Math.max(0.35, minDim * 0.055), 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // 5. Crisp outer contour so adjacent blocks of the same color pop individually.
-  ctx.strokeStyle = 'rgba(40, 22, 8, 0.38)';
-  ctx.lineWidth = Math.max(0.4, minDim * 0.04);
-  rr(ctx, x + 0.18, y + 0.18, w - 0.36, h - 0.36, radius);
-  ctx.stroke();
-  ctx.restore();
+  const extrude = Math.max(1.5, Math.min(4.2, h * 0.24));
+  const topH = Math.max(2, h - extrude);
+  drawVoxelCubeAt(ctx, x, y, w, topH, extrude, voxelShades(color.base));
 }
 
-/** Pre-rendered chiclets keyed by color + size + DPR so tile-layer rebuilds and carried blocks are a single blit. */
+/** Pre-rendered 3D voxel cubes keyed by color + face + extrude + DPR for single-blit board & carry rendering. */
 const chicletCache = new Map<string, HTMLCanvasElement>();
 const CHICLET_PAD = 1;
-function getChicletSprite(color: Shades, w: number, h: number, dpr: number): HTMLCanvasElement {
-  const key = `${color.base}|${w.toFixed(2)}|${h.toFixed(2)}|${dpr}`;
+function getBoardCubeSprite(color: Shades, face: number, extrude: number, dpr: number): HTMLCanvasElement {
+  const key = `v|${color.base}|${face.toFixed(2)}|${extrude.toFixed(2)}|${dpr}`;
   let sprite = chicletCache.get(key);
   if (!sprite) {
-    if (chicletCache.size > 600) chicletCache.clear();
+    if (chicletCache.size > 900) chicletCache.clear();
+    sprite = document.createElement('canvas');
+    sprite.width = Math.ceil((face + CHICLET_PAD * 2) * dpr);
+    sprite.height = Math.ceil((face + extrude + CHICLET_PAD * 2) * dpr);
+    const sctx = sprite.getContext('2d')!;
+    sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawVoxelCubeAt(sctx, CHICLET_PAD, CHICLET_PAD, face, face, extrude, voxelShades(color.base));
+    chicletCache.set(key, sprite);
+  }
+  return sprite;
+}
+
+function drawBoardCubeCached(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  face: number,
+  extrude: number,
+  color: Shades,
+  dpr: number,
+) {
+  const sprite = getBoardCubeSprite(color, face, extrude, dpr);
+  ctx.drawImage(sprite, x - CHICLET_PAD, y - CHICLET_PAD, sprite.width / dpr, sprite.height / dpr);
+}
+
+function getChicletSprite(color: Shades, w: number, h: number, dpr: number): HTMLCanvasElement {
+  const key = `c|${color.base}|${w.toFixed(2)}|${h.toFixed(2)}|${dpr}`;
+  let sprite = chicletCache.get(key);
+  if (!sprite) {
+    if (chicletCache.size > 900) chicletCache.clear();
     sprite = document.createElement('canvas');
     sprite.width = Math.ceil((w + CHICLET_PAD * 2) * dpr);
     sprite.height = Math.ceil((h + CHICLET_PAD * 2) * dpr);
@@ -488,12 +704,12 @@ function fillSoftShadow(
 ) {
   if (rects.length === 0) return;
   const passes: Array<[number, number]> = [
-    [spread, 0.09],
-    [spread * 0.55, 0.12],
-    [0, 0.2],
+    [spread, 0.11],
+    [spread * 0.55, 0.15],
+    [0, 0.24],
   ];
   for (const [grow, alpha] of passes) {
-    ctx.fillStyle = `rgba(92, 52, 18, ${alpha})`;
+    ctx.fillStyle = `rgba(74, 40, 12, ${alpha})`;
     ctx.beginPath();
     for (const rect of rects) {
       ctx.roundRect(
@@ -518,37 +734,49 @@ function drawTileLayer(
   const ctx = layer.getContext('2d')!;
   const size = board.length;
   const cell = GRID_PX / size;
-  const gap = Math.max(0.42, cell * 0.048);
+  const gap = tileGap(cell);
   const face = cell - gap * 2;
+  const extrude = tileExtrude(cell);
+  const seamExtrude = Math.min(extrude, gap * 2.2);
+  const lift = tileLift(cell);
   const radius = chicletRadius(face, face);
   syncCanvasDpr(layer, dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
 
-  // Soft grounded tabletop shadow cast down-right onto the warm cream board.
+  // 1. Soft grounded 3D tabletop drop shadow cast beneath each cube's extruded base footprint.
   const shadowRects: Array<{ x: number; y: number; w: number; h: number; r: number }> = [];
   board.forEach((row, r) =>
     row.forEach((tile, c) => {
       if (tile.state === 'EMPTY') return;
-      shadowRects.push({ x: GRID_LEFT + c * cell + gap, y: GRID_TOP + r * cell + gap, w: face, h: face, r: radius });
+      shadowRects.push({
+        x: GRID_LEFT + c * cell + gap,
+        y: GRID_TOP + r * cell + gap - lift + extrude,
+        w: face,
+        h: face,
+        r: radius,
+      });
     }),
   );
   fillSoftShadow(
     ctx,
     shadowRects,
-    Math.min(1.1, cell * 0.06),
-    Math.min(2.2, cell * 0.12),
-    Math.min(1.8, cell * 0.1),
+    Math.min(1.5, cell * 0.075),
+    Math.min(2.8, cell * 0.14),
+    Math.min(2.2, cell * 0.13),
   );
   const hiddenShade = shades('#c29560');
   const waxShade = shades('#ad6b30');
+  // 2. Render 3D voxel cubes in strict top-to-bottom painter's order so exposed cliffs show tall 3D front walls!
   board.forEach((row, r) =>
     row.forEach((tile, c) => {
       if (tile.state === 'EMPTY') return;
       const x = GRID_LEFT + c * cell + gap;
-      const y = GRID_TOP + r * cell + gap;
+      const y = GRID_TOP + r * cell + gap - lift;
+      const bottomExposed = r === size - 1 || board[r + 1][c].state === 'EMPTY';
+      const tileExt = bottomExposed ? extrude : seamExtrude;
       if (tile.isSealed) {
-        drawChicletCached(ctx, x, y, face, face, waxShade, dpr);
+        drawBoardCubeCached(ctx, x, y, face, tileExt, waxShade, dpr);
         ctx.strokeStyle = '#ffe5a0';
         ctx.lineWidth = Math.max(0.7, face * 0.11);
         ctx.beginPath();
@@ -560,20 +788,92 @@ function drawTileLayer(
         return;
       }
       if (tile.isHidden) {
-        drawChicletCached(ctx, x, y, face, face, hiddenShade, dpr);
+        drawBoardCubeCached(ctx, x, y, face, tileExt, hiddenShade, dpr);
         ctx.save();
         ctx.font = `800 ${Math.max(6.2, face * 0.6)}px system-ui, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.strokeStyle = 'rgba(66, 36, 14, 0.92)';
         ctx.lineWidth = Math.max(1.0, face * 0.12);
-        ctx.strokeText('?', x + face / 2, y + face * 0.45);
+        ctx.strokeText('?', x + face / 2, y + face * 0.48);
         ctx.fillStyle = '#ffffff';
-        ctx.fillText('?', x + face / 2, y + face * 0.45);
+        ctx.fillText('?', x + face / 2, y + face * 0.48);
         ctx.restore();
         return;
       }
-      drawChicletCached(ctx, x, y, face, face, shades(palette[tile.colorId]), dpr);
+      drawBoardCubeCached(ctx, x, y, face, tileExt, shades(palette[tile.colorId]), dpr);
+      if (tile.keyHex) {
+        // Recessed dark keyhole cavity + glossy color-matched Key icon (Colony Flow style).
+        const pad = Math.max(0.8, face * 0.08);
+        const kx = x + pad;
+        const ky = y + pad;
+        const kw = face - pad * 2;
+        const kh = face - pad * 2;
+        const kr = Math.max(2, kw * 0.28);
+        ctx.save();
+        ctx.fillStyle = 'rgba(26, 20, 32, 0.88)';
+        ctx.beginPath();
+        ctx.roundRect(kx, ky, kw, kh, kr);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+        ctx.lineWidth = Math.max(0.6, face * 0.05);
+        ctx.stroke();
+
+        // Diagonal glossy key centered over the socket (slightly oversized so it pops cleanly at 32x32).
+        const cx = x + face * 0.5;
+        const cy = y + face * 0.5;
+        const s = Math.max(5.5, face * 0.72);
+        ctx.translate(cx, cy);
+        ctx.rotate(-0.42);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // Dark outer outline for unmistakable contrast over any artwork color.
+        ctx.strokeStyle = '#1e1624';
+        ctx.lineWidth = Math.max(2.2, s * 0.34);
+        ctx.beginPath();
+        ctx.moveTo(0, -s * 0.14);
+        ctx.lineTo(0, s * 0.58);
+        ctx.moveTo(0, s * 0.26);
+        ctx.lineTo(s * 0.3, s * 0.26);
+        ctx.moveTo(0, s * 0.48);
+        ctx.lineTo(s * 0.24, s * 0.48);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, -s * 0.32, s * 0.3, 0, Math.PI * 2);
+        ctx.fillStyle = '#1e1624';
+        ctx.fill();
+
+        // Vibrant colored key shaft & teeth.
+        ctx.strokeStyle = tile.keyHex;
+        ctx.lineWidth = Math.max(1.3, s * 0.19);
+        ctx.beginPath();
+        ctx.moveTo(0, -s * 0.14);
+        ctx.lineTo(0, s * 0.56);
+        ctx.moveTo(0, s * 0.26);
+        ctx.lineTo(s * 0.28, s * 0.26);
+        ctx.moveTo(0, s * 0.48);
+        ctx.lineTo(s * 0.22, s * 0.48);
+        ctx.stroke();
+
+        // Key bow (ring) + pinhole.
+        ctx.fillStyle = tile.keyHex;
+        ctx.beginPath();
+        ctx.arc(0, -s * 0.32, s * 0.22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#1e1624';
+        ctx.beginPath();
+        ctx.arc(0, -s * 0.32, s * 0.09, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Specular sparkle dot.
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.beginPath();
+        ctx.arc(-s * 0.08, -s * 0.4, Math.max(0.8, s * 0.055), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        return;
+      }
       if (tile.pollen) {
         const cx = x + face * 0.5;
         const cy = y + face * 0.48;
@@ -1207,9 +1507,13 @@ const SPRITE_BASE_URL = `${(typeof import.meta !== 'undefined' && import.meta.en
  */
 interface RaccoonSheetLayout {
   frame: number;
+  /** Number of horizontal animation frames in the sprite strip (defaults to `RACCOON_WALK_FRAMES = 4`). */
+  frames?: number;
   k: number;
   /** Stitched vest center row (frame px). */
   vestCy: number;
+  /** Horizontal offset of the untinted face region from frame center (frame px). */
+  faceCxOffset?: number;
   /** Center row of the untinted face region: eyes, white eye rings, bandit mask, nose (frame px). */
   faceCy: number;
   /** Rounded rect of the held block in every frame (frame px), for its candy gloss highlight. */
@@ -1226,14 +1530,25 @@ const RACCOON_CARRY_LAYOUT: RaccoonSheetLayout = {
   faceCy: 75.7 - 13.5 * (256 / CARRY_WALK_EQUIV),
   block: { x0: 108.2, y0: 8.6, x1: 147.1, y1: 43.2 },
 };
+/** 8-frame 3/4 upright bipedal chest-carry sprite (256x256 frames, alternating 2-bone legs, chest arms). */
+const RACCOON_UPRIGHT_LAYOUT: RaccoonSheetLayout = {
+  frame: 256,
+  frames: 8,
+  k: 1.6,
+  vestCy: 138,
+  faceCxOffset: 20,
+  faceCy: 68,
+};
 /** Carry frames are drawn this much larger than walk frames for identical head/torso scale. */
 const RACCOON_CARRY_DRAW_SCALE = CARRY_WALK_EQUIV / RACCOON_FRAME_SIZE;
 
-type RaccoonSheetKind = 'walk' | 'carry';
+type RaccoonSheetKind = 'walk' | 'carry' | 'upright' | 'uprightPaw';
 
 let raccoonSheetImg: HTMLImageElement | null = null;
 let raccoonCarryImg: HTMLImageElement | null = null;
 let raccoonCarryBlockMask: HTMLImageElement | null = null;
+let raccoonUprightImg: HTMLImageElement | null = null;
+let raccoonUprightPawImg: HTMLImageElement | null = null;
 let raccoonSheetStarted = false;
 
 const tintedRaccoonCache = new Map<string, HTMLCanvasElement>();
@@ -1262,6 +1577,12 @@ function ensureRaccoonSheetLoaded() {
   });
   loadRaccoonSprite('raccoon-carry-block.png', (img) => {
     raccoonCarryBlockMask = img;
+  });
+  loadRaccoonSprite('raccoon-carry-upright.png', (img) => {
+    raccoonUprightImg = img;
+  });
+  loadRaccoonSprite('raccoon-carry-upright-paw.png', (img) => {
+    raccoonUprightPawImg = img;
   });
 }
 
@@ -1295,17 +1616,30 @@ function addSubtleEdgeRim(source: HTMLCanvasElement, rimColor: string, blur: num
  * face pass, so the untinted face region can never leave the block grey.
  */
 function getTintedRaccoonSheet(profile: BeeColorProfile, kind: RaccoonSheetKind = 'walk'): HTMLCanvasElement | null {
-  const sheet = kind === 'carry' ? raccoonCarryImg : raccoonSheetImg;
+  const sheet =
+    kind === 'upright'
+      ? raccoonUprightImg
+      : kind === 'uprightPaw'
+        ? raccoonUprightPawImg
+        : kind === 'carry'
+          ? raccoonCarryImg
+          : raccoonSheetImg;
   const blockMask = kind === 'carry' ? raccoonCarryBlockMask : null;
   if (!sheet || (kind === 'carry' && !blockMask)) return null;
   const key = `${kind}:${profile.hex}`;
   const cached = tintedRaccoonCache.get(key);
   if (cached) return cached;
-  if (tintedRaccoonCache.size > 192) tintedRaccoonCache.clear();
+  if (tintedRaccoonCache.size > 256) tintedRaccoonCache.clear();
 
-  const layout = kind === 'carry' ? RACCOON_CARRY_LAYOUT : RACCOON_WALK_LAYOUT;
+  const layout =
+    kind === 'upright' || kind === 'uprightPaw'
+      ? RACCOON_UPRIGHT_LAYOUT
+      : kind === 'carry'
+        ? RACCOON_CARRY_LAYOUT
+        : RACCOON_WALK_LAYOUT;
   const { frame, k } = layout;
-  const SW = frame * RACCOON_WALK_FRAMES;
+  const frameCount = layout.frames ?? RACCOON_WALK_FRAMES;
+  const SW = frame * frameCount;
   const SH = frame;
   const canvas = document.createElement('canvas');
   canvas.width = SW;
@@ -1406,13 +1740,13 @@ function getTintedRaccoonSheet(profile: BeeColorProfile, kind: RaccoonSheetKind 
   const cx = frame / 2;
 
   // 2. Boost exact tile-color richness on the stitched clay vest for instant color readability.
-  if (!profile.isVeryDark) {
+  if (!profile.isVeryDark && kind !== 'uprightPaw') {
     const vestCanvas = document.createElement('canvas');
     vestCanvas.width = SW;
     vestCanvas.height = SH;
     const vg = vestCanvas.getContext('2d')!;
-    for (let i = 0; i < RACCOON_WALK_FRAMES; i += 1) {
-      const fx = i * frame + cx;
+    for (let i = 0; i < frameCount; i += 1) {
+      const fx = i * frame + cx + (kind === 'upright' ? 12 : 0);
       const cy = layout.vestCy;
       const grad = vg.createRadialGradient(fx, cy, 4 * k, fx, cy, 24 * k);
       grad.addColorStop(0, isWhiteOrCream ? 'rgba(255,255,255,0.44)' : hexToRgba(profile.hex, 0.36));
@@ -1434,29 +1768,32 @@ function getTintedRaccoonSheet(profile: BeeColorProfile, kind: RaccoonSheetKind 
   g.drawImage(sheet, 0, 0, SW, SH);
 
   // 4. Preserve natural dark bandit mask, glossy eyes, dark nose, and crisp white eye-mask arcs.
-  const faceCanvas = document.createElement('canvas');
-  faceCanvas.width = SW;
-  faceCanvas.height = SH;
-  const fg = faceCanvas.getContext('2d')!;
-  for (let i = 0; i < RACCOON_WALK_FRAMES; i += 1) {
-    fg.save();
-    fg.translate(i * frame + cx, layout.faceCy);
-    fg.scale(1.55, 1);
-    const maskGrad = fg.createRadialGradient(0, 0, 5 * k, 0, 0, 14.5 * k);
-    maskGrad.addColorStop(0, 'rgba(255,255,255,0.92)');
-    maskGrad.addColorStop(0.65, 'rgba(255,255,255,0.78)');
-    maskGrad.addColorStop(1, 'rgba(255,255,255,0)');
-    fg.fillStyle = maskGrad;
-    fg.beginPath();
-    fg.arc(0, 0, 14.5 * k, 0, Math.PI * 2);
-    fg.fill();
-    fg.restore();
+  if (kind !== 'uprightPaw') {
+    const faceCanvas = document.createElement('canvas');
+    faceCanvas.width = SW;
+    faceCanvas.height = SH;
+    const fg = faceCanvas.getContext('2d')!;
+    const faceCxOff = layout.faceCxOffset ?? 0;
+    for (let i = 0; i < frameCount; i += 1) {
+      fg.save();
+      fg.translate(i * frame + cx + faceCxOff, layout.faceCy);
+      fg.scale(1.55, 1);
+      const maskGrad = fg.createRadialGradient(0, 0, 5 * k, 0, 0, 14.5 * k);
+      maskGrad.addColorStop(0, 'rgba(255,255,255,0.92)');
+      maskGrad.addColorStop(0.65, 'rgba(255,255,255,0.78)');
+      maskGrad.addColorStop(1, 'rgba(255,255,255,0)');
+      fg.fillStyle = maskGrad;
+      fg.beginPath();
+      fg.arc(0, 0, 14.5 * k, 0, Math.PI * 2);
+      fg.fill();
+      fg.restore();
+    }
+    fg.globalCompositeOperation = 'source-in';
+    fg.drawImage(sheet, 0, 0, SW, SH);
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+    g.drawImage(faceCanvas, 0, 0);
   }
-  fg.globalCompositeOperation = 'source-in';
-  fg.drawImage(sheet, 0, 0, SW, SH);
-  g.globalCompositeOperation = 'source-over';
-  g.globalAlpha = 1;
-  g.drawImage(faceCanvas, 0, 0);
 
   // 5. Carry sheet only: repaint the held clay block in vivid candy tile color (after the face pass on purpose).
   if (blockMask && layout.block) {
@@ -1525,11 +1862,14 @@ function getTintedRaccoonSheet(profile: BeeColorProfile, kind: RaccoonSheetKind 
   g.globalCompositeOperation = 'source-over';
 
   // 7. Crisp subtle warm-dark rim keeps white, cream, and bright yellow raccoons popping on the cream board.
-  const finalSheet = isWhiteOrCream
-    ? addSubtleEdgeRim(canvas, 'rgba(54, 30, 12, 0.72)', 2.4 * k)
-    : lum > 0.66
-      ? addSubtleEdgeRim(canvas, 'rgba(58, 32, 12, 0.56)', 2.0 * k)
-      : canvas;
+  const finalSheet =
+    kind === 'uprightPaw'
+      ? canvas
+      : isWhiteOrCream
+        ? addSubtleEdgeRim(canvas, 'rgba(54, 30, 12, 0.72)', 2.4 * k)
+        : lum > 0.66
+          ? addSubtleEdgeRim(canvas, 'rgba(58, 32, 12, 0.56)', 2.0 * k)
+          : canvas;
 
   tintedRaccoonCache.set(key, finalSheet);
   return finalSheet;
@@ -1607,15 +1947,16 @@ function drawClayRaccoon(
   const tau = Math.PI * 2;
   const phase = ((stride % tau) + tau) % tau;
   const frame = Math.floor(phase / (tau / RACCOON_WALK_FRAMES)) % RACCOON_WALK_FRAMES;
-  const carrySheet = carry ? getTintedRaccoonSheet(profile, 'carry') : null;
-  // Soothing ±7° (0.122 rad) waddle rock synced to the walk cycle; upright carriers rock ~2.5° more on two legs.
+  const uprightSheet = carry ? getTintedRaccoonSheet(profile, 'upright') : null;
+  const carrySheet = carry && !uprightSheet ? getTintedRaccoonSheet(profile, 'carry') : null;
+  // Soothing ±7° (0.122 rad) waddle rock synced to the walk cycle; upright carriers rock cheerfully on two legs.
   const waddleSin = Math.sin(stride);
-  const waddle = waddleSin * (carrySheet ? 0.166 : 0.122);
+  const waddle = waddleSin * (uprightSheet ? 0.175 : carrySheet ? 0.166 : 0.122);
   const perpX = -Math.sin(heading);
   const perpY = Math.cos(heading);
   const swayPx = waddleSin * sizePx * (carrySheet ? 0.03 : 0.024);
-  const rx = x + perpX * swayPx;
-  const ry = y + perpY * swayPx;
+  const rx = uprightSheet ? x : x + perpX * swayPx;
+  const ry = uprightSheet ? y : y + perpY * swayPx;
   const spriteAngle = heading + Math.PI * 0.5 + waddle;
 
   // Brief snappy squash-and-stretch grab hop (~140ms) right when a tile is harvested.
@@ -1634,6 +1975,73 @@ function drawClayRaccoon(
       squashY = 1 + 0.14 * k;
       hopLiftY = -sizePx * 0.09 * k;
     }
+  }
+
+  // Upright two-legged returning raccoon: stands upright on two alternating legs with realistic 2-bone stride,
+  // flips left/right toward its walking direction / picnic basket, and hugs a glossy 3D cube at chest height!
+  if (uprightSheet) {
+    const uprightFrames = RACCOON_UPRIGHT_LAYOUT.frames ?? RACCOON_WALK_FRAMES;
+    // Match the 8-frame bipedal stride length (~0.57 * sizePx per full 2-step cycle) so feet stay planted with zero slip.
+    const uprightPhase = (((stride * 0.95) % tau) + tau) % tau;
+    const uprightFrame = Math.floor(uprightPhase / (tau / uprightFrames)) % uprightFrames;
+    const frameTheta = (uprightFrame / uprightFrames) * tau;
+    const gentleSway = Math.sin(uprightPhase) * 0.052;
+    const faceLeft =
+      Math.cos(heading) < -0.15 || (Math.abs(Math.cos(heading)) <= 0.15 && rx > CANVAS_W * 0.5);
+    // 1.08x matches the crawling raccoon's exact head, vest, and body scale 1:1.
+    const uw = sizePx * 1.08 * squashX;
+    const uh = sizePx * 1.08 * squashY;
+    const uf = RACCOON_UPRIGHT_LAYOUT.frame;
+    const uprightPawSheet = getTintedRaccoonSheet(profile, 'uprightPaw');
+    // Keep ears cleanly unclipped on the top road while centering feet neatly on the rail everywhere else.
+    const anchorY = Math.max(uh * 0.49, ry - sizePx * 0.08);
+
+    // 1. Compact grounded shadow locked right beneath the soles of its two striding feet.
+    ctx.save();
+    ctx.translate(rx, anchorY + uh * 0.44);
+    ctx.drawImage(getRaccoonShadowSprite(), -sizePx * 0.36, -sizePx * 0.15, sizePx * 0.72, sizePx * 0.3);
+    ctx.restore();
+
+    // 2. Upright bipedal raccoon + bright glossy 3D cube hugged snugly against its chest between both paws.
+    ctx.save();
+    ctx.translate(rx, anchorY + hopLiftY);
+    ctx.rotate(gentleSway * (faceLeft ? -1 : 1));
+    ctx.save();
+    if (faceLeft) ctx.scale(-1, 1);
+    ctx.drawImage(uprightSheet, uprightFrame * uf, 0, uf, uf, -uw * 0.5, -uh * 0.5, uw, uh);
+    ctx.restore();
+
+    // Draw the exact glossy 3D game chiclet cradled at chest height right between the two clay paws.
+    const scaleRatio = sizePx / baseSizePx;
+    const grabTileScale =
+      grabPop > 0.001 ? 0.72 + 0.28 * (1 - grabPop) + Math.sin((1 - grabPop) * Math.PI) * 0.16 : 1;
+    const baseChestBlock = Math.max(uw * 0.22, Math.min(uw * 0.26, tileFacePx * 0.88 * scaleRatio));
+    const blockPx = baseChestBlock * grabTileScale;
+    // Sync cube vertical bob to the exact torso bounce baked into the 8-frame sprite sheet (+3.8px * cos(2*theta) / 256).
+    const torsoBobNorm = (Math.cos(frameTheta * 2) * 3.8) / uf;
+    const cubeCx = (faceLeft ? -1 : 1) * uw * 0.164;
+    const cubeCy = uh * (0.078 + torsoBobNorm);
+    const blockR = chicletRadius(blockPx, blockPx);
+
+    // Subtle crisp outline halo so even same-color cubes pop cleanly against the stitched chest vest.
+    ctx.fillStyle = 'rgba(34, 18, 8, 0.36)';
+    rr(ctx, cubeCx - blockPx * 0.5 - 1.1, cubeCy - blockPx * 0.5 - 0.9, blockPx + 2.2, blockPx + 2.2, blockR + 1.1);
+    ctx.fill();
+    drawChicletCached(ctx, cubeCx - blockPx * 0.5, cubeCy - blockPx * 0.5, blockPx, blockPx, profile.shades, dpr);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.62)';
+    ctx.lineWidth = 0.95;
+    rr(ctx, cubeCx - blockPx * 0.5 + 0.5, cubeCy - blockPx * 0.5 + 0.5, blockPx - 1, blockPx - 1, Math.max(1, blockR - 0.5));
+    ctx.stroke();
+
+    // 3. Draw the raccoon's sculpted gripping fingers right OVER the left & right cube edges so it physically hugs it!
+    if (uprightPawSheet) {
+      ctx.save();
+      if (faceLeft) ctx.scale(-1, 1);
+      ctx.drawImage(uprightPawSheet, uprightFrame * uf, 0, uf, uf, -uw * 0.5, -uh * 0.5, uw, uh);
+      ctx.restore();
+    }
+    ctx.restore();
+    return;
   }
 
   // Plumper/wider toy silhouette (+14% wider across the torso).
@@ -1996,7 +2404,8 @@ export function GameBoard({
 
       // Subtle color-coordinated highlight on exposed tiles a raccoon is walking over to collect.
       const pulse = 0.44 + Math.sin(now / 145) * 0.24;
-      const pulseInset = Math.min(1.1, cell * 0.08);
+      const pulseInset = Math.min(1.0, cell * 0.06);
+      const pulseLift = tileLift(cell);
       const pulseRadius = chicletRadius(cell - pulseInset * 2, cell - pulseInset * 2);
       beeCtx.lineWidth = Math.min(1.5, Math.max(0.95, cell * 0.1));
       board.forEach((row, r) =>
@@ -2009,7 +2418,7 @@ export function GameBoard({
           rr(
             beeCtx,
             GRID_LEFT + c * cell + pulseInset,
-            GRID_TOP + r * cell + pulseInset,
+            GRID_TOP + r * cell + pulseInset - pulseLift,
             cell - pulseInset * 2,
             cell - pulseInset * 2,
             pulseRadius,
@@ -2056,7 +2465,7 @@ export function GameBoard({
       }
 
       // Chunky clay-toy proportions: ~2.45x single tile width, naturally overlapping the cream wooden rail.
-      const tileFacePx = cell - Math.max(0.42, cell * 0.048) * 2;
+      const tileFacePx = cell - tileGap(cell) * 2;
       const raccoonSizePx = Math.max(32, Math.min(54, cell * 2.45));
       const halfStepPx = raccoonSizePx * 0.28;
       const reachPx = raccoonSizePx * 0.42;
@@ -2355,8 +2764,11 @@ export function GameBoard({
     return () => cancelAnimationFrame(frame);
   }, [dispatch, speed, paused]);
 
-  const pollination = activeLevel(game).campaignLayout?.pollination;
+  const layout = activeLevel(game).campaignLayout;
+  const pollination = layout?.pollination;
   const pollen = pollination ? remainingPollen(game.board) : 0;
+  const boardKeys = layout?.keys;
+  const keysLeft = boardKeys?.length ? remainingKeyCount(game.board) : 0;
   return (
     <>
       <div className="board-stage">
@@ -2367,6 +2779,13 @@ export function GameBoard({
             {pollen > 0
               ? `Clear ${pollen} marked ${pollen === 1 ? 'flower' : 'flowers'} to open the seal${pollination.cache ? ' & Field Cache' : ''}`
               : `Seal${pollination.cache ? ' & Field Cache' : ''} open!`}
+          </p>
+        )}
+        {!pollination && boardKeys && boardKeys.length > 0 && (
+          <p className="pollination-goal" role="status">
+            {keysLeft > 0
+              ? `Carve to ${keysLeft} ${keysLeft === 1 ? 'key' : 'keys'} on the board to unlock ${keysLeft === 1 ? 'padlock' : 'padlocks'}`
+              : 'All padlocks unlocked!'}
           </p>
         )}
         <canvas
@@ -2387,6 +2806,7 @@ export function Cube({
   count,
   mystery = false,
   locked = false,
+  lockColor,
   status,
   reachable = false,
 }: {
@@ -2394,28 +2814,39 @@ export function Cube({
   count: number;
   mystery?: boolean;
   locked?: boolean;
+  lockColor?: string;
   status?: SlotStatus;
   reachable?: boolean;
 }) {
   const concealed = mystery || locked;
+  const padlockFill = lockColor ?? '#f2c230';
+  const padlockStroke = lockColor ? '#2c1f14' : '#7a4c10';
+  const crateTint = locked ? (lockColor ? '#4a3d4e' : '#63574d') : mystery ? '#c89b66' : color;
   return (
     <span
-      className={`cube ${mystery ? 'cube-mystery' : ''} ${locked ? 'cube-locked' : ''} ${status ? `cube-${status.toLowerCase()}` : ''} ${reachable && !concealed ? 'cube-reachable' : ''}`}
-      style={cubeVars(locked ? '#63574d' : mystery ? '#c89b66' : color)}
+      className={`cube ${mystery ? 'cube-mystery' : ''} ${locked ? 'cube-locked' : ''} ${locked && lockColor ? 'cube-key-locked' : ''} ${status ? `cube-${status.toLowerCase()}` : ''} ${reachable && !concealed ? 'cube-reachable' : ''}`}
+      style={cubeVars(crateTint)}
     >
       {locked ? (
         <svg className="cube-padlock" viewBox="0 0 36 40" aria-hidden="true">
           <path
             d="M11 17 V12 a7 7 0 0 1 14 0 v5"
             fill="none"
-            stroke="#e8eef7"
-            strokeWidth="3.6"
+            stroke="#241b15"
+            strokeWidth="5.4"
             strokeLinecap="round"
           />
-          <rect x="7" y="16" width="22" height="18" rx="4.5" fill="#f2c230" stroke="#7a4c10" strokeWidth="2.2" />
-          <rect x="9" y="18" width="18" height="4" rx="2" fill="#ffe794" opacity="0.8" />
-          <circle cx="18" cy="24.2" r="2.4" fill="#5a3408" />
-          <path d="M18 25.5 v4.2" stroke="#5a3408" strokeWidth="2.4" strokeLinecap="round" />
+          <path
+            d="M11 17 V12 a7 7 0 0 1 14 0 v5"
+            fill="none"
+            stroke={lockColor ? padlockFill : '#e8eef7'}
+            strokeWidth="3.2"
+            strokeLinecap="round"
+          />
+          <rect x="7" y="16" width="22" height="19" rx="5.5" fill={padlockFill} stroke={padlockStroke} strokeWidth="2.4" />
+          <rect x="9.5" y="18.2" width="17" height="4.2" rx="2.1" fill="rgba(255, 255, 255, 0.52)" />
+          <circle cx="18" cy="24.5" r="2.6" fill="#1e1510" />
+          <path d="M18 26 v4.6" stroke="#1e1510" strokeWidth="2.6" strokeLinecap="round" />
         </svg>
       ) : mystery ? (
         <span className="cube-question">?</span>
@@ -2619,14 +3050,12 @@ export function HitchLinks({
         const my = (line.y1 + line.y2) / 2;
         return (
           <g key={line.key}>
-            <line x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} stroke="#3b200d" strokeWidth="15" strokeLinecap="round" />
-            <line x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} stroke="#fffaf0" strokeWidth="11.2" strokeLinecap="round" />
-            <line x1={line.x1} y1={line.y1} x2={mx} y2={my} stroke={line.colorA} strokeWidth="7.4" strokeLinecap="round" />
-            <line x1={mx} y1={my} x2={line.x2} y2={line.y2} stroke={line.colorB} strokeWidth="7.4" strokeLinecap="round" />
-            <circle cx={line.x1} cy={line.y1} r="2.3" fill="#ffe08a" stroke="#3b200d" strokeWidth="1.2" />
-            <circle cx={line.x2} cy={line.y2} r="2.3" fill="#ffe08a" stroke="#3b200d" strokeWidth="1.2" />
-            <circle cx={mx} cy={my} r="4.6" fill="#fffaf0" stroke="#3b200d" strokeWidth="1.8" />
-            <circle cx={mx} cy={my} r="2" fill="#d4922a" />
+            {/* Clean glossy two-tone rigid connector tube matching Box A & Box B colors */}
+            <line x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} stroke="#2a190c" strokeWidth="15.5" strokeLinecap="round" />
+            <line x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} stroke="#fffaf0" strokeWidth="11.8" strokeLinecap="round" />
+            <line x1={line.x1} y1={line.y1} x2={mx} y2={my} stroke={line.colorA} strokeWidth="9" strokeLinecap="round" />
+            <line x1={mx} y1={my} x2={line.x2} y2={line.y2} stroke={line.colorB} strokeWidth="9" strokeLinecap="round" />
+            <line x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} stroke="rgba(255,255,255,0.34)" strokeWidth="2.4" strokeLinecap="round" />
           </g>
         );
       })}

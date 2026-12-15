@@ -124,6 +124,14 @@ export type PrizeAwardStatus =
   | 'forfeited'
   | 'disqualified';
 
+export type PrizePayoutMethod = 'check' | 'venmo' | 'paypal' | 'zelle' | 'shipped';
+
+export interface PrivatePrizeContact {
+  contactEmail: string;
+  socialHandle: string;
+  publicityConsent: boolean;
+}
+
 export interface PrizeAward {
   id: string;
   periodKind: LeaderboardPeriod;
@@ -147,6 +155,10 @@ export interface PrizeAward {
   shippingState?: string | null;
   shippingZip?: string | null;
   showcaseOk?: boolean;
+  payoutMethod?: PrizePayoutMethod | null;
+  payoutHandle?: string | null;
+  socialHandle?: string | null;
+  sharePledge?: boolean;
 }
 
 export interface WinnersWallEntry {
@@ -171,7 +183,11 @@ export interface PrizeClaimInput {
   state: string;
   zip: string;
   attestedIowa18: true;
-  showcaseOk?: boolean;
+  showcaseOk: true;
+  payoutMethod: PrizePayoutMethod;
+  payoutHandle?: string;
+  socialHandle?: string;
+  sharePledge?: boolean;
 }
 
 export interface AnomalyFlag {
@@ -196,9 +212,18 @@ export interface CandidateProofAudit {
 export interface LeaderboardService {
   fetchBoard(period: LeaderboardPeriod, scope: LeaderboardScope, progress: Progress): Promise<LeaderboardSnapshot>;
   joinOrUpdateProfile(
-    input: { handle: string; homeCounty: string; age13Confirmed: boolean; prizeEligibleIowa18: boolean },
+    input: {
+      handle: string;
+      homeCounty: string;
+      age13Confirmed: boolean;
+      prizeEligibleIowa18: boolean;
+      contactEmail?: string;
+      publicityConsent?: boolean;
+      socialHandle?: string;
+    },
     progress: Progress,
   ): Promise<LeaderboardProfile>;
+  getMyPrivateContact?(progress: Progress): Promise<PrivatePrizeContact | null>;
   syncPendingXp(progress: Progress): Promise<Progress>;
   syncSupporterPass?(active: boolean, progress: Progress): Promise<void>;
   recordBannerMetric(sponsorshipId: string, kind: 'impression' | 'tap'): Promise<void>;
@@ -282,6 +307,7 @@ interface DevLeaderboardStore {
   prizes: SponsorPrize[];
   awards: PrizeAward[];
   flags: AnomalyFlag[];
+  privateContact?: PrivatePrizeContact | null;
 }
 
 const DEV_STORE_KEY = `${STORAGE_PREFIX}:leaderboard-dev:v1`;
@@ -301,9 +327,10 @@ function readDevStore(): DevLeaderboardStore {
       prizes: mergedPrizes,
       awards: Array.isArray(raw?.awards) ? raw!.awards : [],
       flags: Array.isArray(raw?.flags) ? raw!.flags : [],
+      privateContact: raw?.privateContact ?? null,
     };
   } catch {
-    return { prizes: defaultPrizes(), awards: [], flags: [] };
+    return { prizes: defaultPrizes(), awards: [], flags: [], privateContact: null };
   }
 }
 
@@ -402,7 +429,15 @@ export class LocalMockLeaderboardAdapter implements LeaderboardService {
   }
 
   async joinOrUpdateProfile(
-    input: { handle: string; homeCounty: string; age13Confirmed: boolean; prizeEligibleIowa18: boolean },
+    input: {
+      handle: string;
+      homeCounty: string;
+      age13Confirmed: boolean;
+      prizeEligibleIowa18: boolean;
+      contactEmail?: string;
+      publicityConsent?: boolean;
+      socialHandle?: string;
+    },
     progress: Progress,
   ): Promise<LeaderboardProfile> {
     if (!input.age13Confirmed) throw new Error('You must be 13 or older to join the public leaderboard.');
@@ -412,6 +447,19 @@ export class LocalMockLeaderboardAdapter implements LeaderboardService {
     if (taken) throw new Error('That handle is already taken by another neighbor.');
     const county = input.homeCounty || 'Outside Iowa';
     const eligible = Boolean(input.prizeEligibleIowa18) && county !== 'Outside Iowa';
+    const cleanEmail = input.contactEmail?.trim() ?? '';
+    if (eligible && cleanEmail) {
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleanEmail)) {
+        throw new Error('Please enter a valid contact email address.');
+      }
+      const store = readDevStore();
+      store.privateContact = {
+        contactEmail: cleanEmail,
+        socialHandle: input.socialHandle?.trim().slice(0, 80) ?? '',
+        publicityConsent: Boolean(input.publicityConsent),
+      };
+      writeDevStore(store);
+    }
     return {
       playerId: progress.leaderboardProfile?.playerId ?? 'local-me',
       handle: checked.handle,
@@ -420,6 +468,10 @@ export class LocalMockLeaderboardAdapter implements LeaderboardService {
       prizeEligibleIowa18: eligible,
       joinedAt: progress.leaderboardProfile?.joinedAt ?? new Date().toISOString(),
     };
+  }
+
+  async getMyPrivateContact(): Promise<PrivatePrizeContact | null> {
+    return readDevStore().privateContact ?? null;
   }
 
   async syncPendingXp(progress: Progress): Promise<Progress> {
@@ -447,8 +499,15 @@ export class LocalMockLeaderboardAdapter implements LeaderboardService {
 
   async submitPrizeClaim(input: PrizeClaimInput): Promise<PrizeAward> {
     if (!input.attestedIowa18) throw new Error('You must confirm you are 18+ and live in Iowa.');
+    if (!input.showcaseOk) throw new Error('Publicity release consent is required to claim a prize.');
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(input.recipientEmail.trim())) {
+      throw new Error('Please enter a valid email address so we can confirm your prize.');
+    }
+    if (['venmo', 'paypal', 'zelle'].includes(input.payoutMethod) && (input.payoutHandle?.trim().length ?? 0) < 2) {
+      throw new Error('Please enter your Venmo, PayPal, or Zelle handle/email for cash payout.');
+    }
     if (!['IA', 'IOWA'].includes(input.state.trim().toUpperCase())) {
-      throw new Error('Prize shipping addresses must be in Iowa (IA).');
+      throw new Error('Prize residency & mailing addresses must be in Iowa (IA).');
     }
     if (!/^(50|51|52)\d{3}(-\d{4})?$/.test(input.zip.trim())) {
       throw new Error('Enter a valid 5-digit Iowa ZIP code (50xxx–52xxx).');
@@ -463,7 +522,16 @@ export class LocalMockLeaderboardAdapter implements LeaderboardService {
     award.shippingCity = input.city.trim();
     award.shippingState = 'IA';
     award.shippingZip = input.zip.trim();
-    award.showcaseOk = Boolean(input.showcaseOk);
+    award.showcaseOk = true;
+    award.payoutMethod = input.payoutMethod;
+    award.payoutHandle = input.payoutHandle?.trim() || null;
+    award.socialHandle = input.socialHandle?.trim() || null;
+    award.sharePledge = Boolean(input.sharePledge);
+    store.privateContact = {
+      contactEmail: input.recipientEmail.trim(),
+      socialHandle: input.socialHandle?.trim() || store.privateContact?.socialHandle || '',
+      publicityConsent: true,
+    };
     writeDevStore(store);
     return { ...award };
   }
@@ -564,7 +632,15 @@ export class SupabaseLeaderboardAdapter implements LeaderboardService {
   }
 
   async joinOrUpdateProfile(
-    input: { handle: string; homeCounty: string; age13Confirmed: boolean; prizeEligibleIowa18: boolean },
+    input: {
+      handle: string;
+      homeCounty: string;
+      age13Confirmed: boolean;
+      prizeEligibleIowa18: boolean;
+      contactEmail?: string;
+      publicityConsent?: boolean;
+      socialHandle?: string;
+    },
     progress: Progress,
   ): Promise<LeaderboardProfile> {
     const checked = validateHandle(input.handle);
@@ -586,6 +662,9 @@ export class SupabaseLeaderboardAdapter implements LeaderboardService {
         p_age_13: input.age13Confirmed,
         p_prize_eligible: input.prizeEligibleIowa18,
         p_has_supporter_pass: progress.hasSupporterPass,
+        p_contact_email: input.contactEmail?.trim() || null,
+        p_publicity_consent: Boolean(input.publicityConsent),
+        p_social_handle: input.socialHandle?.trim() || null,
       }),
     );
     if (error) throw new Error(error.message);
@@ -599,6 +678,25 @@ export class SupabaseLeaderboardAdapter implements LeaderboardService {
       prizeEligibleIowa18: row.prize_eligible,
       joinedAt: row.created_at ?? progress.leaderboardProfile?.joinedAt ?? new Date().toISOString(),
     };
+  }
+
+  async getMyPrivateContact(progress: Progress): Promise<PrivatePrizeContact | null> {
+    if (!progress.leaderboardProfile) return null;
+    try {
+      const supabase = await getSupabase();
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (!sessionData.session?.user) return null;
+      const { data, error } = await withTimeout(supabase.rpc('get_my_private_contact'));
+      if (error || !data || typeof data !== 'object') return null;
+      const raw = data as Record<string, unknown>;
+      return {
+        contactEmail: String(raw.contactEmail ?? ''),
+        socialHandle: String(raw.socialHandle ?? ''),
+        publicityConsent: Boolean(raw.publicityConsent),
+      };
+    } catch {
+      return null;
+    }
   }
 
   async syncPendingXp(progress: Progress): Promise<Progress> {
@@ -782,17 +880,19 @@ export class SupabaseLeaderboardAdapter implements LeaderboardService {
       if (error || !data) return [];
       return (data as Record<string, unknown>[]).map((row) => {
         const pr = (row.prizes ?? {}) as Record<string, unknown>;
+        const periodKind = (row.period_kind as LeaderboardPeriod) ?? 'week';
+        const fallbackPrize = SELF_FUNDED_PRIZES[periodKind];
         return {
           id: String(row.id),
-          periodKind: row.period_kind as LeaderboardPeriod,
+          periodKind,
           periodKey: String(row.period_key),
           playerId: String(row.player_id),
           rankFinished: Number(row.rank_finished),
           countedXp: Number(row.counted_xp),
           status: row.status as PrizeAwardStatus,
-          prizeTitle: String(pr.title ?? 'Sponsored Iowa Prize'),
-          sponsorName: String(pr.sponsor_name ?? 'Iowa Sponsor'),
-          arvUsd: Number(pr.arv_usd ?? 0),
+          prizeTitle: String(pr.title ?? fallbackPrize.title),
+          sponsorName: String(pr.sponsor_name ?? 'Postcards from Iowa'),
+          arvUsd: Number(pr.arv_usd ?? fallbackPrize.arvUsd),
           claimDeadline: row.claim_deadline ? String(row.claim_deadline) : null,
           claimedAt: row.claimed_at ? String(row.claimed_at) : null,
           shippedAt: row.shipped_at ? String(row.shipped_at) : null,
@@ -802,6 +902,11 @@ export class SupabaseLeaderboardAdapter implements LeaderboardService {
           shippingCity: row.shipping_city ? String(row.shipping_city) : null,
           shippingState: row.shipping_state ? String(row.shipping_state) : null,
           shippingZip: row.shipping_zip ? String(row.shipping_zip) : null,
+          showcaseOk: Boolean(row.showcase_ok),
+          payoutMethod: (row.payout_method as PrizePayoutMethod | null) ?? null,
+          payoutHandle: row.payout_handle ? String(row.payout_handle) : null,
+          socialHandle: row.social_handle ? String(row.social_handle) : null,
+          sharePledge: Boolean(row.share_pledge),
         };
       });
     } catch {
@@ -832,24 +937,34 @@ export class SupabaseLeaderboardAdapter implements LeaderboardService {
         p_state: input.state,
         p_zip: input.zip,
         p_attested_iowa_18: input.attestedIowa18,
-        p_showcase_ok: Boolean(input.showcaseOk),
+        p_showcase_ok: true,
+        p_payout_method: input.payoutMethod,
+        p_payout_handle: input.payoutHandle?.trim() ?? '',
+        p_social_handle: input.socialHandle?.trim() ?? '',
+        p_share_pledge: Boolean(input.sharePledge),
       }),
     );
     if (error || !data) throw new Error(error?.message ?? 'Could not submit prize claim.');
     const row = data as Record<string, unknown>;
+    const periodKind = (row.period_kind as LeaderboardPeriod) ?? 'week';
+    const fallbackPrize = SELF_FUNDED_PRIZES[periodKind];
     return {
       id: String(row.id),
-      periodKind: row.period_kind as LeaderboardPeriod,
+      periodKind,
       periodKey: String(row.period_key),
       playerId: String(row.player_id),
       rankFinished: Number(row.rank_finished),
       countedXp: Number(row.counted_xp),
       status: row.status as PrizeAwardStatus,
-      prizeTitle: 'Sponsored Iowa Prize',
-      sponsorName: 'Iowa Sponsor',
-      arvUsd: 0,
+      prizeTitle: fallbackPrize.title,
+      sponsorName: 'Postcards from Iowa',
+      arvUsd: fallbackPrize.arvUsd,
       claimedAt: row.claimed_at ? String(row.claimed_at) : null,
       showcaseOk: Boolean(row.showcase_ok),
+      payoutMethod: (row.payout_method as PrizePayoutMethod | null) ?? input.payoutMethod,
+      payoutHandle: row.payout_handle ? String(row.payout_handle) : input.payoutHandle?.trim() || null,
+      socialHandle: row.social_handle ? String(row.social_handle) : input.socialHandle?.trim() || null,
+      sharePledge: Boolean(row.share_pledge),
     };
   }
 

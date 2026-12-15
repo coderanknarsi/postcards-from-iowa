@@ -1455,7 +1455,7 @@ const ILLUSTRATED: Record<string, { art: string; tier: Tier; contour?: boolean; 
 /** Campaign level keys whose live board comes from an illustration rather than the original scene art. */
 export const ILLUSTRATED_LEVEL_KEYS = new Set(Object.keys(ILLUSTRATED).filter((key) => CAMPAIGN_ART[ILLUSTRATED[key].art]));
 
-function illustratedLevel(legacy: Level, art: ArtFile, tier: Tier, stepNumber: number, contour = false, frame = false): Level {
+function illustratedLevel(legacy: Level, art: ArtFile, tier: Tier, stepNumber: number, contour = false, _frame = false): Level {
   const size = art.rows.length;
   const base = preset(tier, legacy.difficulty.seed, undefined, size);
   const { minBlock, maxBlock } = crateRangeForSize(size, tier, legacy.id <= TUTORIAL_LEVELS);
@@ -1464,7 +1464,8 @@ function illustratedLevel(legacy: Level, art: ArtFile, tier: Tier, stepNumber: n
     : undefined;
   return {
     ...legacy,
-    ...fromArt(art.rows, art.legend, outline, frame ? { char: 'Z', color: FRAME_COLOR } : undefined),
+    // Retire artificial uniform purple borders so each stop's unique artwork fills the board naturally.
+    ...fromArt(art.rows, art.legend, outline),
     difficulty: {
       ...base,
       minBlock,
@@ -1513,7 +1514,7 @@ export const CHAPTERS: Chapter[] = CHAPTER_DEFS.map((def, chapterIndex) => {
         ? { ...legacy, ...board(art, true) }
         : legacy;
     const next = generateCampaignLayout(live);
-    const { variant, tier, ...queueKnobs } = CAMPAIGN_TUNING[key] ?? {};
+    const { variant, tier, columns: _tunedColumns, ...queueKnobs } = CAMPAIGN_TUNING[key] ?? {};
     LEVELS.push({
       ...next,
       campaignLayout: { ...next.campaignLayout, queueVariant: variant },

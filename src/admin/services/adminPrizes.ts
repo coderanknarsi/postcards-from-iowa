@@ -1,12 +1,14 @@
 import { STORAGE_PREFIX } from '../../brand';
-import type {
-  AnomalyFlag,
-  CandidateProofAudit,
-  LeaderboardEntry,
-  LeaderboardSnapshot,
-  PrizeAward,
-  PrizeAwardStatus,
-  SponsorPrize,
+import {
+  SELF_FUNDED_PRIZES,
+  type AnomalyFlag,
+  type CandidateProofAudit,
+  type LeaderboardEntry,
+  type LeaderboardSnapshot,
+  type PrizeAward,
+  type PrizeAwardStatus,
+  type PrizePayoutMethod,
+  type SponsorPrize,
 } from '../../leaderboard';
 import { LEVELS, dailyChallengeLevel } from '../../levels';
 import { withTimeout } from '../../supabase';
@@ -24,6 +26,9 @@ import { recordSandboxAudit } from './adminAudit';
 export interface AdminPrizeAward extends PrizeAward {
   shippingLine1?: string | null;
   shippingLine2?: string | null;
+  contactEmail?: string | null;
+  contactSocialHandle?: string | null;
+  contactPublicityConsent?: boolean;
 }
 
 export interface AdminSavePrizeInput {
@@ -106,6 +111,13 @@ function defaultSandboxPrizes(): SandboxPrizeStore {
         shippingState: 'IA',
         shippingZip: '50273',
         showcaseOk: true,
+        payoutMethod: 'venmo',
+        payoutHandle: '@BarnQuiltBeth',
+        socialHandle: '@beth_in_winterset',
+        sharePledge: true,
+        contactEmail: 'beth@iowa-sandbox.example',
+        contactSocialHandle: '@beth_in_winterset',
+        contactPublicityConsent: true,
       },
     ],
     flags: [],
@@ -385,12 +397,40 @@ export async function listAdminAwards(): Promise<AdminPrizeAward[]> {
       .limit(80),
   );
   if (error) throw new Error(error.message);
-  return ((data ?? []) as Record<string, unknown>[]).map((row) => {
+  const rows = (data ?? []) as Record<string, unknown>[];
+
+  // Load private prize contact emails in memory only for winner outreach (never cached in storage).
+  const playerIds = Array.from(new Set(rows.map((r) => String(r.player_id)).filter(Boolean)));
+  const contactMap = new Map<string, { email: string; social: string; consent: boolean }>();
+  if (playerIds.length > 0) {
+    try {
+      const { data: contacts } = await withTimeout(
+        sb
+          .from('player_private_contact')
+          .select('player_id, contact_email, social_handle, publicity_consent')
+          .in('player_id', playerIds),
+      );
+      for (const c of (contacts ?? []) as Record<string, unknown>[]) {
+        contactMap.set(String(c.player_id), {
+          email: c.contact_email ? String(c.contact_email) : '',
+          social: c.social_handle ? String(c.social_handle) : '',
+          consent: Boolean(c.publicity_consent),
+        });
+      }
+    } catch {
+      // Gracefully continue if private contact table is not yet populated.
+    }
+  }
+
+  return rows.map((row) => {
     const pl = (row.players ?? {}) as Record<string, unknown>;
     const pr = (row.prizes ?? {}) as Record<string, unknown>;
+    const periodKind = (row.period_kind as LeaderboardPeriod) ?? 'week';
+    const fallbackPrize = SELF_FUNDED_PRIZES[periodKind];
+    const contact = contactMap.get(String(row.player_id));
     return {
       id: String(row.id),
-      periodKind: row.period_kind as LeaderboardPeriod,
+      periodKind,
       periodKey: String(row.period_key),
       playerId: String(row.player_id),
       playerHandle: pl.handle ? String(pl.handle) : undefined,
@@ -398,9 +438,9 @@ export async function listAdminAwards(): Promise<AdminPrizeAward[]> {
       rankFinished: Number(row.rank_finished),
       countedXp: Number(row.counted_xp),
       status: row.status as PrizeAwardStatus,
-      prizeTitle: String(pr.title ?? 'Sponsored Iowa Prize'),
-      sponsorName: String(pr.sponsor_name ?? 'Iowa Sponsor'),
-      arvUsd: Number(pr.arv_usd ?? 0),
+      prizeTitle: String(pr.title ?? fallbackPrize.title),
+      sponsorName: String(pr.sponsor_name ?? 'Postcards from Iowa'),
+      arvUsd: Number(pr.arv_usd ?? fallbackPrize.arvUsd),
       claimDeadline: row.claim_deadline ? String(row.claim_deadline) : null,
       claimedAt: row.claimed_at ? String(row.claimed_at) : null,
       shippedAt: row.shipped_at ? String(row.shipped_at) : null,
@@ -413,6 +453,13 @@ export async function listAdminAwards(): Promise<AdminPrizeAward[]> {
       shippingState: row.shipping_state ? String(row.shipping_state) : null,
       shippingZip: row.shipping_zip ? String(row.shipping_zip) : null,
       showcaseOk: Boolean(row.showcase_ok),
+      payoutMethod: (row.payout_method as PrizePayoutMethod | null) ?? null,
+      payoutHandle: row.payout_handle ? String(row.payout_handle) : null,
+      socialHandle: row.social_handle ? String(row.social_handle) : null,
+      sharePledge: Boolean(row.share_pledge),
+      contactEmail: contact?.email || null,
+      contactSocialHandle: contact?.social || null,
+      contactPublicityConsent: contact?.consent ?? false,
     };
   });
 }

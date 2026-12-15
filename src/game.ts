@@ -1,5 +1,5 @@
 import { LEVELS } from './levels';
-import type { CampaignLayout } from './campaignLayout';
+import type { BoardKeySpec, CampaignLayout } from './campaignLayout';
 
 export { CHAPTERS, dailyChallengeLevel, ILLUSTRATED_LEVEL_KEYS, LEGACY_CAMPAIGN_LEVELS, LEVELS, withBackground } from './levels';
 export { SHOWCASE_CATEGORIES, STOP_CATEGORIES, showcaseCoverage } from './countyShowcase';
@@ -21,6 +21,9 @@ export interface Tile {
   pollen?: boolean;
   seal?: boolean;
   isSealed?: boolean;
+  /** Color-matched key sitting in a recessed keyhole on this tile; collected as soon as a path reaches it. */
+  keyId?: string;
+  keyHex?: string;
 }
 
 export interface SupplyBlock {
@@ -28,8 +31,11 @@ export interface SupplyBlock {
   colorId: number;
   count: number;
   isMystery: boolean;
-  /** Padlocked crate (from Lv.12): dark with a padlock & hidden count; unlocks when another column is played at the top row or shuffled. */
+  /** Legacy passive padlocked crate: unlocks when another column is played at the top row or shuffled. */
   isLocked?: boolean;
+  /** Spatial board-key padlock: stays locked until the matching colored key on the board is reached & collected. */
+  lockKeyId?: string;
+  lockHex?: string;
   pollenCache?: boolean;
   /** Shared id for a bundle that moves into holding slots together. */
   linkId?: string;
@@ -401,8 +407,18 @@ function refreshAccessibility(board: Tile[][], dual = false): Tile[][] {
       const shouldReveal =
         Boolean(tile.isHidden) && (tile.state !== 'SOLID' || isAccessible || hasClearedNeighbor(board, c, r));
       const nextHidden = shouldReveal ? false : tile.isHidden;
-      if (tile.isAccessible === isAccessible && tile.isHidden === nextHidden && tile.isSealed === isSealed) return tile;
-      return { ...tile, isAccessible, isHidden: nextHidden, isSealed };
+      const collectKey = Boolean(tile.keyId) && (tile.state !== 'SOLID' || isAccessible);
+      const nextKeyId = collectKey ? undefined : tile.keyId;
+      const nextKeyHex = collectKey ? undefined : tile.keyHex;
+      if (
+        tile.isAccessible === isAccessible &&
+        tile.isHidden === nextHidden &&
+        tile.isSealed === isSealed &&
+        tile.keyId === nextKeyId
+      ) {
+        return tile;
+      }
+      return { ...tile, isAccessible, isHidden: nextHidden, isSealed, keyId: nextKeyId, keyHex: nextKeyHex };
     }),
   );
 }
@@ -413,6 +429,24 @@ export function remainingPollen(board: Tile[][]): number {
   return count;
 }
 
+export function remainingKeys(board: Tile[][]): Set<string> {
+  const ids = new Set<string>();
+  for (const row of board) {
+    for (const tile of row) {
+      if (tile.keyId && tile.state !== 'EMPTY') ids.add(tile.keyId);
+    }
+  }
+  return ids;
+}
+
+export function remainingKeyCount(board: Tile[][]): number {
+  return remainingKeys(board).size;
+}
+
+export function isBlockKeyLocked(block: SupplyBlock | undefined, lockedKeys: Set<string>): boolean {
+  return Boolean(block?.lockKeyId && lockedKeys.has(block.lockKeyId));
+}
+
 function seedHiddenBoardTiles(board: Tile[][], rate: number, seed: number): Tile[][] {
   if (rate <= 0) return board;
   const size = board.length;
@@ -420,7 +454,7 @@ function seedHiddenBoardTiles(board: Tile[][], rate: number, seed: number): Tile
   for (let r = 0; r < size - 1; r += 1) {
     for (let c = 0; c < size; c += 1) {
       const tile = board[r][c];
-      if (tile.state !== 'SOLID' || tile.isAccessible || tile.seal || tile.pollen) continue;
+      if (tile.state !== 'SOLID' || tile.isAccessible || tile.seal || tile.pollen || tile.keyId) continue;
       if (hasClearedNeighbor(board, c, r)) continue;
       eligible.push({ x: c, y: r });
     }
@@ -456,15 +490,23 @@ function freshBoard(level: Level, withHidden = true): Tile[][] {
   const objective = level.campaignLayout?.pollination;
   const flowers = new Set(objective?.flowers.map(({ x, y }) => y * size + x));
   const region = new Set(objective?.region.map(({ x, y }) => y * size + x));
+  const keyMap = new Map<number, BoardKeySpec>();
+  for (const k of level.campaignLayout?.keys ?? []) {
+    keyMap.set(k.y * size + k.x, k);
+  }
   const base = refreshAccessibility(
     level.board.map((row, y) =>
-      row.map((colorId, x) => ({
-        colorId,
-        state: colorId === 0 ? ('EMPTY' as const) : ('SOLID' as const),
-        isAccessible: false,
-        ...(flowers.has(y * size + x) ? { pollen: true } : {}),
-        ...(region.has(y * size + x) ? { seal: true } : {}),
-      })),
+      row.map((colorId, x) => {
+        const keySpec = keyMap.get(y * size + x);
+        return {
+          colorId,
+          state: colorId === 0 ? ('EMPTY' as const) : ('SOLID' as const),
+          isAccessible: false,
+          ...(flowers.has(y * size + x) ? { pollen: true } : {}),
+          ...(region.has(y * size + x) ? { seal: true } : {}),
+          ...(keySpec && colorId > 0 ? { keyId: keySpec.id, keyHex: keySpec.hex } : {}),
+        };
+      }),
     ),
     dual,
   );
@@ -537,6 +579,35 @@ function emitBlocks(level: Level, difficulty: Difficulty): SupplyBlock[] {
   }
   for (const [colorId, entry] of pending) emit(colorId, entry.count);
 
+  // Eliminate 1–5 tile "crumb" blocks on campaign levels by folding tiny remainders into the nearest
+  // same-color crate so every tap feels juicy and substantial while preserving exact color conservation.
+  if (level.campaignLayout) {
+    const minCrumb = 6;
+    for (let i = ordered.length - 1; i >= 0; i -= 1) {
+      if (ordered[i].count >= minCrumb) continue;
+      const colorId = ordered[i].colorId;
+      let targetIdx = -1;
+      for (let j = i - 1; j >= 0; j -= 1) {
+        if (ordered[j].colorId === colorId) {
+          targetIdx = j;
+          break;
+        }
+      }
+      if (targetIdx < 0) {
+        for (let j = i + 1; j < ordered.length; j += 1) {
+          if (ordered[j].colorId === colorId) {
+            targetIdx = j;
+            break;
+          }
+        }
+      }
+      if (targetIdx >= 0) {
+        ordered[targetIdx] = { ...ordered[targetIdx], count: ordered[targetIdx].count + ordered[i].count };
+        ordered.splice(i, 1);
+      }
+    }
+  }
+
   const expected = countColors(level.board);
   const actual = new Map<number, number>();
   ordered.forEach((block) => actual.set(block.colorId, (actual.get(block.colorId) ?? 0) + block.count));
@@ -584,6 +655,49 @@ function scrambleOrder(order: SupplyBlock[], difficulty: Difficulty, random: () 
 function deal(order: SupplyBlock[], count: number): SupplyBlock[][] {
   const columns = Array.from({ length: Math.max(3, Math.min(5, count)) }, () => [] as SupplyBlock[]);
   order.forEach((block, index) => columns[index % columns.length].push(block));
+  return columns;
+}
+
+/**
+ * Deals crates into columns with organic varied heights (Colony Flow style), so each column holds a
+ * different number of crates and the tray naturally narrows down from 4/5 -> 3 -> 2 -> 1 at the end.
+ */
+function dealVaried(order: SupplyBlock[], count: number, random: () => number): SupplyBlock[][] {
+  const width = Math.max(3, Math.min(5, count));
+  if (order.length <= width * 2) return deal(order, width);
+  const columns = Array.from({ length: width }, () => [] as SupplyBlock[]);
+  // Asymmetric height profile (e.g. shorter outer columns, taller varied inner columns) rotated by seed.
+  const baseWeights =
+    width === 5 ? [0.72, 1.08, 1.32, 1.12, 0.76] : width === 4 ? [0.74, 1.22, 1.26, 0.78] : [0.8, 1.3, 0.9];
+  const shift = Math.floor(random() * width);
+  const weights = baseWeights.map((_, idx) => baseWeights[(idx + shift) % width]);
+  const weightSum = weights.reduce((a, b) => a + b, 0);
+  const caps = weights.map((w) => Math.max(2, Math.round((order.length * w) / weightSum)));
+  let diff = order.length - caps.reduce((a, b) => a + b, 0);
+  let cursor = 0;
+  while (diff !== 0) {
+    const idx = cursor % width;
+    if (diff > 0) {
+      caps[idx] += 1;
+      diff -= 1;
+    } else if (caps[idx] > 2) {
+      caps[idx] -= 1;
+      diff += 1;
+    }
+    cursor += 1;
+  }
+  // Fill row-by-row across columns that still have capacity so solve order stays front-loaded while heights vary.
+  let colCursor = 0;
+  for (const block of order) {
+    for (let guard = 0; guard < width; guard += 1) {
+      const c = (colCursor + guard) % width;
+      if (columns[c].length < caps[c]) {
+        columns[c].push(block);
+        colCursor = (c + 1) % width;
+        break;
+      }
+    }
+  }
   return columns;
 }
 
@@ -646,30 +760,20 @@ function repackColumns(columns: SupplyBlock[][]): SupplyBlock[][] {
   return [...nonEmpty, ...Array.from({ length: emptyCount }, () => [] as SupplyBlock[])];
 }
 
-function stageQueueTail(columns: SupplyBlock[][], enabled: boolean): SupplyBlock[][] {
-  const packed = repackColumns(columns);
-  if (!enabled) return packed;
-  const width = packed.length;
-  const count = packed.reduce((sum, column) => sum + column.length, 0);
-  if (count > width * 2) return packed;
-  const rows = Math.ceil(count / width);
-  if (packed.every((column) => column.length <= rows && column.length >= Math.floor(count / width))) return packed;
-  // Keep the existing front choices first, then promote the remaining reserves in row order.
-  const next = packed.map(() => [] as SupplyBlock[]);
-  let target = 0;
-  const depth = Math.max(...packed.map((column) => column.length));
-  for (let row = 0; row < depth; row += 1) {
-    for (const column of packed) {
-      if (column[row]) next[target++ % width].push(column[row]);
-    }
-  }
-  return next;
+function stageQueueTail(columns: SupplyBlock[][], _enabled: boolean): SupplyBlock[][] {
+  // Let columns drain naturally and narrow down (4 -> 3 -> 2 -> 1) without forcibly re-spreading the tail.
+  return repackColumns(columns);
 }
 
-/** Prevents soft-locks when only locked top-row crates remain across non-empty columns. */
+/** Prevents soft-locks when only legacy passive locked top-row crates remain across non-empty columns. */
 function ensurePlayableLocks(columns: SupplyBlock[][]): SupplyBlock[][] {
   const nonEmpty = columns.filter((col) => col.length > 0);
-  if (nonEmpty.length === 0 || nonEmpty.some((col) => !col[0].isLocked && !col[0].pollenCache)) return columns;
+  if (
+    nonEmpty.length === 0 ||
+    nonEmpty.some((col) => !col[0].isLocked && !col[0].pollenCache && !col[0].lockKeyId)
+  ) {
+    return columns;
+  }
   return columns.map((col) => (col[0]?.isLocked ? [{ ...col[0], isLocked: false }, ...col.slice(1)] : col));
 }
 
@@ -714,19 +818,28 @@ function takeTopChoice(
   occupiedSlots: number,
   taper = false,
   awaitingPollen = false,
+  lockedKeys: Set<string> = new Set(),
 ): { columns: SupplyBlock[][]; taken: SupplyBlock[] } | null {
   const block = columns[columnIndex]?.[0];
-  if (!block || block.isLocked || (block.pollenCache && awaitingPollen)) return null;
+  if (
+    !block ||
+    block.isLocked ||
+    (block.pollenCache && awaitingPollen) ||
+    isBlockKeyLocked(block, lockedKeys)
+  ) {
+    return null;
+  }
   const partners = block.linkId
     ? columns.flat().filter((item) => item.linkId === block.linkId && item.id !== block.id)
     : [];
   const taken = [block, ...partners];
+  if (taken.some((item) => isBlockKeyLocked(item, lockedKeys))) return null;
   if (occupiedSlots + taken.length > slotLimit) return null;
   const drop = new Set(taken.map((item) => item.id));
   const popped = columns.map((col) => {
     const top = col[0];
     if (!col.some((item) => drop.has(item.id)) && !top?.isLocked) return col;
-    // A dispatch releases only locks that were already exposed in other columns.
+    // A dispatch releases only legacy passive locks that were already exposed in other columns.
     const unlocked = top?.isLocked && !drop.has(top.id) ? [{ ...top, isLocked: false }, ...col.slice(1)] : col;
     return unlocked.filter((item) => !drop.has(item.id));
   });
@@ -745,22 +858,24 @@ export function solveQueue(level: Level, columns: SupplyBlock[][], nodeBudget = 
     if (boardCleared(board)) return true;
     if (slots.length >= SLOT_COUNT || nodes > nodeBudget) return false;
     nodes += 1;
+    const lockedKeys = remainingKeys(board);
     const colKey = currentCols
       .map((col) => col.map((b) => (b.isLocked ? `${b.id}!` : b.id)).join('.'))
       .join('/');
-    const key = `${colKey}|${slots.map((slot) => `${slot.colorId}:${slot.remaining}`).sort().join(',')}`;
+    const keyTag = lockedKeys.size > 0 ? `|k:${[...lockedKeys].sort().join(',')}` : '';
+    const key = `${colKey}|${slots.map((slot) => `${slot.colorId}:${slot.remaining}`).sort().join(',')}${keyTag}`;
     if (failed.has(key)) return false;
     const reachable = reachableColors(board);
     const awaitingPollen = Boolean(level.campaignLayout?.pollination?.cache) && remainingPollen(board) > 0;
     const options = currentCols
       .map((_, index) => index)
-      .filter((index) => takeTopChoice(currentCols, index, SLOT_COUNT, slots.length, taper, awaitingPollen) !== null)
+      .filter((index) => takeTopChoice(currentCols, index, SLOT_COUNT, slots.length, taper, awaitingPollen, lockedKeys) !== null)
       .sort(
         (a, b) =>
           Number(reachable.has(currentCols[b][0].colorId)) - Number(reachable.has(currentCols[a][0].colorId)),
       );
     for (const index of options) {
-      const move = takeTopChoice(currentCols, index, SLOT_COUNT, slots.length, taper, awaitingPollen);
+      const move = takeTopChoice(currentCols, index, SLOT_COUNT, slots.length, taper, awaitingPollen, lockedKeys);
       if (!move) continue;
       picks.push(index);
       const added = move.taken.map((item) => ({ colorId: item.colorId, remaining: item.count }));
@@ -792,9 +907,10 @@ export function simulateCasualPlayer(
     if (boardCleared(board)) return true;
     if (slots.length >= SLOT_COUNT) return false;
     const awaitingPollen = Boolean(level.campaignLayout?.pollination?.cache) && remainingPollen(board) > 0;
+    const lockedKeys = remainingKeys(board);
     const options = currentCols
       .map((_, index) => index)
-      .filter((index) => takeTopChoice(currentCols, index, SLOT_COUNT, slots.length, taper, awaitingPollen) !== null);
+      .filter((index) => takeTopChoice(currentCols, index, SLOT_COUNT, slots.length, taper, awaitingPollen, lockedKeys) !== null);
     if (options.length === 0) return false;
     const reachable = reachableColors(board);
     // Visible white-ring choices (for hitched pairs, a careful player prefers pairs where at least one box can start working).
@@ -814,7 +930,7 @@ export function simulateCasualPlayer(
     const carefulPool = good.length > 0 ? good : safeMystery.length > 0 ? safeMystery : options;
     const pool = random() < carefulness ? carefulPool : options;
     const index = pool[Math.floor(random() * pool.length)];
-    const move = takeTopChoice(currentCols, index, SLOT_COUNT, slots.length, taper, awaitingPollen);
+    const move = takeTopChoice(currentCols, index, SLOT_COUNT, slots.length, taper, awaitingPollen, lockedKeys);
     if (!move) return false;
     currentCols = move.columns;
     const added = move.taken.map((item) => ({ colorId: item.colorId, remaining: item.count }));
@@ -919,6 +1035,51 @@ function addHitchTriple(level: Level, columns: SupplyBlock[][], random: () => nu
   return null;
 }
 
+function addColorKeyLocks(
+  level: Level,
+  columns: SupplyBlock[][],
+  keys: BoardKeySpec[],
+  random: () => number,
+): SupplyBlock[][] | null {
+  if (keys.length === 0) return columns;
+  let current = columns.map((col) => col.map((block) => ({ ...block })));
+  const usedCols = new Set<number>();
+
+  for (const key of keys) {
+    // Prefer visible rows 1..2 in distinct columns so the bright colored padlocks read clearly in the tray.
+    const slots: Array<{ c: number; r: number; score: number }> = [];
+    for (let c = 0; c < current.length; c += 1) {
+      const col = current[c];
+      for (let r = 1; r < col.length; r += 1) {
+        const block = col[r];
+        if (!block || block.linkId || block.isLocked || block.lockKeyId || block.pollenCache || block.isMystery) continue;
+        const visBonus = r <= 2 ? 0 : r === 3 ? 2 : 5;
+        const colPenalty = usedCols.has(c) ? 3 : 0;
+        slots.push({ c, r, score: visBonus + colPenalty + random() });
+      }
+    }
+    slots.sort((a, b) => a.score - b.score);
+
+    let placed = false;
+    for (const pick of slots.slice(0, 18)) {
+      const candidate = current.map((col, c) =>
+        col.map((block, r) =>
+          c === pick.c && r === pick.r ? { ...block, lockKeyId: key.id, lockHex: key.hex } : block,
+        ),
+      );
+      if (solveQueue(level, candidate, 4000)) {
+        current = candidate;
+        usedCols.add(pick.c);
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) return null;
+  }
+
+  return current;
+}
+
 function addPollenCache(level: Level, columns: SupplyBlock[][], region: Point[]): SupplyBlock[][] | null {
   const colors = new Set(region.map(({ x, y }) => level.board[y][x]));
   const eligible = columns.flatMap((column) => column.slice(1).reverse())
@@ -939,14 +1100,16 @@ function buildQueueCandidate(level: Level, solveOrder: SupplyBlock[], variant: n
   const seed = difficulty.seed ^ Math.imul(variant, 0x7f4a7c15);
   const random = seededRandom(seed);
   let columns: SupplyBlock[][] | null = null;
+  const dealQueue = (order: SupplyBlock[]) =>
+    level.campaignLayout ? dealVaried(order, difficulty.columns, random) : deal(order, difficulty.columns);
   for (let attempt = 0; attempt < 40 && !columns; attempt += 1) {
-    const candidate = deal(attempt === 0 ? solveOrder : scrambleOrder(solveOrder, difficulty, random), difficulty.columns);
+    const candidate = dealQueue(attempt === 0 ? solveOrder : scrambleOrder(solveOrder, difficulty, random));
     if ((difficulty.scrambleRate > 0 || difficulty.traps > 0 || variant > 0) && attempt === 0) continue;
     if (solveQueue(level, candidate)) columns = candidate;
   }
-  if (!columns && solveQueue(level, deal(solveOrder, difficulty.columns))) columns = deal(solveOrder, difficulty.columns);
+  if (!columns && solveQueue(level, dealQueue(solveOrder))) columns = dealQueue(solveOrder);
   if (!columns) {
-    columns = deal(emitBlocks(level, { ...difficulty, layerSpan: 1, minBlock: 6 }), difficulty.columns);
+    columns = dealQueue(emitBlocks(level, { ...difficulty, layerSpan: 1, minBlock: 6 }));
     if (level.campaignLayout && !solveQueue(level, columns, 20000)) return null;
   }
   columns = repackColumns(columns);
@@ -966,6 +1129,12 @@ function buildQueueCandidate(level: Level, solveOrder: SupplyBlock[], variant: n
     columns = addLockedCrates(level, columns, difficulty.lockedCount, lockRandom);
   }
 
+  const boardKeys = level.campaignLayout?.keys;
+  if (boardKeys && boardKeys.length > 0) {
+    columns = addColorKeyLocks(level, columns, boardKeys, seededRandom(seed ^ 0x3c6ef372));
+    if (!columns) return null;
+  }
+
   const objective = level.campaignLayout?.pollination;
   if (objective?.cache) {
     columns = addPollenCache(level, columns, objective.region);
@@ -977,7 +1146,13 @@ function buildQueueCandidate(level: Level, solveOrder: SupplyBlock[], variant: n
     column.map((block, row) => ({
       ...block,
       // Hitched and padlocked boxes stay distinct from "?" mystery cubes. Mystery cubes stay hidden until tapped!
-      isMystery: row > 0 && !block.linkId && !block.isLocked && !block.pollenCache && mysteryRandom() < difficulty.mysteryRate,
+      isMystery:
+        row > 0 &&
+        !block.linkId &&
+        !block.isLocked &&
+        !block.lockKeyId &&
+        !block.pollenCache &&
+        mysteryRandom() < difficulty.mysteryRate,
     })),
   );
 }
@@ -996,7 +1171,15 @@ export function findVerifiedCampaignQueue(level: Level, attempts = 12): { column
 export function buildReversePeelQueue(level: Level): SupplyBlock[][] {
   const cached = queueCache.get(level);
   if (cached) return cached;
-  const columns = buildQueueCandidate(level, emitBlocks(level, level.difficulty), level.campaignLayout?.queueVariant ?? 0);
+  const solveOrder = emitBlocks(level, level.difficulty);
+  const preferred = level.campaignLayout?.queueVariant ?? 0;
+  let columns = buildQueueCandidate(level, solveOrder, preferred);
+  if (!columns && level.campaignLayout) {
+    for (let variant = 0; variant < 12 && !columns; variant += 1) {
+      if (variant === preferred) continue;
+      columns = buildQueueCandidate(level, solveOrder, variant);
+    }
+  }
   if (!columns) throw new Error(`Could not generate a playable supply queue for ${level.key}.`);
   queueCache.set(level, columns);
   return columns;
@@ -1007,7 +1190,9 @@ export function hasHiddenBoxes(level: Level): boolean {
 }
 
 export function hasLockedCrates(level: Level): boolean {
-  return buildReversePeelQueue(level).some((column) => column.some((block) => Boolean(block.isLocked)));
+  return buildReversePeelQueue(level).some((column) =>
+    column.some((block) => Boolean(block.isLocked || block.lockKeyId)),
+  );
 }
 
 export function hasHiddenBoardTiles(level: Level): boolean {
@@ -1103,7 +1288,16 @@ function placeIntoHoldingSlots(
 function selectBlock(state: GameState, column: number): GameState {
   const layout = activeLevel(state).campaignLayout;
   const awaitingPollen = Boolean(layout?.pollination?.cache) && remainingPollen(state.board) > 0;
-  const move = takeTopChoice(state.columns, column, state.slotCapacity, state.slots.length, Boolean(layout), awaitingPollen);
+  const lockedKeys = remainingKeys(state.board);
+  const move = takeTopChoice(
+    state.columns,
+    column,
+    state.slotCapacity,
+    state.slots.length,
+    Boolean(layout),
+    awaitingPollen,
+    lockedKeys,
+  );
   if (!move) return state;
   const undoStack = [...state.undoStack, snapshot(state)].slice(-12);
   const keepLink = move.taken.length > 1;
@@ -1111,6 +1305,8 @@ function selectBlock(state: GameState, column: number): GameState {
     ...item,
     isMystery: false,
     isLocked: false,
+    lockKeyId: undefined,
+    lockHex: undefined,
     linkId: keepLink ? item.linkId : undefined,
     remainingCount: item.count,
     status: 'SPAWNING' as const,
@@ -1579,12 +1775,24 @@ export function isJam(state: GameState): boolean {
   if (state.collectors.length > 0) return false;
   if (state.slots.length < state.slotCapacity) {
     const layout = activeLevel(state).campaignLayout;
-    if (!layout || (state.slots.length === 0 && !state.columns.some((column) => column[0]?.pollenCache))) return false;
+    const lockedKeys = remainingKeys(state.board);
+    if (
+      !layout ||
+      (state.slots.length === 0 &&
+        !state.columns.some((column) => column[0]?.pollenCache || isBlockKeyLocked(column[0], lockedKeys)))
+    ) {
+      return false;
+    }
     const awaitingPollen = Boolean(layout.pollination?.cache) && remainingPollen(state.board) > 0;
     const canDispatch = state.columns.some((column) => {
       const top = column[0];
-      return top && !top.isLocked && !(top.pollenCache && awaitingPollen) &&
-        state.slots.length + supplyBundleSize(state.columns, top) <= state.slotCapacity;
+      return (
+        top &&
+        !top.isLocked &&
+        !(top.pollenCache && awaitingPollen) &&
+        !isBlockKeyLocked(top, lockedKeys) &&
+        state.slots.length + supplyBundleSize(state.columns, top) <= state.slotCapacity
+      );
     });
     if (canDispatch) return false;
   }

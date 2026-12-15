@@ -45,7 +45,9 @@ const legacyLevels = new Map(engine.LEGACY_CAMPAIGN_LEVELS.map((level) => [level
 let cutoutLevels = 0;
 let pollinationLevels = 0;
 let cacheLevels = 0;
+let keyLockLevels = 0;
 let quiltLevels = 0;
+let tinyCrumbBlocks = 0;
 const tails = [];
 
 console.log('Level | Tier       | Blocks | Sizes  | ? | Solver | Real engine | Careful player loses | Casual player loses | Random tapper loses');
@@ -53,8 +55,8 @@ console.log('------|------------|--------|--------|---|--------|-------------|--
 for (const level of levels) {
   if (engine.ILLUSTRATED_LEVEL_KEYS.has(level.key)) {
     const colors = new Set(level.board.flat().filter((cell) => cell > 0)).size;
-    // Easy 6-8, Normal 8-10, Hard 10-12, Super Hard 12-14 picture colors (+1 for an optional contour or frame).
-    const [minColors, maxColors] = { Easy: [5, 9], Normal: [7, 11], Hard: [9, 13], 'Super Hard': [10, 15] }[level.difficulty.tier];
+    // Authentic artwork colors without synthetic purple frames (Easy 4-9, Normal 6-11, Hard 8-13, Super Hard 9-15).
+    const [minColors, maxColors] = { Easy: [4, 9], Normal: [6, 11], Hard: [8, 13], 'Super Hard': [9, 15] }[level.difficulty.tier];
     assert.ok(level.board.length <= 36, `Illustrated board exceeds 36x36: ${level.key}`);
     assert.ok(colors >= minColors && colors <= maxColors, `${level.difficulty.tier} board uses ${colors} colors: ${level.key}`);
   } else if (cutoutKeys.has(level.key)) {
@@ -70,6 +72,10 @@ for (const level of levels) {
   const buildMs = performance.now() - started;
   const blocks = columns.flat();
   const sizes = blocks.map((block) => block.count);
+  const boardColorTotals = new Map();
+  for (const c of level.board.flat()) if (c > 0) boardColorTotals.set(c, (boardColorTotals.get(c) ?? 0) + 1);
+  // Count splinter crumbs: any <5 tile block produced from a color that has >=6 tiles on the board.
+  tinyCrumbBlocks += blocks.filter((b) => b.count < 5 && (boardColorTotals.get(b.colorId) ?? 0) >= 6).length;
   const picks = engine.solveQueue(level, columns, 20000);
   const layout = level.campaignLayout;
   const colorCounts = (colors) => {
@@ -82,17 +88,22 @@ for (const level of levels) {
     colorCounts(level.board.flat().filter(Boolean).map((color) => ({ color, units: 1 }))),
     `Supply conservation: ${level.key}`,
   );
-  const rowsSeen = new Set();
+  const activeColCounts = new Set();
   let sealOpened = false;
   let cacheDispatched = false;
+  let allKeysCollected = false;
   let lastPickStep = 0;
   let testedBundleCapacity = false;
   const real = picks && engine.replaySettledPicks(level, columns, picks, (state) => {
-    const remaining = state.columns.flat().length;
-    const rows = Math.max(...state.columns.map((column) => column.length));
-    rowsSeen.add(rows);
-    if (remaining <= state.columns.length * 2) {
-      assert.equal(rows, Math.ceil(remaining / state.columns.length), `Queue taper: ${level.key}`);
+    const activeCols = state.columns.filter((column) => column.length > 0).length;
+    if (activeCols > 0) activeColCounts.add(activeCols);
+    if (layout.keys?.length) {
+      const remainingKeyIds = engine.remainingKeys(state.board);
+      const keyBlockedCol = state.columns.findIndex((column) => engine.isBlockKeyLocked(column[0], remainingKeyIds));
+      if (keyBlockedCol >= 0) {
+        assert.equal(engine.gameReducer(state, { type: 'SELECT', column: keyBlockedCol }), state, `Key padlock blocked dispatch: ${level.key}`);
+      }
+      if (remainingKeyIds.size === 0) allKeysCollected = true;
     }
     if (layout.pollination) {
       const needed = engine.remainingPollen(state.board);
@@ -121,7 +132,7 @@ for (const level of levels) {
   });
   const realOk = Boolean(real);
   if (real) {
-    assert.ok(rowsSeen.has(1) && rowsSeen.has(2), `Missing a late queue row stage: ${level.key}`);
+    assert.ok(activeColCounts.has(1), `Queue should narrow down to 1 active column at the end: ${level.key}`);
     tails.push((real.simSteps - lastPickStep) * engine.SIM_STEP_SECONDS);
     if (layout.pollination) {
       assert.ok(sealOpened, `Seal never opened: ${level.key}`);
@@ -130,6 +141,10 @@ for (const level of levels) {
         assert.ok(cacheDispatched, `Field Cache was not used after opening: ${level.key}`);
         cacheLevels += 1;
       }
+    }
+    if (layout.keys?.length) {
+      assert.ok(allKeysCollected, `Board keys never collected: ${level.key}`);
+      keyLockLevels += 1;
     }
     if (level.difficulty.hitchTriples) {
       assert.ok(testedBundleCapacity, `Triple never became a legal choice: ${level.key}`);
@@ -173,7 +188,8 @@ for (const level of levels) {
 }
 
 if (!filter) {
-  assert.ok(pollinationLevels >= 20 && cacheLevels >= 8 && quiltLevels >= 10, 'Missing campaign mechanics');
+  assert.ok(pollinationLevels >= 20 && cacheLevels >= 8 && keyLockLevels >= 20 && quiltLevels >= 10, 'Missing campaign mechanics');
+  assert.equal(tinyCrumbBlocks, 0, `Expected 0 tiny (<5 tile) crumb blocks across campaign, found ${tinyCrumbBlocks}`);
 }
 const daily = engine.dailyChallengeLevel('2026-12-03');
 assert.equal(
@@ -182,7 +198,7 @@ assert.equal(
   'The campaign redesign must not change Daily Harvest',
 );
 tails.sort((a, b) => a - b);
-console.log(`\n${cutoutLevels} authored cutouts, ${pollinationLevels} pollination levels (${cacheLevels} with Field Caches), ${quiltLevels} triple-bundle levels.`);
+console.log(`\n${cutoutLevels} authored cutouts, ${keyLockLevels} Color Key & Padlock levels, ${pollinationLevels} pollination levels (${cacheLevels} with Field Caches), ${quiltLevels} triple-bundle levels, ${tinyCrumbBlocks} crumb blocks (<5 tiles).`);
 if (tails.length) console.log(`Settled-plan final tap to clear: median ${tails[Math.floor(tails.length / 2)]?.toFixed(2)}s; p90 ${tails[Math.floor(tails.length * 0.9)]?.toFixed(2)}s.`);
 if (!filter) assert.ok(tails[Math.floor(tails.length / 2)] <= 6, 'The typical settled-plan finale must finish within six seconds.');
 

@@ -12,34 +12,44 @@ const REDUCED_MOTION_MS = 400;
 const TAP_GUARD_MS = 500;
 const EXIT_MS = 260;
 
-// Raccoon icons start around the edges and converge on the highlighted county while the map zooms.
-const FLOCK: ReadonlyArray<{ x: number; y: number; delay: number; size: number }> = [
-  { x: -120, y: -60, delay: 1.25, size: 24 },
-  { x: 130, y: -80, delay: 1.35, size: 20 },
-  { x: -140, y: 40, delay: 1.45, size: 22 },
-  { x: 150, y: 30, delay: 1.4, size: 26 },
-  { x: -90, y: 110, delay: 1.6, size: 19 },
-  { x: 110, y: 120, delay: 1.7, size: 21 },
-  { x: 10, y: -130, delay: 1.55, size: 18 },
-  { x: -30, y: 140, delay: 1.8, size: 20 },
-  { x: 160, y: -10, delay: 1.9, size: 18 },
+// Full-body raccoons start around the edges of the map and crawl straight into the highlighted county while it zooms.
+const CREW: ReadonlyArray<{
+  fx: number;
+  fy: number;
+  tx: number;
+  ty: number;
+  delay: number;
+  duration: number;
+  size: number;
+  strideDelay: number;
+}> = [
+  { fx: -235, fy: -72, tx: -12, ty: -8, delay: 0.95, duration: 2.65, size: 38, strideDelay: 0 },
+  { fx: 240, fy: -88, tx: 14, ty: -10, delay: 1.1, duration: 2.75, size: 35, strideDelay: -0.14 },
+  { fx: -245, fy: 46, tx: -16, ty: 10, delay: 1.25, duration: 2.7, size: 40, strideDelay: -0.22 },
+  { fx: 245, fy: 38, tx: 16, ty: 6, delay: 1.2, duration: 2.6, size: 42, strideDelay: -0.08 },
+  { fx: -145, fy: 155, tx: -6, ty: 14, delay: 1.4, duration: 2.55, size: 36, strideDelay: -0.3 },
+  { fx: 155, fy: 158, tx: 10, ty: 14, delay: 1.5, duration: 2.6, size: 38, strideDelay: -0.18 },
+  { fx: 18, fy: -158, tx: 2, ty: -14, delay: 1.35, duration: 2.5, size: 34, strideDelay: -0.26 },
+  { fx: -34, fy: 162, tx: -4, ty: 12, delay: 1.65, duration: 2.55, size: 36, strideDelay: -0.1 },
 ];
 
-function RoadTripRaccoon({ size }: { size: number }) {
+const RACCOON_WALK_SPRITE = `${(typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/'}sprites/raccoon-walk.png`;
+
+function CrawlingRaccoon({ size, strideDelay }: { size: number; strideDelay: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M5.5 9.5 L4.8 3.6 L10.2 6.4 Z" fill="#6f6a64" stroke="#2c221b" strokeWidth="1.2" strokeLinejoin="round" />
-      <path d="M18.5 9.5 L19.2 3.6 L13.8 6.4 Z" fill="#6f6a64" stroke="#2c221b" strokeWidth="1.2" strokeLinejoin="round" />
-      <ellipse cx="12" cy="13.2" rx="8.4" ry="7.2" fill="#9c968e" stroke="#2c221b" strokeWidth="1.3" />
-      <path d="M5.2 14.8 Q12 20.4 18.8 14.8 Q15.5 12.6 12 13.1 Q8.5 12.6 5.2 14.8 Z" fill="#f7f2ea" />
-      <ellipse cx="8.5" cy="12.2" rx="3.2" ry="2.3" transform="rotate(-14 8.5 12.2)" fill="#2d2520" />
-      <ellipse cx="15.5" cy="12.2" rx="3.2" ry="2.3" transform="rotate(14 15.5 12.2)" fill="#2d2520" />
-      <circle cx="8.9" cy="12.1" r="1.2" fill="#ffffff" />
-      <circle cx="15.1" cy="12.1" r="1.2" fill="#ffffff" />
-      <circle cx="9.1" cy="12.2" r="0.65" fill="#17110d" />
-      <circle cx="14.9" cy="12.2" r="0.65" fill="#17110d" />
-      <ellipse cx="12" cy="14.9" rx="1.5" ry="1.05" fill="#1d1510" />
-    </svg>
+    <span
+      className="county-intro-raccoon-body"
+      style={{ width: size, height: size }}
+      aria-hidden="true"
+    >
+      <img
+        src={RACCOON_WALK_SPRITE}
+        alt=""
+        className="county-intro-raccoon-strip"
+        style={{ animationDelay: `${strideDelay}s` }}
+        draggable={false}
+      />
+    </span>
   );
 }
 
@@ -203,21 +213,30 @@ export function CountyIntro({
           </div>
           {!reducedMotion && (
             <div className="county-intro-flock" aria-hidden="true">
-              {FLOCK.map((raccoon, index) => (
-                <span
-                  key={index}
-                  className="county-intro-bee"
-                  style={
-                    {
-                      '--fx': `${raccoon.x * 1.7}px`,
-                      '--fy': `${raccoon.y}px`,
-                      '--delay': `${raccoon.delay}s`,
-                    } as CSSProperties
-                  }
-                >
-                  <RoadTripRaccoon size={raccoon.size} />
-                </span>
-              ))}
+              {CREW.map((raccoon, index) => {
+                const headingDeg =
+                  Math.atan2(raccoon.ty - raccoon.fy, raccoon.tx - raccoon.fx) * (180 / Math.PI) + 90;
+                return (
+                  <span
+                    key={index}
+                    className="county-intro-bee county-intro-raccoon"
+                    style={
+                      {
+                        '--fx': `${raccoon.fx}px`,
+                        '--fy': `${raccoon.fy}px`,
+                        '--tx': `${raccoon.tx}px`,
+                        '--ty': `${raccoon.ty}px`,
+                        '--angle': `${headingDeg.toFixed(1)}deg`,
+                        '--delay': `${raccoon.delay}s`,
+                        '--dur': `${raccoon.duration}s`,
+                        '--size': `${raccoon.size}px`,
+                      } as CSSProperties
+                    }
+                  >
+                    <CrawlingRaccoon size={raccoon.size} strideDelay={raccoon.strideDelay} />
+                  </span>
+                );
+              })}
             </div>
           )}
         </div>

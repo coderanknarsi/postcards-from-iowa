@@ -17,6 +17,7 @@ import {
   MapPin,
   RefreshCw,
   ScrollText,
+  Share2,
   ShieldCheck,
   Sparkles,
   Star,
@@ -31,9 +32,11 @@ import {
   SELF_FUNDED_PRIZES,
   type LeaderboardSnapshot,
   type PrizeAward,
+  type PrizePayoutMethod,
   type SponsorPrize,
   type WinnersWallEntry,
 } from './leaderboard';
+import { buildPrizeWinShareText, shareContent, shareLinkWithInvite } from './share';
 import { OffersModal } from './OffersModal';
 import { NeighborInviteCard } from './NeighborInviteCard';
 import { PopCan } from './PopCan';
@@ -334,12 +337,24 @@ export function OfficialRulesModal({
               (5) earliest server timestamp reaching the tied score.
             </p>
             <p>
-              <b>Verification &amp; 14-Day Claim Window:</b> Within 48–72 hours after each period closes, top
-              finishers&apos; puzzle logs undergo automated replay verification. Automated scripts, tampered clients, or
-              unverifiable clears are disqualified. Verified winners receive an in-app claim notice and have{' '}
-              <b>14 days</b> to confirm an Iowa mailing address and age/residency eligibility, after which unclaimed
-              prizes pass to the next eligible runner-up. Cumulative annual prizes of $600+ require standard IRS Form
-              W-9 / 1099 reporting.
+              <b>Verification, Winner Contact &amp; 14-Day Claim Window:</b> Prize Board (Iowa 18+) entrants provide a
+              private contact email used exclusively to notify winners and coordinate prize delivery—it is never shown
+              publicly or sold. Within 48–72 hours after each period closes, top finishers&apos; puzzle logs undergo
+              automated replay verification. Automated scripts, tampered clients, or unverifiable clears are
+              disqualified. Verified winners are notified both in-app and via their private contact email and have{' '}
+              <b>14 days</b> to submit their claim, verify an Iowa mailing address &amp; 18+ residency, and select
+              payout (Venmo, PayPal, Zelle, mailed check, or physical prize shipment), after which unclaimed prizes pass
+              to the next eligible runner-up. Cumulative annual prizes of $600+ require standard IRS Form W-9 / 1099
+              reporting.
+            </p>
+            <p>
+              <b>Mandatory Publicity Release &amp; Social Celebration:</b> Except where prohibited by law, claiming and
+              accepting a Weekly, Monthly, or Yearly prize constitutes permission for {APP_NAME} to announce and
+              celebrate the winner on its social media channels (Facebook, Instagram, TikTok), website, and the in-app
+              Winners Wall using the winner&apos;s neighbor handle (or first name &amp; last initial), Iowa town or
+              county, prize won, and any optional social tag handle or winner photo provided. Street addresses, emails,
+              and payout details are strictly private and never published. Winners who use social media are also
+              encouraged to share their win and tag {APP_NAME} when their prize arrives.
             </p>
             <p className="rules-disclaimer">
               <b>Organizer &amp; Platform Disclaimer:</b> Monthly and End-of-Year giveaways are administered and
@@ -375,10 +390,31 @@ function JoinLeaderboardModal({
   const [county, setCounty] = useState(() => existing?.homeCounty ?? 'Polk County');
   const [age13, setAge13] = useState<boolean>(() => existing?.age13Confirmed ?? true);
   const [iowa18, setIowa18] = useState<boolean>(() => existing?.prizeEligibleIowa18 ?? false);
+  const [contactEmail, setContactEmail] = useState('');
+  const [socialHandle, setSocialHandle] = useState('');
+  const [publicityConsent, setPublicityConsent] = useState<boolean>(() => Boolean(existing?.prizeEligibleIowa18));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!existing) return;
+    let cancelled = false;
+    void leaderboardService()
+      .getMyPrivateContact?.(progress)
+      .then((saved) => {
+        if (cancelled || !saved) return;
+        if (saved.contactEmail) setContactEmail(saved.contactEmail);
+        if (saved.socialHandle) setSocialHandle(saved.socialHandle);
+        if (saved.publicityConsent) setPublicityConsent(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [existing, progress]);
+
   const inIowa = county !== 'Outside Iowa';
+  const wantsPrizeBoard = inIowa && iowa18;
   const validation = validateHandle(handle);
 
   const submit = async () => {
@@ -391,6 +427,17 @@ function JoinLeaderboardModal({
       setError(validation.reason);
       return;
     }
+    if (wantsPrizeBoard) {
+      const cleanEmail = contactEmail.trim();
+      if (!cleanEmail || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleanEmail)) {
+        setError('Please enter a valid private email so we can contact you if you win a prize.');
+        return;
+      }
+      if (!publicityConsent) {
+        setError('Please agree to the winner social announcement & Official Prize Rules to enter the Prize Board.');
+        return;
+      }
+    }
     setBusy(true);
     try {
       const saved = await leaderboardService().joinOrUpdateProfile(
@@ -398,7 +445,10 @@ function JoinLeaderboardModal({
           handle: validation.handle,
           homeCounty: county,
           age13Confirmed: age13,
-          prizeEligibleIowa18: inIowa && iowa18,
+          prizeEligibleIowa18: wantsPrizeBoard,
+          contactEmail: wantsPrizeBoard ? contactEmail.trim() : undefined,
+          publicityConsent: wantsPrizeBoard ? publicityConsent : false,
+          socialHandle: wantsPrizeBoard ? socialHandle.trim() : undefined,
         },
         progress,
       );
@@ -486,13 +536,64 @@ function JoinLeaderboardModal({
           <input
             type="checkbox"
             disabled={!inIowa}
-            checked={inIowa && iowa18}
-            onChange={(e) => setIowa18(e.target.checked)}
+            checked={wantsPrizeBoard}
+            onChange={(e) => {
+              setIowa18(e.target.checked);
+              setError(null);
+            }}
           />
           <span>
             I am <b>18+ and live in Iowa</b> — include me on the {ENABLE_SPONSORS ? 'Sponsored ' : ''}Prize Board.
           </span>
         </label>
+
+        {wantsPrizeBoard && (
+          <div className="join-prize-contact-box">
+            <label className="join-field">
+              <span>Winner Contact Email (Private — Required for Prizes)</span>
+              <input
+                type="email"
+                maxLength={160}
+                value={contactEmail}
+                onChange={(e) => {
+                  setContactEmail(e.target.value);
+                  setError(null);
+                }}
+                placeholder="you@example.com"
+              />
+              <small className="join-hint">
+                Used only to contact you if you win a Weekly, Monthly, or Yearly prize. Never shown publicly.
+              </small>
+            </label>
+
+            <label className="join-field">
+              <span>Social Handle to Tag if You Win (Optional)</span>
+              <input
+                type="text"
+                maxLength={80}
+                value={socialHandle}
+                onChange={(e) => setSocialHandle(e.target.value)}
+                placeholder="@yourhandle (Facebook / Instagram / TikTok)"
+              />
+            </label>
+
+            <label className="join-check">
+              <input
+                type="checkbox"
+                checked={publicityConsent}
+                onChange={(e) => {
+                  setPublicityConsent(e.target.checked);
+                  setError(null);
+                }}
+              />
+              <span>
+                <b>Required for Prizes:</b> If I win, I agree {APP_NAME} may announce &amp; celebrate my win on social
+                media and the Winners Wall (handle/first name, Iowa county, &amp; prize — email/address stay private),
+                and I agree to the Official Prize Rules.
+              </span>
+            </label>
+          </div>
+        )}
 
         {error && <p className="join-error">{error}</p>}
 
@@ -511,32 +612,79 @@ function JoinLeaderboardModal({
 
 /* ---------- Winner Prize Claim Modal ---------- */
 
-function PrizeClaimModal({
+const CASH_PAYOUT_OPTIONS: ReadonlyArray<{ id: PrizePayoutMethod; label: string; placeholder: string }> = [
+  { id: 'venmo', label: 'Venmo', placeholder: '@your-venmo-handle' },
+  { id: 'paypal', label: 'PayPal', placeholder: 'your-paypal@example.com' },
+  { id: 'zelle', label: 'Zelle', placeholder: 'Zelle email or phone' },
+  { id: 'check', label: 'Mailed Check', placeholder: '' },
+];
+
+export function PrizeClaimModal({
   award,
+  progress,
   onClaimed,
   onOpenRules,
   onClose,
 }: {
   award: PrizeAward;
+  progress?: Progress;
   onClaimed: (updated: PrizeAward) => void;
-  onOpenRules: () => void;
+  onOpenRules?: () => void;
   onClose: () => void;
 }) {
+  const isCashPrize = !ENABLE_SPONSORS || /cash|\$/i.test(award.prizeTitle);
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => award.recipientEmail ?? '');
+  const [payoutMethod, setPayoutMethod] = useState<PrizePayoutMethod>(() => (isCashPrize ? 'venmo' : 'shipped'));
+  const [payoutHandle, setPayoutHandle] = useState('');
+  const [socialHandle, setSocialHandle] = useState(() => award.socialHandle ?? '');
   const [line1, setLine1] = useState('');
   const [line2, setLine2] = useState('');
   const [city, setCity] = useState('');
   const [zip, setZip] = useState('');
   const [attested, setAttested] = useState(false);
-  const [showcaseOk, setShowcaseOk] = useState(false);
+  const [publicityAgreed, setPublicityAgreed] = useState(false);
+  const [sharePledge, setSharePledge] = useState(true);
+  const [claimedResult, setClaimedResult] = useState<PrizeAward | null>(null);
+  const [sharedFeedback, setSharedFeedback] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!progress) return;
+    let cancelled = false;
+    void leaderboardService()
+      .getMyPrivateContact?.(progress)
+      .then((saved) => {
+        if (cancelled || !saved) return;
+        if (saved.contactEmail) setEmail((prev) => prev || saved.contactEmail);
+        if (saved.socialHandle) setSocialHandle((prev) => prev || saved.socialHandle);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [progress]);
+
+  const selectedPayout = CASH_PAYOUT_OPTIONS.find((opt) => opt.id === payoutMethod);
+  const needsPayoutHandle = payoutMethod === 'venmo' || payoutMethod === 'paypal' || payoutMethod === 'zelle';
+
   const submit = async () => {
     setError(null);
+    if (!email.trim() || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) {
+      setError('Please enter a valid email address for winner confirmation.');
+      return;
+    }
+    if (needsPayoutHandle && payoutHandle.trim().length < 2) {
+      setError(`Please enter your ${selectedPayout?.label ?? 'payout'} handle or email.`);
+      return;
+    }
     if (!attested) {
-      setError('Please confirm the 18+ Iowa residency box below.');
+      setError('Please confirm the 18+ Iowa residency & Official Rules box below.');
+      return;
+    }
+    if (!publicityAgreed) {
+      setError('Publicity release permission is required to claim a prize.');
       return;
     }
     setBusy(true);
@@ -544,17 +692,34 @@ function PrizeClaimModal({
       const updated = await leaderboardService().submitPrizeClaim({
         awardId: award.id,
         recipientName: name,
-        recipientEmail: email,
+        recipientEmail: email.trim(),
         line1,
         line2,
         city,
         state: 'IA',
         zip,
         attestedIowa18: true,
-        showcaseOk,
+        showcaseOk: true,
+        payoutMethod,
+        payoutHandle: needsPayoutHandle ? payoutHandle.trim() : '',
+        socialHandle: socialHandle.trim(),
+        sharePledge,
       });
-      onClaimed({ ...award, ...updated, status: 'claimed', shippingCity: city.trim(), showcaseOk });
-      onClose();
+      const merged: PrizeAward = {
+        ...award,
+        ...updated,
+        prizeTitle: award.prizeTitle || updated.prizeTitle,
+        sponsorName: award.sponsorName || updated.sponsorName,
+        status: 'claimed',
+        shippingCity: city.trim(),
+        showcaseOk: true,
+        payoutMethod,
+        payoutHandle: needsPayoutHandle ? payoutHandle.trim() : null,
+        socialHandle: socialHandle.trim() || null,
+        sharePledge,
+      };
+      onClaimed(merged);
+      setClaimedResult(merged);
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : 'Could not submit prize claim.');
     } finally {
@@ -562,9 +727,61 @@ function PrizeClaimModal({
     }
   };
 
+  const handleShareWin = async () => {
+    const inviteCode = progress?.leaderboardProfile?.handle || progress?.inviteCode;
+    const text = buildPrizeWinShareText({
+      periodKind: award.periodKind,
+      prizeTitle: award.prizeTitle,
+      homeCounty: progress?.leaderboardProfile?.homeCounty ?? award.homeCounty,
+      inviteCode,
+    });
+    const outcome = await shareContent({
+      title: `I won ${award.prizeTitle} in ${APP_NAME}!`,
+      text,
+      url: shareLinkWithInvite(inviteCode),
+      dialogTitle: 'Share Your Prize Win!',
+      surface: 'prize_win',
+    });
+    if (outcome === 'shared' || outcome === 'copied') {
+      setSharedFeedback(true);
+      window.setTimeout(() => setSharedFeedback(false), 2600);
+    }
+  };
+
+  if (claimedResult) {
+    return (
+      <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="claim-done-title" onClick={onClose}>
+        <div className="photo-reward-card is-prize-winner" onClick={(e) => e.stopPropagation()}>
+          <button type="button" className="sheet-close" onClick={onClose} aria-label="Close">
+            <X size={18} />
+          </button>
+          <div className="photo-reward-ribbon" aria-hidden="true">
+            <Award size={28} />
+          </div>
+          <span className="photo-reward-eyebrow">Claim Confirmed!</span>
+          <h2 id="claim-done-title" className="photo-reward-title">
+            Your Prize Is On the Way!
+          </h2>
+          <p className="photo-reward-desc">
+            We&apos;ve received your claim for <b>{claimedResult.prizeTitle}</b> and will email confirmation updates to{' '}
+            <b>{email.trim()}</b>. Celebrate with your friends &amp; neighbors right now!
+          </p>
+          <div className="photo-reward-actions">
+            <button type="button" className="chunky chunky-blue" onClick={() => void handleShareWin()}>
+              <Share2 size={17} /> {sharedFeedback ? 'Shared!' : 'Share My Win'}
+            </button>
+            <button type="button" className="chunky chunky-green" onClick={onClose}>
+              <Check size={17} /> Done
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="claim-prize-title">
-      <div className="settings-sheet join-board-sheet">
+      <div className="settings-sheet join-board-sheet claim-modal-scroll">
         <div className="settings-head">
           <h2 id="claim-prize-title">Claim Your Prize!</h2>
           <button className="sheet-close" onClick={onClose} aria-label="Close">
@@ -572,21 +789,59 @@ function PrizeClaimModal({
           </button>
         </div>
         <p className="join-intro">
-          <b>{award.prizeTitle}</b> · Presented by {award.sponsorName}. Enter your Iowa mailing address within 14 days
-          so we can ship your prize!
+          <b>{award.prizeTitle}</b>
+          {ENABLE_SPONSORS && award.sponsorName ? ` · Presented by ${award.sponsorName}` : ''}. Complete your claim
+          within 14 days so we can verify your Iowa residency and send your prize!
         </p>
+
+        {isCashPrize && (
+          <div className="claim-payout-section">
+            <span className="claim-section-label">Preferred Cash Payout</span>
+            <div className="claim-payout-pills" role="radiogroup" aria-label="Preferred Cash Payout">
+              {CASH_PAYOUT_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={payoutMethod === opt.id}
+                  className={`claim-payout-pill ${payoutMethod === opt.id ? 'on' : ''}`}
+                  onClick={() => {
+                    setPayoutMethod(opt.id);
+                    setError(null);
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            {needsPayoutHandle && (
+              <label className="join-field">
+                <span>{selectedPayout?.label} Handle / Email</span>
+                <input
+                  value={payoutHandle}
+                  maxLength={120}
+                  onChange={(e) => {
+                    setPayoutHandle(e.target.value);
+                    setError(null);
+                  }}
+                  placeholder={selectedPayout?.placeholder}
+                />
+              </label>
+            )}
+          </div>
+        )}
 
         <div className="claim-grid">
           <label className="join-field">
-            <span>Full Name</span>
+            <span>Full Legal Name</span>
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Jane Miller" />
           </label>
           <label className="join-field">
-            <span>Email (for shipping updates &amp; recovery)</span>
+            <span>Contact Email (for confirmation &amp; payout updates)</span>
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="jane@example.com" />
           </label>
           <label className="join-field">
-            <span>Iowa Street Address</span>
+            <span>Iowa Street Address (residency check &amp; mail)</span>
             <input value={line1} onChange={(e) => setLine1(e.target.value)} placeholder="123 Court Ave" />
           </label>
           <label className="join-field">
@@ -607,20 +862,39 @@ function PrizeClaimModal({
               <input value={zip} maxLength={10} onChange={(e) => setZip(e.target.value)} placeholder="50273" />
             </label>
           </div>
+          <label className="join-field">
+            <span>Your Social Handle So We Can Tag You (optional)</span>
+            <input
+              value={socialHandle}
+              maxLength={80}
+              onChange={(e) => setSocialHandle(e.target.value)}
+              placeholder="@janemiller (Facebook / Instagram / TikTok)"
+            />
+          </label>
         </div>
 
         <label className="join-check">
           <input type="checkbox" checked={attested} onChange={(e) => setAttested(e.target.checked)} />
           <span>
-            I certify that I am 18 or older, currently reside in Iowa, and agree to the Official Prize Rules.
+            <b>Required:</b> I certify that I am 18 or older, currently reside in Iowa, and agree to the Official Prize
+            Rules.
           </span>
         </label>
 
         <label className="join-check">
-          <input type="checkbox" checked={showcaseOk} onChange={(e) => setShowcaseOk(e.target.checked)} />
+          <input type="checkbox" checked={publicityAgreed} onChange={(e) => setPublicityAgreed(e.target.checked)} />
           <span>
-            Optional: Celebrate my win on the <b>Winners Wall</b> using only my neighbor handle &amp; Iowa county (real
-            name and address are never shown).
+            <b>Required — Publicity Release:</b> I grant {APP_NAME} permission to announce &amp; celebrate my win on
+            social media (Facebook, Instagram, TikTok), the website, and the <b>Winners Wall</b> using my neighbor
+            handle or first name, Iowa county/town, and prize won (my address, email, and payout handle stay private).
+          </span>
+        </label>
+
+        <label className="join-check">
+          <input type="checkbox" checked={sharePledge} onChange={(e) => setSharePledge(e.target.checked)} />
+          <span>
+            I&apos;ll also share my win on my own social media &amp; tag {APP_NAME} when my prize arrives! (Uncheck if
+            you don&apos;t use social media.)
           </span>
         </label>
 
@@ -628,11 +902,13 @@ function PrizeClaimModal({
 
         <div className="sheet-actions">
           <button className="chunky chunky-green" disabled={busy} onClick={() => void submit()}>
-            <Gift size={18} /> {busy ? 'Submitting…' : 'Send Shipping Details'}
+            <Gift size={18} /> {busy ? 'Submitting…' : 'Submit Prize Claim'}
           </button>
-          <button type="button" className="link-button" onClick={onOpenRules}>
-            <ScrollText size={14} /> Official Prize Rules
-          </button>
+          {onOpenRules && (
+            <button type="button" className="link-button" onClick={onOpenRules}>
+              <ScrollText size={14} /> Official Prize Rules
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -649,7 +925,7 @@ function WinnersWallSection({ winners }: { winners: WinnersWallEntry[] }) {
         <h3 id="winners-wall-heading">
           <Award size={15} /> Iowa Winners Wall
         </h3>
-        <small>Opt-in verified winners</small>
+        <small>Verified Iowa winners</small>
       </div>
       <div className="winners-wall-list">
         {winners.slice(0, 6).map((w) => (
@@ -1429,14 +1705,15 @@ export function RanksTab({
                 <>
                   <b>Prize Claim Received!</b>
                   <span>
-                    Preparing shipment of {activeAward.prizeTitle} to {activeAward.shippingCity ?? 'Iowa'}.
+                    We&apos;ve got your claim for {activeAward.prizeTitle} — watch your email for payout &amp;
+                    celebration updates!
                   </span>
                 </>
               )}
               {activeAward.status === 'shipped' && (
                 <>
-                  <b>Prize Shipped!</b>
-                  <span>{activeAward.trackingNote || `${activeAward.prizeTitle} is on the way!`}</span>
+                  <b>Prize Sent!</b>
+                  <span>{activeAward.trackingNote || `${activeAward.prizeTitle} has been fulfilled!`}</span>
                 </>
               )}
             </div>
@@ -1689,6 +1966,7 @@ export function RanksTab({
       {claiming && (
         <PrizeClaimModal
           award={claiming}
+          progress={settled}
           onClaimed={(updated) => setAwards((prev) => prev.map((a) => (a.id === updated.id ? updated : a)))}
           onOpenRules={() => setGuideTab('rules')}
           onClose={() => setClaiming(null)}

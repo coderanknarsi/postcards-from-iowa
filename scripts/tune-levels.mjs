@@ -28,22 +28,22 @@ const BANDS = {
 // Knob ranges per tier. Full-canvas 20x20..32x32 boards scale crate sizes with board tile count
 // so 28x28 (784 tiles) and 32x32 (1,024 tiles) stay brisk (~26-40 crates) rather than tedious.
 const GRID = {
-  Tutorial: { layerSpan: [1], scramble: [0, 1], scrambleRate: [0, 0.2], traps: [0, 1], minBlock: [14, 18], maxBlock: [40, 48], columns: [4] },
-  Easy: { layerSpan: [1, 2, 3], scramble: [1, 3, 5], scrambleRate: [0.25, 0.5, 0.75], traps: [1, 4, 8, 12], minBlock: [7, 11, 16], maxBlock: [24, 36, 46], columns: [4, 5] },
-  Normal: { layerSpan: [1, 2, 3], scramble: [3, 5, 7], scrambleRate: [0.4, 0.65, 0.85], traps: [3, 8, 14, 20], minBlock: [6, 9, 13], maxBlock: [20, 30, 42], columns: [4, 5] },
-  Hard: { layerSpan: [1, 2, 3, 4], scramble: [3, 5, 7, 9], scrambleRate: [0.45, 0.68, 0.88], traps: [4, 10, 16, 22], minBlock: [6, 9, 12], maxBlock: [24, 34, 44], columns: [5] },
-  'Super Hard': { layerSpan: [2, 3, 4], scramble: [5, 8, 10, 12], scrambleRate: [0.6, 0.8, 0.95], traps: [10, 18, 26, 34], minBlock: [6, 8, 11], maxBlock: [22, 30, 40], columns: [5] },
+  Tutorial: { layerSpan: [1], scramble: [0, 1], scrambleRate: [0, 0.2], traps: [0, 1], minBlock: [14, 18], maxBlock: [40, 48] },
+  Easy: { layerSpan: [1, 2, 3], scramble: [1, 3, 5], scrambleRate: [0.25, 0.5, 0.75], traps: [1, 4, 8, 12], minBlock: [7, 11, 16], maxBlock: [24, 36, 46] },
+  Normal: { layerSpan: [1, 2, 3], scramble: [3, 5, 7], scrambleRate: [0.4, 0.65, 0.85], traps: [3, 8, 14, 20], minBlock: [6, 9, 13], maxBlock: [20, 30, 42] },
+  Hard: { layerSpan: [1, 2, 3, 4], scramble: [3, 5, 7, 9], scrambleRate: [0.45, 0.68, 0.88], traps: [4, 10, 16, 22], minBlock: [6, 9, 12], maxBlock: [24, 34, 44] },
+  'Super Hard': { layerSpan: [2, 3, 4], scramble: [5, 8, 10, 12], scrambleRate: [0.6, 0.8, 0.95], traps: [10, 18, 26, 34], minBlock: [6, 8, 11], maxBlock: [22, 30, 40] },
 };
 
 function gridForSize(designTier, size) {
   const base = GRID[designTier];
   if (designTier === 'Tutorial' || size <= 24) return base;
-  const mult = size >= 36 ? 2.5 : size >= 30 ? 1.85 : 1.45;
+  const mult = size >= 36 ? 2.1 : size >= 30 ? 1.55 : 1.25;
   const trapMult = size >= 36 ? 1.5 : size >= 30 ? 1.3 : 1.15;
   return {
     ...base,
     traps: [...new Set(base.traps.map((v) => Math.max(1, Math.round(v * trapMult))))],
-    minBlock: [...new Set(base.minBlock.map((v) => Math.round(v * mult)))],
+    minBlock: [...new Set(base.minBlock.map((v) => Math.max(6, Math.round(v * mult))))],
     maxBlock: [...new Set(base.maxBlock.map((v) => Math.round(v * mult)))],
   };
 }
@@ -125,29 +125,52 @@ for (const base of levels) {
       fakeId += 1;
       const knobs = { ...config, maxBlock: config.maxBlock || base.difficulty.maxBlock };
       const level = { ...base, difficulty: { ...base.difficulty, ...knobs, seed } };
-      const generated = engine.findVerifiedCampaignQueue(level, 1);
-      if (!generated) continue;
-      const { columns } = generated;
+      let columns;
+      try {
+        columns = engine.buildReversePeelQueue(level);
+      } catch {
+        continue;
+      }
+      const plan = engine.solveQueue(level, columns, 6000);
+      if (!plan) continue;
       const random = lossRate(level, columns, 0, 31);
       // Cheap reject: far too easy for random tappers means careful players will also cruise.
       if (random + 25 < bands.random[0]) {
-        if (!fallback || random > fallback.random) fallback = { level, columns, knobs, seed, random };
+        if (!fallback || random > fallback.random) fallback = { level, columns, knobs, variant: 0, seed, random };
         continue;
       }
       const careful = lossRate(level, columns, 0.9, 17);
       const penalty = bandDistance(careful, inner(bands.careful)) + bandDistance(random, inner(bands.random)) * 1.5;
       if (penalty < (best?.penalty ?? Infinity)) {
-        best = { config: { ...knobs, variant: 0 }, seed, random, careful, penalty };
+        // Only pay for full real-engine replay verification when a candidate actually improves best!
+        if (engine.replaySettledPicks(level, columns, plan)) {
+          best = { config: { ...knobs, variant: 0 }, seed, random, careful, penalty };
+        } else {
+          const alt = engine.findVerifiedCampaignQueue(level, 6);
+          if (alt) {
+            const altRandom = lossRate(level, alt.columns, 0, 31);
+            const altCareful = lossRate(level, alt.columns, 0.9, 17);
+            const altPenalty =
+              bandDistance(altCareful, inner(bands.careful)) + bandDistance(altRandom, inner(bands.random)) * 1.5;
+            if (altPenalty < (best?.penalty ?? Infinity)) {
+              best = { config: { ...knobs, variant: alt.variant }, seed, random: altRandom, careful: altCareful, penalty: altPenalty };
+            }
+          }
+        }
       }
       if (best?.penalty === 0) break;
     }
     if (best?.penalty === 0) break;
   }
-  // Every config was far too easy: keep the hardest one we saw, measured properly.
+  // Every config was far too easy: keep the hardest one we saw, verified in the real engine.
   if (!best && fallback) {
-    const careful = lossRate(fallback.level, fallback.columns, 0.9, 17);
-    const penalty = bandDistance(careful, inner(bands.careful)) + bandDistance(fallback.random, inner(bands.random)) * 1.5;
-    best = { config: { ...fallback.knobs, variant: 0 }, seed: fallback.seed, random: fallback.random, careful, penalty };
+    const verified = engine.findVerifiedCampaignQueue(fallback.level, 12);
+    if (verified) {
+      const careful = lossRate(fallback.level, verified.columns, 0.9, 17);
+      const random = lossRate(fallback.level, verified.columns, 0, 31);
+      const penalty = bandDistance(careful, inner(bands.careful)) + bandDistance(random, inner(bands.random)) * 1.5;
+      best = { config: { ...fallback.knobs, variant: verified.variant }, seed: fallback.seed, random, careful, penalty };
+    }
   }
   if (!best) {
     console.error(`${base.key}: no winnable configuration found for ${designTier}`);

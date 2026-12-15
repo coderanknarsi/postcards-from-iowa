@@ -33,7 +33,7 @@
     "minBlock": 6,
     "maxBlock": 42,
     "columns": 5,
-    "variant": 0
+    "variant": 2
   },
   "allamakee-4": {
     "seed": 80213,
@@ -153,7 +153,7 @@
     "minBlock": 9,
     "maxBlock": 42,
     "columns": 5,
-    "variant": 0
+    "variant": 1
   },
   "boone-4": {
     "seed": 95493,
@@ -201,7 +201,7 @@
     "minBlock": 9,
     "maxBlock": 64,
     "columns": 5,
-    "variant": 0
+    "variant": 3
   },
   "boone-8": {
     "seed": 28829,
@@ -213,7 +213,7 @@
     "minBlock": 17,
     "maxBlock": 81,
     "columns": 5,
-    "variant": 0
+    "variant": 1
   },
   "boone-9": {
     "seed": 52939,
@@ -348,7 +348,7 @@
     "variant": 0
   },
   "dickinson-10": {
-    "seed": 12853,
+    "seed": 13508,
     "tier": "Super Hard",
     "layerSpan": 4,
     "scramble": 5,
@@ -357,7 +357,7 @@
     "minBlock": 11,
     "maxBlock": 56,
     "columns": 5,
-    "variant": 0
+    "variant": 2
   },
   "dubuque-1": {
     "seed": 83504,
@@ -453,7 +453,7 @@
     "minBlock": 17,
     "maxBlock": 44,
     "columns": 5,
-    "variant": 0
+    "variant": 9
   },
   "dubuque-9": {
     "seed": 11735,
@@ -561,7 +561,7 @@
     "minBlock": 17,
     "maxBlock": 44,
     "columns": 5,
-    "variant": 0
+    "variant": 3
   },
   "madison-8": {
     "seed": 77279,
@@ -597,7 +597,7 @@
     "minBlock": 20,
     "maxBlock": 74,
     "columns": 5,
-    "variant": 0
+    "variant": 1
   },
   "marion-1": {
     "seed": 64848,
@@ -681,7 +681,7 @@
     "minBlock": 22,
     "maxBlock": 81,
     "columns": 5,
-    "variant": 0
+    "variant": 2
   },
   "marion-8": {
     "seed": 4606,
@@ -717,7 +717,7 @@
     "minBlock": 20,
     "maxBlock": 74,
     "columns": 5,
-    "variant": 0
+    "variant": 7
   },
   "polk-1": {
     "seed": 3472,
@@ -801,7 +801,7 @@
     "minBlock": 17,
     "maxBlock": 64,
     "columns": 5,
-    "variant": 0
+    "variant": 2
   },
   "polk-8": {
     "seed": 21442,
@@ -873,7 +873,7 @@
     "minBlock": 9,
     "maxBlock": 30,
     "columns": 4,
-    "variant": 0
+    "variant": 1
   },
   "story-4": {
     "seed": 72079,
@@ -921,7 +921,7 @@
     "minBlock": 22,
     "maxBlock": 63,
     "columns": 5,
-    "variant": 0
+    "variant": 7
   },
   "story-8": {
     "seed": 39779,
@@ -933,7 +933,7 @@
     "minBlock": 22,
     "maxBlock": 81,
     "columns": 5,
-    "variant": 0
+    "variant": 2
   },
   "story-9": {
     "seed": 15687,
@@ -945,7 +945,7 @@
     "minBlock": 11,
     "maxBlock": 74,
     "columns": 5,
-    "variant": 0
+    "variant": 4
   },
   "story-10": {
     "seed": 22464,
@@ -957,7 +957,7 @@
     "minBlock": 20,
     "maxBlock": 74,
     "columns": 5,
-    "variant": 0
+    "variant": 3
   },
   "wapello-1": {
     "seed": 1541,
@@ -993,7 +993,7 @@
     "minBlock": 6,
     "maxBlock": 20,
     "columns": 4,
-    "variant": 0
+    "variant": 1
   },
   "wapello-4": {
     "seed": 44918,
@@ -1125,7 +1125,7 @@
     "minBlock": 17,
     "maxBlock": 78,
     "columns": 4,
-    "variant": 0
+    "variant": 1
   },
   "warren-5": {
     "seed": 31402,
@@ -1185,7 +1185,7 @@
     "minBlock": 20,
     "maxBlock": 74,
     "columns": 5,
-    "variant": 0
+    "variant": 1
   },
   "warren-10": {
     "seed": 26749,

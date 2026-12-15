@@ -20,7 +20,14 @@ export interface SharePayload {
   text: string;
   url?: string;
   dialogTitle?: string;
-  surface?: 'postcard' | 'daily_result' | 'neighbor_invite' | 'roadside' | 'photo_approved' | 'photo_featured';
+  surface?:
+    | 'postcard'
+    | 'daily_result'
+    | 'neighbor_invite'
+    | 'roadside'
+    | 'photo_approved'
+    | 'photo_featured'
+    | 'prize_win';
 }
 
 export function shareLinkWithInvite(inviteCode?: string | null): string {
@@ -72,6 +79,25 @@ export function buildNeighborApprovedShareText(opts: {
   const cleanCounty = opts.county?.trim() || 'Iowa';
   const link = shareLinkWithInvite(opts.inviteCode);
   return `My ${cleanCounty} photo is live in the Neighbors' Postcards album in ${APP_NAME}! Check it out: ${link}`;
+}
+
+export function buildPrizeWinShareText(opts: {
+  periodKind: 'week' | 'month' | 'year';
+  prizeTitle: string;
+  homeCounty?: string;
+  inviteCode?: string | null;
+}): string {
+  const periodWord =
+    opts.periodKind === 'week' ? 'Weekly' : opts.periodKind === 'month' ? 'Monthly' : 'Yearly Grand';
+  const countyPart =
+    opts.homeCounty && opts.homeCounty !== 'Outside Iowa' ? ` representing ${opts.homeCounty}` : '';
+  const inviteLine = opts.inviteCode?.trim()
+    ? `\nUse my Neighbor Code ${opts.inviteCode.trim()} for +75 bonus Coins after Level 3!`
+    : '';
+  return (
+    `I just won the ${periodWord} Prize (${opts.prizeTitle}) in ${APP_NAME}${countyPart}! 🏆🌽` +
+    `${inviteLine}\nCome play Iowa's puzzle road trip: ${shareLinkWithInvite(opts.inviteCode)}`
+  );
 }
 
 /**

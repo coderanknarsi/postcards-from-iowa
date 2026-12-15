@@ -31,10 +31,12 @@ import {
   CHAPTERS,
   createGame,
   gameReducer,
+  isBlockKeyLocked,
   isComplete,
   isJam,
   LEVELS,
   MAX_SLOTS,
+  remainingKeys,
   remainingPollen,
   REVIVE_COIN_COST,
   scoreLevelClear,
@@ -65,7 +67,7 @@ import {
   type CommunityPhoto,
   type RoadsideSnapshotMatch,
 } from './communityPhotos';
-import { deleteRemotePlayerData, leaderboardService } from './leaderboard';
+import { deleteRemotePlayerData, leaderboardService, type PrizeAward } from './leaderboard';
 import {
   initAnalytics,
   resetAnalyticsIdentity,
@@ -840,6 +842,8 @@ function App() {
   } | null>(null);
   const [openRanksSignal, setOpenRanksSignal] = useState<{ subTab: RanksSubTab; nonce: number } | null>(null);
   const [photoNotices, setPhotoNotices] = useState<PhotoXpNotice[]>([]);
+  const [claimableAwards, setClaimableAwards] = useState<PrizeAward[]>([]);
+  const dismissedAwardIdsRef = useRef<Set<string>>(new Set());
   const [openSubmitSignal, setOpenSubmitSignal] = useState(0);
   const [weeklySpotlightPuzzle, setWeeklySpotlightPuzzle] = useState<FeaturedPuzzle | null>(null);
   const showdownSettledAttemptRef = useRef(-1);
@@ -858,6 +862,14 @@ function App() {
   const isCustom = Boolean(game.customLevel);
   const isShowdown = Boolean(activeShowdown && game.customLevel?.key.startsWith('showdown-'));
   const cacheLocked = Boolean(level.campaignLayout?.pollination?.cache) && remainingPollen(game.board) > 0;
+  const lockedKeys = useMemo(() => remainingKeys(game.board), [game.board]);
+  const prevKeyCountRef = useRef(lockedKeys.size);
+  useEffect(() => {
+    if (screen === 'game' && lockedKeys.size < prevKeyCountRef.current && game.simSteps > 0) {
+      sfx.playMilestonePop(progress.settings);
+    }
+    prevKeyCountRef.current = lockedKeys.size;
+  }, [lockedKeys.size, screen, game.simSteps, progress.settings]);
   const weekKey = currentWeekKey();
   const featuredToday = featuredForWeek(featured, weekKey);
   const isFeatured = Boolean(game.customLevel?.key.startsWith('featured-'));
@@ -2181,6 +2193,22 @@ function App() {
           }
         })
         .catch(() => undefined);
+
+      if (progressRef.current.leaderboardProfile) {
+        void leaderboardService()
+          .listMyAwards(progressRef.current)
+          .then((awards) => {
+            if (cancelled) return;
+            const unclaimed = awards.filter(
+              (a) =>
+                a.status === 'notified' &&
+                !dismissedAwardIdsRef.current.has(a.id) &&
+                (!a.claimDeadline || new Date(a.claimDeadline).getTime() >= Date.now()),
+            );
+            setClaimableAwards(unclaimed);
+          })
+          .catch(() => undefined);
+      }
     }
 
     const onWindowFocus = () => refreshLiveFeeds(false);
@@ -2521,6 +2549,16 @@ function App() {
             onDismissPhotoNotice={(dismissed) =>
               setPhotoNotices((prev) => prev.filter((n) => !(n.id === dismissed.id && n.kind === dismissed.kind)))
             }
+            claimablePrizeAward={claimableAwards[0] ?? null}
+            onPrizeAwardClaimed={(updated) => {
+              dismissedAwardIdsRef.current.add(updated.id);
+              setClaimableAwards((prev) => prev.filter((a) => a.id !== updated.id));
+              sfx.win(progressRef.current.settings);
+            }}
+            onDismissPrizeAward={(awardId) => {
+              dismissedAwardIdsRef.current.add(awardId);
+              setClaimableAwards((prev) => prev.filter((a) => a.id !== awardId));
+            }}
             openSubmitSignal={openSubmitSignal}
             backActionRef={homeBackRef}
           />
@@ -2762,90 +2800,109 @@ function App() {
           })}
         </section>
 
-        <section
-          ref={trayRef}
-          className={`tray ${slotsFull && armed !== 'combine' ? 'tray-blocked' : ''} ${armed === 'combine' ? 'tray-armed armed-combine' : ''}`}
-          style={{ '--cols': game.columns.length } as CSSProperties}
-          aria-label="Supply queue"
-        >
-          <HitchLinks rootRef={trayRef} watch={game.columns} palette={level.palette} />
-          {game.columns.map((column, columnIndex) => (
-            <div className="tray-column" key={columnIndex}>
-              {column.slice(0, visibleRows).map((block, rowIndex) => {
-                const bundleSize = supplyBundleSize(game.columns, block);
-                const hasPartner = bundleSize > 1;
-                const hidden = block.isMystery;
-                const sealedCache = Boolean(block.pollenCache && cacheLocked);
-                const locked = Boolean(block.isLocked) || sealedCache;
-                // Combine cannot target unrevealed "?" or padlocked crates (spec §3.10).
-                const selectable =
-                  armed === 'combine'
-                    ? !hidden && !locked
-                    : armed === 'pickUp'
-                      ? false
-                      : rowIndex === 0 && !locked && !slotsFull;
-                return (
-                  <button
-                    type="button"
-                    key={block.id}
-                    data-link-id={hasPartner ? block.linkId : undefined}
-                    data-link-color={hasPartner ? (hidden || locked ? '#b58958' : level.palette[block.colorId]) : undefined}
-                    disabled={!selectable && !(rowIndex === 0 && locked && !armed)}
-                    className={`tray-block row-${rowIndex} ${hasPartner ? 'is-hitched' : ''} ${locked ? 'is-locked' : ''} ${block.pollenCache ? 'is-field-cache' : ''}`}
-                    onClick={() => {
-                      if (armed === 'combine') {
-                        if (!hidden && !locked) applyTrayCombine(block.colorId);
-                        return;
-                      }
-                      if (locked) {
-                        sfx.fail(progress.settings);
-                        flashToast(sealedCache
-                          ? 'Field Cache: clear the marked flowers to unlock this supply.'
-                          : 'Padlocked! Dispatch a block from another column (or Farm Windmill) to pop it open.');
-                        return;
-                      }
-                      if (hasPartner && game.slots.length + bundleSize > game.slotCapacity) {
-                        sfx.fail(progress.settings);
-                        flashToast(bundleSize === 3 ? 'Barn-Quilt Bundle needs 3 open holding slots!' : 'Hitched pair needs 2 open holding slots!');
-                        return;
-                      }
-                      sfx.pick(progress.settings);
-                      dispatch({ type: 'SELECT', column: columnIndex });
-                    }}
-                    aria-label={
-                      sealedCache
-                        ? 'Field Cache: clear the marked flowers to unlock'
-                        : locked
-                        ? 'Padlocked block: play another column or use Farm Windmill to unlock'
-                        : hidden
-                          ? `Mystery block${selectable ? ', tap to reveal in a slot' : ''}`
-                          : selectable
-                            ? `Send ${block.count} collectors${hasPartner ? ` (linked bundle, uses ${bundleSize} slots)` : ''}`
-                            : `Queued block with ${block.count} tiles`
-                    }
-                  >
-                    <Cube
-                      color={level.palette[block.colorId]}
-                      count={block.count}
-                      mystery={hidden}
-                      locked={locked}
-                      reachable={reachable.has(block.colorId)}
-                    />
-                  </button>
-                );
-              })}
-              {column.length === 0 && <span className="tray-empty" />}
-              {column.length > visibleRows && <span className="tray-more">+{column.length - visibleRows}</span>}
-            </div>
-          ))}
-        </section>
+        {(() => {
+          const activeColumns = game.columns
+            .map((column, columnIndex) => ({ column, columnIndex }))
+            .filter(({ column }) => column.length > 0);
+          const displayCols =
+            activeColumns.length > 0
+              ? activeColumns
+              : game.columns.slice(0, 1).map((column, columnIndex) => ({ column, columnIndex }));
+          return (
+            <section
+              ref={trayRef}
+              className={`tray ${slotsFull && armed !== 'combine' ? 'tray-blocked' : ''} ${armed === 'combine' ? 'tray-armed armed-combine' : ''}`}
+              style={{ '--cols': displayCols.length } as CSSProperties}
+              aria-label="Supply queue"
+            >
+              <HitchLinks rootRef={trayRef} watch={game.columns} palette={level.palette} />
+              {displayCols.map(({ column, columnIndex }) => (
+                <div className="tray-column" key={columnIndex}>
+                  {column.slice(0, visibleRows).map((block, rowIndex) => {
+                    const bundleSize = supplyBundleSize(game.columns, block);
+                    const hasPartner = bundleSize > 1;
+                    const hidden = block.isMystery;
+                    const sealedCache = Boolean(block.pollenCache && cacheLocked);
+                    const keyLocked = isBlockKeyLocked(block, lockedKeys);
+                    const locked = Boolean(block.isLocked) || sealedCache || keyLocked;
+                    // Combine cannot target unrevealed "?" or padlocked crates (spec §3.10).
+                    const selectable =
+                      armed === 'combine'
+                        ? !hidden && !locked
+                        : armed === 'pickUp'
+                          ? false
+                          : rowIndex === 0 && !locked && !slotsFull;
+                    return (
+                      <button
+                        type="button"
+                        key={block.id}
+                        data-link-id={hasPartner ? block.linkId : undefined}
+                        data-link-color={hasPartner ? (hidden || locked ? '#b58958' : level.palette[block.colorId]) : undefined}
+                        disabled={!selectable && !(rowIndex === 0 && locked && !armed)}
+                        className={`tray-block row-${rowIndex} ${hasPartner ? 'is-hitched' : ''} ${locked ? 'is-locked' : ''} ${block.pollenCache ? 'is-field-cache' : ''}`}
+                        onClick={() => {
+                          if (armed === 'combine') {
+                            if (!hidden && !locked) applyTrayCombine(block.colorId);
+                            return;
+                          }
+                          if (locked) {
+                            sfx.fail(progress.settings);
+                            flashToast(
+                              keyLocked
+                                ? 'Locked! Carve a path to the matching colored key on the board to unlock this crate.'
+                                : sealedCache
+                                  ? 'Field Cache: clear the marked flowers to unlock this supply.'
+                                  : 'Padlocked! Dispatch a block from another column (or Farm Windmill) to pop it open.',
+                            );
+                            return;
+                          }
+                          if (hasPartner && game.slots.length + bundleSize > game.slotCapacity) {
+                            sfx.fail(progress.settings);
+                            flashToast(bundleSize === 3 ? 'Barn-Quilt Bundle needs 3 open holding slots!' : 'Hitched pair needs 2 open holding slots!');
+                            return;
+                          }
+                          sfx.pick(progress.settings);
+                          dispatch({ type: 'SELECT', column: columnIndex });
+                        }}
+                        aria-label={
+                          keyLocked
+                            ? 'Key-locked crate: carve a path to the matching colored key on the board to unlock'
+                            : sealedCache
+                              ? 'Field Cache: clear the marked flowers to unlock'
+                              : locked
+                                ? 'Padlocked block: play another column or use Farm Windmill to unlock'
+                                : hidden
+                                  ? `Mystery block${selectable ? ', tap to reveal in a slot' : ''}`
+                                  : selectable
+                                    ? `Send ${block.count} collectors${hasPartner ? ` (linked bundle, uses ${bundleSize} slots)` : ''}`
+                                    : `Queued block with ${block.count} tiles`
+                        }
+                      >
+                        <Cube
+                          color={level.palette[block.colorId]}
+                          count={block.count}
+                          mystery={hidden}
+                          locked={locked}
+                          lockColor={keyLocked ? block.lockHex : undefined}
+                          reachable={reachable.has(block.colorId)}
+                        />
+                      </button>
+                    );
+                  })}
+                  {column.length === 0 && <span className="tray-empty" />}
+                  {column.length > visibleRows && <span className="tray-more">+{column.length - visibleRows}</span>}
+                </div>
+              ))}
+            </section>
+          );
+        })()}
 
         {isShowdown ? (
           <div className="showdown-fairplay-bar" role="note">
             <span>🛡️ Pure-Skill Showdown · 0 Boosters &amp; 0 Rescues</span>
           </div>
         ) : (
-          <nav className="booster-bar" aria-label="Boosters">
+          <nav className={`booster-bar tier-${tierClass}`} aria-label="Boosters">
             {BOOSTERS.map((booster) => {
               const unlocked = boosterUnlocked(booster);
               const count = progress.boosters[booster.id];

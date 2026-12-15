@@ -15,6 +15,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Flame,
+  Gift,
   Lock,
   Mail,
   Settings as SettingsIcon,
@@ -77,11 +78,13 @@ import { NeighborInviteCard } from './NeighborInviteCard';
 import {
   LEADERBOARD_UNLOCK,
   OfficialRulesModal,
+  PrizeClaimModal,
   RanksTab,
   ShowdownTab,
   SupporterWaterDropBadge,
   type RanksSubTab,
 } from './RanksTab';
+import type { PrizeAward } from './leaderboard';
 import {
   buildLandmarkShareText,
   buildNeighborApprovedShareText,
@@ -2423,6 +2426,70 @@ export function NeighborPhotoModal({
   );
 }
 
+function PrizeWinLaunchPopup({
+  award,
+  onClaim,
+  onRemindLater,
+}: {
+  award: PrizeAward;
+  onClaim: () => void;
+  onRemindLater: () => void;
+}) {
+  const periodBadge =
+    award.periodKind === 'week'
+      ? 'Weekly Prize Winner'
+      : award.periodKind === 'month'
+        ? 'Monthly Prize Winner'
+        : 'Yearly Grand Prize Winner';
+  const daysLeft = award.claimDeadline
+    ? Math.max(1, Math.ceil((new Date(award.claimDeadline).getTime() - Date.now()) / 86_400_000))
+    : 14;
+
+  return (
+    <div
+      className="overlay photo-reward-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="prize-win-popup-title"
+      onClick={onRemindLater}
+    >
+      <div className="photo-reward-card is-prize-winner" onClick={(event) => event.stopPropagation()}>
+        <button type="button" className="sheet-close" onClick={onRemindLater} aria-label="Remind me later">
+          <X size={18} />
+        </button>
+
+        <div className="photo-reward-ribbon" aria-hidden="true">
+          <Trophy size={28} />
+        </div>
+
+        <span className="photo-reward-eyebrow">{periodBadge}</span>
+
+        <h2 id="prize-win-popup-title" className="photo-reward-title">
+          You Topped the Iowa Prize Board!
+        </h2>
+
+        <p className="photo-reward-desc">
+          Congratulations! You finished <b>#{award.rankFinished}</b> and won <b>{award.prizeTitle}</b>
+          {ENABLE_SPONSORS && award.sponsorName ? ` (presented by ${award.sponsorName})` : ''}. Claim within{' '}
+          <b>
+            {daysLeft} {daysLeft === 1 ? 'day' : 'days'}
+          </b>{' '}
+          to confirm your Iowa residency and payout!
+        </p>
+
+        <div className="photo-reward-actions">
+          <button type="button" className="chunky chunky-green" onClick={onClaim}>
+            <Gift size={18} /> Claim My Prize
+          </button>
+          <button type="button" className="link-button" onClick={onRemindLater}>
+            Remind Me Later
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function PhotoRewardPopup({
   notice,
   inviteCode,
@@ -2990,6 +3057,9 @@ export function HomeScreen({
   onBuyCoinShowdownTicket,
   photoNotices,
   onDismissPhotoNotice,
+  claimablePrizeAward,
+  onPrizeAwardClaimed,
+  onDismissPrizeAward,
   openSubmitSignal,
   backActionRef,
 }: {
@@ -3043,6 +3113,10 @@ export function HomeScreen({
   /** Newly earned photo approval / Weekly Neighbor Puzzle feature reward popups. */
   photoNotices?: PhotoXpNotice[];
   onDismissPhotoNotice?: (notice: PhotoXpNotice) => void;
+  /** Active unclaimed Weekly/Monthly/Yearly prize award waiting on this player. */
+  claimablePrizeAward?: PrizeAward | null;
+  onPrizeAwardClaimed?: (updated: PrizeAward) => void;
+  onDismissPrizeAward?: (awardId: string) => void;
   /** Optional nonce signal from GameApp to open SubmitPhotoModal immediately on Home. */
   openSubmitSignal?: number;
   /** Optional ref allowing Android hardware back button to dismiss open Home modals/tabs cleanly. */
@@ -3058,6 +3132,8 @@ export function HomeScreen({
   }, [openRanksSignal]);
   const hadSeenWelcomeOnMount = useRef(progress.seenFeatures.includes(WELCOME_INTRO_FEATURE));
   const [welcomeOpen, setWelcomeOpen] = useState(() => !progress.seenFeatures.includes(WELCOME_INTRO_FEATURE));
+  const [homeClaimingAward, setHomeClaimingAward] = useState<PrizeAward | null>(null);
+  const [homeClaimRulesOpen, setHomeClaimRulesOpen] = useState(false);
   const [dailyRewardsOpen, setDailyRewardsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsPanel, setSettingsPanel] = useState<SettingsSubpanel>('main');
@@ -3420,7 +3496,38 @@ export function HomeScreen({
           onTap={onTap}
         />
       )}
-      {!welcomeOpen && photoNotices && photoNotices.length > 0 && (
+      {!welcomeOpen && claimablePrizeAward && !homeClaimingAward && (
+        <PrizeWinLaunchPopup
+          award={claimablePrizeAward}
+          onClaim={() => {
+            onTap();
+            setHomeClaimingAward(claimablePrizeAward);
+          }}
+          onRemindLater={() => {
+            onTap();
+            onDismissPrizeAward?.(claimablePrizeAward.id);
+          }}
+        />
+      )}
+      {homeClaimingAward && (
+        <PrizeClaimModal
+          award={homeClaimingAward}
+          progress={progress}
+          onClaimed={(updated) => {
+            onPrizeAwardClaimed?.(updated);
+          }}
+          onOpenRules={() => setHomeClaimRulesOpen(true)}
+          onClose={() => setHomeClaimingAward(null)}
+        />
+      )}
+      {homeClaimRulesOpen && (
+        <OfficialRulesModal
+          currentPopCans={progress.popCans}
+          initialTab="rules"
+          onClose={() => setHomeClaimRulesOpen(false)}
+        />
+      )}
+      {!welcomeOpen && !claimablePrizeAward && !homeClaimingAward && photoNotices && photoNotices.length > 0 && (
         <PhotoRewardPopup
           notice={photoNotices[0]}
           inviteCode={progress.leaderboardProfile?.handle || progress.inviteCode}
