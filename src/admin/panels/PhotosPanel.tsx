@@ -9,6 +9,7 @@ import {
   ImagePlus,
   Play,
   RefreshCw,
+  Sparkles,
   Star,
   Trash2,
   X,
@@ -40,8 +41,11 @@ import {
   normalizePhoto,
   photoSwatches,
   slugify,
+  snapAiPixelArtToBoard,
   suggestInspirationDesign,
   inspiredArt,
+  type AiBoardShape,
+  type AiOutlineStyle,
   type PhotoMood,
   type PhotoSwatch,
   type StudioSettings,
@@ -58,6 +62,7 @@ import { adminListSponsors, adminSaveFlight } from '../services/adminSponsors';
 import { isAdminDevSandboxActive } from '../supabaseAdmin';
 import {
   adminDeleteSubmission,
+  adminGenerateAiLevelArt,
   adminImportPhotoSubmission,
   adminListCommunityPhotos,
   adminListScheduledFeatured,
@@ -89,6 +94,12 @@ interface Tuned {
 
 const TIERS: Tier[] = ['Easy', 'Normal', 'Hard', 'Super Hard'];
 const SIZES: StudioSettings['size'][] = [16, 20, 24, 28, 32];
+const REJECTION_REASON_PRESETS: readonly string[] = [
+  'Blurry or dark photo',
+  'Visible faces or license plates',
+  'Unclear Iowa location',
+  'Awkward framing / try a wider shot',
+];
 const MOOD_LABELS: Record<PhotoMood, string> = {
   water: 'lake & sky blues',
   green: 'field greens',
@@ -159,6 +170,7 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
     slug: '',
   });
   const [note, setNote] = useState('');
+  const [rejectionReason, setRejectionReason] = useState('');
   const [tuned, setTuned] = useState<Tuned | null>(null);
   const [playtestLevel, setPlaytestLevel] = useState<Level | null>(null);
   const [humanVerifiedSeed, setHumanVerifiedSeed] = useState<number | null>(null);
@@ -166,6 +178,10 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
   const [confirmUnpublishGallery, setConfirmUnpublishGallery] = useState<CommunityPhoto | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiShapePref, setAiShapePref] = useState<'auto' | AiBoardShape>('auto');
+  const [aiOutlinePref, setAiOutlinePref] = useState<'auto' | AiOutlineStyle>('auto');
+  const [aiHint, setAiHint] = useState('');
 
   const addRef = useRef<HTMLInputElement | null>(null);
   const today = todayDateKey();
@@ -220,6 +236,7 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
       slug: item.slug ?? slugify(item.title),
     });
     setNote(item.reviewNote ?? '');
+    setRejectionReason(item.rejectionReason ?? item.reviewNote ?? '');
     setFeatureDay(item.featuredOn ? weekKeyForDate(item.featuredOn) : '');
     setPublicCreditInput(existingGallery?.credit ?? '');
     setGalleryHome(existingGallery ? existingGallery.showOnHome : true);
@@ -247,7 +264,50 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
     () => (selected ? inspiredArt(designId, settings.size, swatches, usePhotoColors) : null),
     [selected, designId, settings.size, swatches, usePhotoColors],
   );
-  const art: ArtFile | null = inspired?.art ?? null;
+  const art: ArtFile | null = settings.aiArt ?? inspired?.art ?? null;
+
+  const generateAiBoard = async () => {
+    if (!selected) return;
+    setAiBusy(true);
+    try {
+      const photoDataUrl = await toDataUrl(selected.photo);
+      const res = await adminGenerateAiLevelArt({
+        photoDataUrl,
+        title: meta.title || selected.title,
+        town: meta.town || selected.town,
+        county: meta.county || selected.county,
+        story: meta.story || selected.story,
+        size: Math.max(20, settings.size),
+        tier: settings.tier,
+        shape: aiShapePref,
+        outline: aiOutlinePref,
+        hint: aiHint,
+      });
+      const aiImg = await loadImage(res.imageDataUrl);
+      const snapped = snapAiPixelArtToBoard(aiImg, {
+        size: Math.max(20, settings.size),
+        colors: res.targetColors,
+        shape: res.shape,
+        outlineStyle: res.outlineStyle,
+        ensurePeel: settings.tier !== 'Easy',
+        peelMax: settings.tier === 'Hard' || settings.tier === 'Super Hard' ? 2 : 3,
+      });
+      setSettings((current) => ({
+        ...current,
+        size: (Math.max(20, current.size) as StudioSettings['size']),
+        frame: res.shape === 'square' ? current.frame : false,
+        aiArt: snapped,
+        aiConcept: `${res.concept} (${res.shape} · ${res.outlineStyle === 'none' ? 'soft flat' : res.outlineStyle === 'colored' ? 'colored shading' : 'light outline'})`,
+        aiShape: res.shape,
+        aiOutlineStyle: res.outlineStyle,
+      }));
+      onToast(`Generated AI board: ${res.concept}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'AI board generation failed.');
+    } finally {
+      setAiBusy(false);
+    }
+  };
   const designName = (id: string) => INSPIRATION_DESIGNS.find((d) => d.id === id)?.name ?? id;
   const suggestionReason =
     suggestion.source === 'words'
@@ -668,8 +728,10 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
                   </span>
                 )}
                 <figcaption>
-                  1. Puzzle Board — {designName(designId)} ({settings.size}×{settings.size})
-                  {inspired && inspired.matched > 0 && ` · ${inspired.matched} colors from the photo`}
+                  1. Puzzle Board —{' '}
+                  {settings.aiArt
+                    ? `✨ ${settings.aiConcept || 'AI Generated Board'} (${settings.aiArt.rows.length}×${settings.aiArt.rows.length})`
+                    : `${designName(designId)} (${settings.size}×${settings.size})${inspired && inspired.matched > 0 ? ` · ${inspired.matched} colors from the photo` : ''}`}
                 </figcaption>
               </figure>
               <figure>
@@ -714,11 +776,82 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
             </div>
 
             <div className="adm-controls-grid">
+              <div className="adm-field adm-col-span-2" style={{ padding: '12px', borderRadius: '10px', background: 'rgba(139, 92, 246, 0.08)', border: '1px solid rgba(139, 92, 246, 0.28)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                  <span style={{ fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                    <Sparkles size={14} /> AI Photo-to-Pixel Generator (Gemini Vision + Nano Banana 2.1)
+                  </span>
+                  <div className="adm-row-gap">
+                    {settings.aiArt && (
+                      <button
+                        type="button"
+                        className="adm-btn adm-btn-ghost adm-btn-sm"
+                        disabled={aiBusy}
+                        onClick={() =>
+                          setSettings((cur) => ({
+                            ...cur,
+                            aiArt: undefined,
+                            aiConcept: undefined,
+                            aiShape: undefined,
+                            aiOutlineStyle: undefined,
+                          }))
+                        }
+                      >
+                        Use Template Instead
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="adm-btn adm-btn-primary adm-btn-sm"
+                      disabled={aiBusy || busy}
+                      onClick={() => void generateAiBoard()}
+                    >
+                      <Sparkles size={14} /> {aiBusy ? 'Analyzing & Painting…' : settings.aiArt ? 'Regenerate AI Board' : 'Generate AI Board'}
+                    </button>
+                  </div>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px' }}>
+                  <label className="adm-field" style={{ margin: 0 }}>
+                    <span>Shape</span>
+                    <select value={aiShapePref} onChange={(e) => setAiShapePref(e.target.value as 'auto' | AiBoardShape)}>
+                      <option value="auto">Auto (AI picks best)</option>
+                      <option value="cutout">Shaped Cutout</option>
+                      <option value="stamp">Postage Stamp</option>
+                      <option value="circle">Circular Medallion</option>
+                      <option value="square">Full Square</option>
+                    </select>
+                  </label>
+                  <label className="adm-field" style={{ margin: 0 }}>
+                    <span>Outline Style</span>
+                    <select value={aiOutlinePref} onChange={(e) => setAiOutlinePref(e.target.value as 'auto' | AiOutlineStyle)}>
+                      <option value="auto">Auto (varied, mostly soft)</option>
+                      <option value="none">Soft Flat (no outlines)</option>
+                      <option value="colored">Colored Shading (no black)</option>
+                      <option value="dark">Light Dark Outline</option>
+                    </select>
+                  </label>
+                  <label className="adm-field" style={{ margin: 0 }}>
+                    <span>Optional Creative Hint</span>
+                    <input
+                      value={aiHint}
+                      onChange={(e) => setAiHint(e.target.value)}
+                      placeholder="e.g. cute red barn owl, sunset bridge…"
+                    />
+                  </label>
+                </div>
+              </div>
               <label className="adm-field adm-col-span-2">
-                <span>Puzzle Design (inspired by the photo)</span>
+                <span>Fallback Template Design (when not using AI Board)</span>
                 <select
                   value={settings.design ?? ''}
-                  onChange={(e) => setSetting('design', e.target.value || undefined)}
+                  onChange={(e) =>
+                    setSettings((cur) => ({
+                      ...cur,
+                      design: e.target.value || undefined,
+                      aiArt: undefined,
+                      aiConcept: undefined,
+                    }))
+                  }
                 >
                   <option value="">
                     Auto — {designName(suggestion.id)} ({suggestionReason})
@@ -867,7 +1000,7 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
               </h4>
               <p className="adm-empty" style={{ margin: '0 0 10px' }}>
                 Publishes the crisp original photo directly as a warm Polaroid postcard (no pixel-grid solver
-                verification required) and approves the submission (+250 Pop Cans for the neighbor).
+                verification required) and approves the submission (+100 Coins + 1 Sweet Corn for the neighbor).
               </p>
               <div className="adm-form-grid">
                 <div className="adm-field">
@@ -909,11 +1042,11 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
                 {linkedGallery && (
                   <button
                     type="button"
-                    className="adm-btn adm-btn-ghost"
+                    className="adm-btn adm-btn-danger"
                     disabled={busy}
                     onClick={() => setConfirmUnpublishGallery(linkedGallery)}
                   >
-                    <X size={14} /> Remove from Gallery
+                    <X size={14} /> Unpublish / Remove from Gallery
                   </button>
                 )}
               </div>
@@ -971,6 +1104,38 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
                 )}
             </div>
 
+            {/* Constructive Moderation / Quick Rejection Reason Picker */}
+            <div className="adm-subpanel" style={{ marginBottom: 12 }}>
+              <h4 style={{ margin: '0 0 6px', fontSize: 13 }}>
+                Polite Feedback for &ldquo;Needs a Tweak&rdquo; (shown in player&apos;s My Postcards)
+              </h4>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                {REJECTION_REASON_PRESETS.map((preset) => {
+                  const active = rejectionReason === preset;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      className={`adm-btn ${active ? 'adm-btn-amber' : 'adm-btn-ghost'}`}
+                      style={{ fontSize: 12, padding: '5px 10px' }}
+                      onClick={() => setRejectionReason(active ? '' : preset)}
+                    >
+                      {preset}
+                    </button>
+                  );
+                })}
+              </div>
+              <label className="adm-field">
+                <span>Custom feedback note (optional — overrides or extends preset)</span>
+                <input
+                  value={rejectionReason}
+                  maxLength={240}
+                  placeholder="Pick a preset above or type a friendly tip for resubmission…"
+                  onChange={(e) => setRejectionReason(e.target.value)}
+                />
+              </label>
+            </div>
+
             {/* Action Bar */}
             <div className="adm-action-bar">
               <button
@@ -990,7 +1155,10 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
                 onClick={() =>
                   void (canPublishGallery
                     ? publishToNeighborGallery()
-                    : saveSubmission({ status: 'approved' }, 'Submission approved (queue only).'))
+                    : saveSubmission(
+                        { status: 'approved', rejectionReason: '' },
+                        'Submission approved (queue only).',
+                      ))
                 }
               >
                 <CheckCircle2 size={15} />{' '}
@@ -1000,7 +1168,13 @@ export function PhotosPanel({ onToast }: { onToast: (msg: string) => void }) {
                 type="button"
                 className="adm-btn adm-btn-amber"
                 disabled={busy}
-                onClick={() => void saveSubmission({ status: 'rejected' }, 'Submission rejected.')}
+                onClick={() => {
+                  const cleanReason = rejectionReason.trim() || REJECTION_REASON_PRESETS[0];
+                  void saveSubmission(
+                    { status: 'rejected', rejectionReason: cleanReason, reviewNote: cleanReason },
+                    `Submission marked Needs a Tweak ("${cleanReason}").`,
+                  );
+                }}
               >
                 <XCircle size={15} /> Reject
               </button>

@@ -26,6 +26,9 @@ export interface QuantizeSettings extends CropSettings {
   mergeDistance: number;
 }
 
+export type AiBoardShape = 'cutout' | 'stamp' | 'circle' | 'square';
+export type AiOutlineStyle = 'none' | 'colored' | 'dark';
+
 export interface StudioSettings extends QuantizeSettings {
   tier: Tier;
   /** Wrap the picture in a postcard border that seals the inner colors (harder). */
@@ -34,6 +37,14 @@ export interface StudioSettings extends QuantizeSettings {
   design?: string;
   /** Color the design with the photo's own palette (default on). */
   photoColors?: boolean;
+  /** Custom AI-generated pixel board (Gemini Vision + Nano Banana 2.1); overrides template design when present. */
+  aiArt?: ArtFile;
+  /** Short AI concept description for Admin Studio display. */
+  aiConcept?: string;
+  /** Shape chosen for the AI-generated board. */
+  aiShape?: AiBoardShape;
+  /** Outline style chosen for the AI-generated board. */
+  aiOutlineStyle?: AiOutlineStyle;
 }
 
 export const DEFAULT_CROP: CropSettings = { focusX: 0.5, focusY: 0.5, zoom: 1 };
@@ -283,6 +294,427 @@ export function quantizePhoto(image: HTMLImageElement | HTMLCanvasElement, setti
       .join(''),
   );
   return { rows, legend };
+}
+
+/**
+ * Snaps an AI-generated pixel-art illustration (e.g. from Nano Banana 2.1) cleanly into a playable
+ * square pixel-art board ({ rows, legend }) in the browser:
+ * - Supports exterior flood-fill `cutout` (auto-detects corner backdrop like #FF00FF so interior highlights stay intact)
+ * - Supports scalloped cream `stamp` and clean `circle` medallion masks
+ * - Only preserves dark ink lines when `outlineStyle === 'dark'` (so soft/colored-shading art stays airy & vibrant)
+ */
+export function snapAiPixelArtToBoard(
+  image: HTMLImageElement | HTMLCanvasElement,
+  opts: {
+    size: number;
+    colors: number;
+    shape: AiBoardShape;
+    outlineStyle: AiOutlineStyle;
+    ensurePeel?: boolean;
+    peelMax?: number;
+  },
+): ArtFile {
+  const preserveDark = opts.outlineStyle === 'dark';
+  const stampPad = opts.shape === 'stamp' ? (preserveDark ? 3 : 2) : 0;
+  const SIDE = Math.max(16, Math.min(36, Math.round(opts.size)));
+  const INNER = Math.max(10, SIDE - stampPad * 2);
+  const SUB_N = 6;
+  const px = INNER * SUB_N;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = px;
+  canvas.height = px;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('This device cannot process images.');
+  ctx.imageSmoothingQuality = 'high';
+  const w = image instanceof HTMLImageElement ? image.naturalWidth : image.width;
+  const h = image instanceof HTMLImageElement ? image.naturalHeight : image.height;
+  const cropSide = Math.min(w, h);
+  ctx.drawImage(image, (w - cropSide) / 2, (h - cropSide) / 2, cropSide, cropSide, 0, 0, px, px);
+  const data = ctx.getImageData(0, 0, px, px).data;
+
+  const isDarkInk = (lab: Lab) => lab[0] < 27 && Math.hypot(lab[1], lab[2]) < 24;
+  const cells: Array<{ rgb: Rgb; lab: Lab } | null> = [];
+  for (let r = 0; r < INNER; r += 1) {
+    for (let c = 0; c < INNER; c += 1) {
+      const samples: Rgb[] = [];
+      for (let dy = 1; dy < SUB_N - 1; dy += 1) {
+        for (let dx = 1; dx < SUB_N - 1; dx += 1) {
+          const i = ((r * SUB_N + dy) * px + (c * SUB_N + dx)) * 4;
+          samples.push([data[i], data[i + 1], data[i + 2]]);
+        }
+      }
+      const labs = samples.map(rgbToLab);
+      if (preserveDark) {
+        const darkIdx = labs.findIndex(isDarkInk);
+        const darkCount = labs.filter(isDarkInk).length;
+        if (darkIdx >= 0 && darkCount >= labs.length * 0.55) {
+          cells.push({ rgb: samples[darkIdx], lab: labs[darkIdx] });
+          continue;
+        }
+      }
+      let best = 0;
+      let bestScore = Infinity;
+      labs.forEach((lab, index) => {
+        let score = 0;
+        for (const other of labs) score += distance(lab, other);
+        if (score < bestScore) {
+          bestScore = score;
+          best = index;
+        }
+      });
+      cells.push({ rgb: samples[best], lab: labs[best] });
+    }
+  }
+
+  // Exterior flood-fill background removal for cutouts (never punches out interior white/highlights)
+  if (opts.shape === 'cutout') {
+    const corners = [0, INNER - 1, (INNER - 1) * INNER, INNER * INNER - 1].filter((idx) => cells[idx]);
+    let refLab: Lab | null = corners.length ? cells[corners[0]]!.lab : null;
+    if (corners.length >= 2) {
+      let bestScore = Infinity;
+      for (const i of corners) {
+        const score = corners.reduce((sum, j) => sum + distance(cells[i]!.lab, cells[j]!.lab), 0);
+        if (score < bestScore) {
+          bestScore = score;
+          refLab = cells[i]!.lab;
+        }
+      }
+    }
+    if (refLab) {
+      const visited = new Uint8Array(INNER * INNER);
+      const queue: number[] = [];
+      const pushIfBg = (r: number, c: number) => {
+        if (r < 0 || c < 0 || r >= INNER || c >= INNER) return;
+        const idx = r * INNER + c;
+        if (visited[idx] || !cells[idx]) return;
+        if (distance(cells[idx]!.lab, refLab!) <= 26) {
+          visited[idx] = 1;
+          queue.push(idx);
+        }
+      };
+      for (let c = 0; c < INNER; c += 1) {
+        pushIfBg(0, c);
+        pushIfBg(INNER - 1, c);
+      }
+      for (let r = 0; r < INNER; r += 1) {
+        pushIfBg(r, 0);
+        pushIfBg(r, INNER - 1);
+      }
+      let head = 0;
+      while (head < queue.length) {
+        const idx = queue[head++];
+        const r = Math.floor(idx / INNER);
+        const c = idx % INNER;
+        pushIfBg(r - 1, c);
+        pushIfBg(r + 1, c);
+        pushIfBg(r, c - 1);
+        pushIfBg(r, c + 1);
+      }
+      for (let i = 0; i < visited.length; i += 1) if (visited[i]) cells[i] = null;
+      // Clear enclosed interior holes too when using hot-magenta chroma-key (#FF00FF)
+      if (refLab[1] > 60 && refLab[2] < -40) {
+        for (let i = 0; i < cells.length; i += 1) {
+          if (cells[i] && distance(cells[i]!.lab, refLab) <= 32) cells[i] = null;
+        }
+      }
+    }
+  }
+
+  const OUTLINE_CLUSTER = 999;
+  const outlineMask = new Uint8Array(cells.length);
+  if (preserveDark) {
+    let inkCount = 0;
+    for (let i = 0; i < cells.length; i += 1) {
+      if (cells[i] && isDarkInk(cells[i]!.lab)) {
+        outlineMask[i] = 1;
+        inkCount += 1;
+      }
+    }
+    if (inkCount < 8) outlineMask.fill(0);
+  }
+  const hasInk = outlineMask.some((v) => v === 1);
+  const solid = cells
+    .map((cell, index) => [cell, index] as const)
+    .filter((entry): entry is [{ rgb: Rgb; lab: Lab }, number] => Boolean(entry[0]) && !outlineMask[entry[1]]);
+
+  const targetColors = Math.max(4, Math.min(9, Math.round(opts.colors)));
+  const kSlots = Math.max(3, targetColors - (hasInk ? 1 : 0));
+
+  let seed = 1234;
+  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  const K = kSlots + 3;
+  const centers: Lab[] = solid.length ? [solid[Math.floor(random() * solid.length)][0].lab] : [[50, 0, 0]];
+  while (centers.length < K && solid.length > 0) {
+    const weights = solid.map(([cell]) => Math.min(...centers.map((c) => distance(cell.lab, c))) ** 2);
+    const total = weights.reduce((a, b) => a + b, 0);
+    if (total === 0) break;
+    let pick = random() * total;
+    let index = 0;
+    while (index < weights.length - 1 && pick > weights[index]) pick -= weights[index++];
+    centers.push(solid[index][0].lab);
+  }
+
+  let assignment = new Array<number>(cells.length).fill(-1);
+  for (let i = 0; i < cells.length; i += 1) if (outlineMask[i]) assignment[i] = OUTLINE_CLUSTER;
+
+  for (let iter = 0; iter < 28; iter += 1) {
+    for (const [cell, idx] of solid) {
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      centers.forEach((center, ci) => {
+        const d = distance(cell.lab, center);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = ci;
+        }
+      });
+      assignment[idx] = bestIdx;
+    }
+    const sums = centers.map(() => [0, 0, 0, 0]);
+    for (const [cell, idx] of solid) {
+      const s = sums[assignment[idx]];
+      if (!s) continue;
+      s[0] += cell.lab[0];
+      s[1] += cell.lab[1];
+      s[2] += cell.lab[2];
+      s[3] += 1;
+    }
+    sums.forEach((s, ci) => {
+      if (s[3] > 0) centers[ci] = [s[0] / s[3], s[1] / s[3], s[2] / s[3]];
+    });
+  }
+
+  const counts = () => {
+    const map = new Map<number, number>();
+    assignment.forEach((v) => {
+      if (v >= 0 && v !== OUTLINE_CLUSTER) map.set(v, (map.get(v) ?? 0) + 1);
+    });
+    return map;
+  };
+  const remap = (from: number, to: number) => {
+    assignment = assignment.map((v) => (v === from ? to : v));
+  };
+
+  const mergeDist = preserveDark ? 15 : 16;
+  for (let guard = 0; guard < 48; guard += 1) {
+    const map = counts();
+    const tiny = [...map.entries()].find(([, n]) => n < 7);
+    if (tiny && map.size > 3) {
+      const [ci] = tiny;
+      const nearest = [...map.keys()]
+        .filter((k) => k !== ci)
+        .sort((a, b) => distance(centers[ci], centers[a]) - distance(centers[ci], centers[b]))[0];
+      if (nearest !== undefined) {
+        remap(ci, nearest);
+        continue;
+      }
+    }
+    const live = [...map.keys()];
+    let bestPair: [number, number] | null = null;
+    let bestD = Infinity;
+    for (const a of live) {
+      for (const b of live) {
+        if (a >= b) continue;
+        const d = distance(centers[a], centers[b]);
+        if (d < bestD) {
+          bestD = d;
+          bestPair = [a, b];
+        }
+      }
+    }
+    if (!bestPair) break;
+    if (map.size > kSlots || bestD < mergeDist) {
+      const [a, b] = bestPair;
+      const keep = (map.get(a) ?? 0) >= (map.get(b) ?? 0) ? a : b;
+      remap(keep === a ? b : a, keep);
+      continue;
+    }
+    break;
+  }
+
+  const finalCounts = counts();
+  const used = [...finalCounts.keys()].sort((a, b) => (finalCounts.get(b) ?? 0) - (finalCounts.get(a) ?? 0));
+  const legend: Record<string, string> = {};
+  const charFor = new Map<number, string>();
+  used.forEach((ci, idx) => {
+    const members = solid.filter(([, cellIdx]) => assignment[cellIdx] === ci);
+    const avg = [0, 1, 2].map((k) => Math.round(members.reduce((sum, [m]) => sum + m.rgb[k], 0) / members.length)) as Rgb;
+    const isNeutral = Math.max(...avg) - Math.min(...avg) < 18;
+    legend[CHARS[idx]] = rgbToHex(isNeutral ? avg : saturate(avg, 1.15));
+    charFor.set(ci, CHARS[idx]);
+  });
+
+  let inkChar: string | null = null;
+  if (hasInk) {
+    inkChar = CHARS[Object.keys(legend).length];
+    legend[inkChar] = '#241d2e';
+    charFor.set(OUTLINE_CLUSTER, inkChar);
+  }
+
+  let gridChars = Array.from({ length: SIDE }, (_, r) =>
+    Array.from({ length: SIDE }, (__, c) => {
+      const y = r - stampPad;
+      const x = c - stampPad;
+      if (y < 0 || x < 0 || y >= INNER || x >= INNER) return '.';
+      const val = assignment[y * INNER + x];
+      return val < 0 ? '.' : (charFor.get(val) ?? '.');
+    }),
+  );
+
+  const getOrAddAccentChar = (hex: string, maxLabDist = 14) => {
+    const targetLab = rgbToLab(hexToRgb(hex));
+    let bestKey: string | null = null;
+    let bestDist = Infinity;
+    for (const [k, existingHex] of Object.entries(legend)) {
+      const d = distance(rgbToLab(hexToRgb(existingHex)), targetLab);
+      if (d < bestDist) {
+        bestDist = d;
+        bestKey = k;
+      }
+    }
+    if (bestKey && bestDist < maxLabDist) return bestKey;
+    const nextKey = CHARS[Object.keys(legend).length];
+    if (!nextKey) return bestKey ?? Object.keys(legend)[0];
+    legend[nextKey] = hex;
+    return nextKey;
+  };
+
+  if (opts.shape === 'stamp') {
+    const stampChar = getOrAddAccentChar('#f4ead2', 10);
+    for (let r = 0; r < SIDE; r += 1) {
+      for (let c = 0; c < SIDE; c += 1) {
+        const onOuter = r === 0 || r === SIDE - 1 || c === 0 || c === SIDE - 1;
+        const onPerf = r === 1 || r === SIDE - 2 || c === 1 || c === SIDE - 2;
+        const onInner = r === 2 || r === SIDE - 3 || c === 2 || c === SIDE - 3;
+        if (onOuter) {
+          const corner = (r === 0 || r === SIDE - 1) && (c === 0 || c === SIDE - 1);
+          const notch = ((r === 0 || r === SIDE - 1) && c % 2 === 1) || ((c === 0 || c === SIDE - 1) && r % 2 === 1);
+          gridChars[r][c] = corner || notch ? '.' : stampChar;
+        } else if (onPerf) {
+          gridChars[r][c] = stampChar;
+        } else if (onInner && preserveDark && inkChar) {
+          gridChars[r][c] = inkChar;
+        }
+      }
+    }
+  } else if (opts.shape === 'circle') {
+    const mid = (SIDE - 1) / 2;
+    const outerR = SIDE / 2 - 0.35;
+    for (let r = 0; r < SIDE; r += 1) {
+      for (let c = 0; c < SIDE; c += 1) {
+        if (Math.hypot(r - mid, c - mid) > outerR) gridChars[r][c] = '.';
+      }
+    }
+    const ringChar = preserveDark && inkChar ? inkChar : getOrAddAccentChar('#c9963a', 12);
+    const next = gridChars.map((row) => row.slice());
+    for (let r = 0; r < SIDE; r += 1) {
+      for (let c = 0; c < SIDE; c += 1) {
+        if (gridChars[r][c] === '.') continue;
+        const onEdge =
+          r === 0 || r === SIDE - 1 || c === 0 || c === SIDE - 1 ||
+          gridChars[r - 1][c] === '.' || gridChars[r + 1][c] === '.' ||
+          gridChars[r][c - 1] === '.' || gridChars[r][c + 1] === '.';
+        if (onEdge) next[r][c] = ringChar;
+      }
+    }
+    gridChars = next;
+  } else if (opts.ensurePeel) {
+    const findExt = (g: string[][]) => {
+      const n = g.length;
+      const ext = Array.from({ length: n }, () => new Uint8Array(n));
+      const q: [number, number][] = [];
+      const push = (r: number, c: number) => {
+        if (r < 0 || c < 0 || r >= n || c >= n || ext[r][c] || g[r][c] !== '.') return;
+        ext[r][c] = 1;
+        q.push([r, c]);
+      };
+      for (let i = 0; i < n; i += 1) {
+        push(0, i);
+        push(n - 1, i);
+        push(i, 0);
+        push(i, n - 1);
+      }
+      for (let head = 0; head < q.length; head += 1) {
+        const [r, c] = q[head];
+        push(r - 1, c);
+        push(r + 1, c);
+        push(r, c - 1);
+        push(r, c + 1);
+      }
+      return ext;
+    };
+    let n = gridChars.length;
+    let ext = findExt(gridChars);
+    let hasExt = false;
+    const perimSet = new Set<string>();
+    for (let r = 0; r < n; r += 1) {
+      for (let c = 0; c < n; c += 1) {
+        if (ext[r][c]) hasExt = true;
+        const ch = gridChars[r][c];
+        if (ch === '.') continue;
+        if (
+          r === 0 || r === n - 1 || c === 0 || c === n - 1 ||
+          ext[r - 1][c] || ext[r + 1][c] || ext[r][c - 1] || ext[r][c + 1]
+        ) {
+          perimSet.add(ch);
+        }
+      }
+    }
+    if (perimSet.size > (opts.peelMax ?? 3)) {
+      const rimChar = getOrAddAccentChar('#f6efe0', 14);
+      if (!hasExt) {
+        if (n + 2 <= 36) {
+          gridChars = Array.from({ length: n + 2 }, (_, r) =>
+            Array.from({ length: n + 2 }, (__, c) =>
+              r === 0 || r === n + 1 || c === 0 || c === n + 1 ? rimChar : gridChars[r - 1][c - 1],
+            ),
+          );
+        } else {
+          for (let i = 0; i < n; i += 1) {
+            gridChars[0][i] = rimChar;
+            gridChars[n - 1][i] = rimChar;
+            gridChars[i][0] = rimChar;
+            gridChars[i][n - 1] = rimChar;
+          }
+        }
+      } else {
+        let touchesEdge = false;
+        for (let i = 0; i < n; i += 1) {
+          if (gridChars[0][i] !== '.' || gridChars[n - 1][i] !== '.' || gridChars[i][0] !== '.' || gridChars[i][n - 1] !== '.') {
+            touchesEdge = true;
+            break;
+          }
+        }
+        if (touchesEdge && n + 2 <= 36) {
+          gridChars = Array.from({ length: n + 2 }, (_, r) =>
+            Array.from({ length: n + 2 }, (__, c) =>
+              r === 0 || r === n + 1 || c === 0 || c === n + 1 ? '.' : gridChars[r - 1][c - 1],
+            ),
+          );
+          n = gridChars.length;
+          ext = findExt(gridChars);
+        }
+        const next = gridChars.map((row) => row.slice());
+        for (let r = 0; r < n; r += 1) {
+          for (let c = 0; c < n; c += 1) {
+            if (!ext[r][c]) continue;
+            const touchesSolid =
+              (r > 0 && gridChars[r - 1][c] !== '.') ||
+              (r < n - 1 && gridChars[r + 1][c] !== '.') ||
+              (c > 0 && gridChars[r][c - 1] !== '.') ||
+              (c < n - 1 && gridChars[r][c + 1] !== '.');
+            if (touchesSolid) next[r][c] = rimChar;
+          }
+        }
+        gridChars = next;
+      }
+    }
+  }
+
+  const liveKeys = new Set(gridChars.flat().filter((ch) => ch !== '.'));
+  for (const k of Object.keys(legend)) if (!liveKeys.has(k)) delete legend[k];
+  return { rows: gridChars.map((row) => row.join('')), legend };
 }
 
 /* ---------- level construction ---------- */

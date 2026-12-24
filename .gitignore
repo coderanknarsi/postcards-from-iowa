@@ -13,5 +13,6 @@ supabase/.branches/
 *.keystore
 android/keystore.properties
 reports/
+tmp/
 
 

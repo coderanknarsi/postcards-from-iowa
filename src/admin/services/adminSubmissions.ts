@@ -4,7 +4,7 @@ import {
 } from '../../communityPhotos';
 import { weekKeyForDate, type ScheduleInput, type FeaturedPuzzle } from '../../featured';
 import type { ArtFile } from '../../levels';
-import type { StudioSettings } from '../../photoToLevel';
+import type { AiBoardShape, AiOutlineStyle, StudioSettings } from '../../photoToLevel';
 import {
   FEATURED_STORE,
   GALLERY_STORE,
@@ -36,6 +36,9 @@ interface SubmissionRow {
   focus_y: number;
   zoom: number;
   review_note: string | null;
+  rejection_reason?: string | null;
+  captured_season?: string | null;
+  author_key?: string | null;
   studio: StudioSettings | null;
   slug: string | null;
   featured_on: string | null;
@@ -53,6 +56,8 @@ interface FeaturedRow {
   seed: number;
   photo_path: string;
   submission_id: string | null;
+  captured_season?: string | null;
+  author_key?: string | null;
   sponsor_id?: string | null;
   sponsorship_id?: string | null;
   sponsor_name?: string | null;
@@ -141,6 +146,9 @@ export async function listAdminSubmissions(): Promise<PhotoSubmission[]> {
     credit: row.credit,
     rightsConfirmed: true,
     reviewNote: row.review_note ?? undefined,
+    rejectionReason: row.rejection_reason ?? undefined,
+    capturedSeason: (row.captured_season ?? '').trim() || undefined,
+    authorKey: (row.author_key ?? '').trim() || undefined,
     studio: row.studio ?? undefined,
     slug: row.slug ?? undefined,
     featuredOn: row.featured_on ?? undefined,
@@ -218,6 +226,8 @@ export async function updateAdminSubmission(
   const columns: Record<string, unknown> = {};
   if (patch.status !== undefined) columns.status = patch.status;
   if (patch.reviewNote !== undefined) columns.review_note = patch.reviewNote;
+  if (patch.rejectionReason !== undefined) columns.rejection_reason = patch.rejectionReason || null;
+  if (patch.capturedSeason !== undefined) columns.captured_season = patch.capturedSeason;
   if (patch.studio !== undefined) columns.studio = patch.studio;
   if (patch.slug !== undefined) columns.slug = patch.slug;
   if (patch.title !== undefined) columns.title = patch.title;
@@ -226,8 +236,14 @@ export async function updateAdminSubmission(
   if (patch.story !== undefined) columns.story = patch.story;
   if (patch.credit !== undefined) columns.credit = patch.credit;
   if (patch.featuredOn !== undefined) columns.featured_on = patch.featuredOn || null;
-  const { error } = await withTimeout(sb.from('submissions').update(columns).eq('id', id));
-  if (error) throw new Error(error.message);
+  let res = await withTimeout(sb.from('submissions').update(columns).eq('id', id));
+  if (res.error && /column|schema cache/i.test(res.error.message)) {
+    const fallback = { ...columns };
+    delete fallback.rejection_reason;
+    delete fallback.captured_season;
+    res = await withTimeout(sb.from('submissions').update(fallback).eq('id', id));
+  }
+  if (res.error) throw new Error(res.error.message);
   const all = await listAdminSubmissions();
   const updated = all.find((item) => item.id === id);
   if (!updated) throw new Error('That submission no longer exists.');
@@ -297,6 +313,8 @@ export async function listScheduledFeaturedPuzzles(fromDay?: string): Promise<Fe
     seed: row.seed,
     photo: sb.storage.from('featured').getPublicUrl(row.photo_path).data.publicUrl,
     submissionId: row.submission_id ?? undefined,
+    capturedSeason: (row.captured_season ?? '').trim() || undefined,
+    authorKey: (row.author_key ?? '').trim() || undefined,
     sponsorId: row.sponsor_id ?? undefined,
     sponsorshipId: row.sponsorship_id ?? undefined,
     sponsorName: row.sponsor_name ?? undefined,
@@ -555,6 +573,53 @@ export async function unpublishAdminCommunityPhoto(id: string): Promise<void> {
   }
 }
 
+export interface GenerateAiBoardInput {
+  photoDataUrl: string;
+  title?: string;
+  town?: string;
+  county?: string;
+  story?: string;
+  size?: number;
+  tier?: string;
+  shape?: 'auto' | AiBoardShape;
+  outline?: 'auto' | AiOutlineStyle;
+  hint?: string;
+}
+
+export interface GenerateAiBoardResult {
+  photoElements: string;
+  concept: string;
+  shape: AiBoardShape;
+  outlineStyle: AiOutlineStyle;
+  targetColors: number;
+  imageDataUrl: string;
+}
+
+export async function generateAdminAiLevelArt(input: GenerateAiBoardInput): Promise<GenerateAiBoardResult> {
+  if (isAdminDevSandboxActive()) {
+    throw new Error('AI Board generation requires a live signed-in Supabase Admin session (not local dev sandbox).');
+  }
+  const sb = getAdminSupabase();
+  const { data, error } = await withTimeout(
+    sb.functions.invoke('generate-level-art', { body: input }),
+    60_000,
+  );
+  if (error) {
+    throw new Error(error.message || 'Could not reach generate-level-art Edge Function.');
+  }
+  const res = (data ?? {}) as Partial<GenerateAiBoardResult> & { error?: string };
+  if (res.error) throw new Error(res.error);
+  if (!res.imageDataUrl) throw new Error('AI generator returned no image.');
+  return {
+    photoElements: res.photoElements ?? '',
+    concept: res.concept ?? 'AI Pixel Board',
+    shape: res.shape ?? 'square',
+    outlineStyle: res.outlineStyle ?? 'colored',
+    targetColors: res.targetColors ?? 6,
+    imageDataUrl: res.imageDataUrl,
+  };
+}
+
 export {
   listAdminSubmissions as adminListSubmissions,
   submitAdminStudioPhoto as adminImportPhotoSubmission,
@@ -566,4 +631,5 @@ export {
   listAdminCommunityPhotos as adminListCommunityPhotos,
   publishAdminCommunityPhoto as adminPublishCommunityPhoto,
   unpublishAdminCommunityPhoto as adminUnpublishCommunityPhoto,
+  generateAdminAiLevelArt as adminGenerateAiLevelArt,
 };

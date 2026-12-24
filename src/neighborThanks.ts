@@ -8,6 +8,60 @@ import { STORAGE_PREFIX } from './brand';
 import { getSupabase, supabaseConfigured, withTimeout } from './supabase';
 
 const THANKS_STORAGE_KEY = `${STORAGE_PREFIX}:neighbor-thanks:v1`;
+export const THANKS_ACTOR_STORAGE_KEY = `${STORAGE_PREFIX}:thanks-actor:v1`;
+
+function thanksActorKey(): string {
+  try {
+    const existing = localStorage.getItem(THANKS_ACTOR_STORAGE_KEY);
+    if (existing && existing.length >= 8) return existing;
+    const raw =
+      typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? `dev_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`
+        : `dev_${Math.random().toString(36).slice(2, 14)}${Date.now().toString(36)}`;
+    localStorage.setItem(THANKS_ACTOR_STORAGE_KEY, raw);
+    return raw;
+  } catch {
+    return 'dev_anonymous_neighbor';
+  }
+}
+
+function ordinal(n: number): string {
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  switch (n % 10) {
+    case 1:
+      return `${n}st`;
+    case 2:
+      return `${n}nd`;
+    case 3:
+      return `${n}rd`;
+    default:
+      return `${n}th`;
+  }
+}
+
+/** Extracts the public first name from a postcard credit like "Sarah from Decorah" -> "Sarah". */
+export function neighborDisplayName(credit?: string): string {
+  const clean = (credit ?? '').trim();
+  if (!clean) return 'this neighbor';
+  const beforeFrom = clean.split(/\s+from\s+/i)[0]?.trim() || clean;
+  if (/^an?\s+/i.test(beforeFrom)) return 'this neighbor';
+  return beforeFrom;
+}
+
+/** Warm feedback string after sending thanks, e.g. "You're the 15th neighbor to thank Sarah!". */
+export function formatThanksFeedback(count: number, credit?: string): string {
+  const safeCount = Math.max(1, Math.floor(count || 1));
+  const who = neighborDisplayName(credit);
+  if (safeCount === 1) {
+    return who === 'this neighbor'
+      ? "You're the 1st neighbor to send thanks!"
+      : `You're the 1st neighbor to thank ${who}!`;
+  }
+  return who === 'this neighbor'
+    ? `You're the ${ordinal(safeCount)} neighbor to send thanks!`
+    : `You're the ${ordinal(safeCount)} neighbor to thank ${who}!`;
+}
 
 interface StoredThanksState {
   thankedKeys: string[];
@@ -87,22 +141,33 @@ export async function sendNeighborThanks(opts: {
   if (supabaseConfigured && targetKey) {
     try {
       const supabase = await getSupabase();
-      const { data, error } = await withTimeout(
+      const actorKey = thanksActorKey();
+      let res = await withTimeout(
         supabase.rpc('increment_neighbor_thanks', {
           p_target_kind: targetKind,
           p_target_key: targetKey,
+          p_actor_key: actorKey,
         }),
         8000,
       );
-      if (!error && typeof data === 'number' && Number.isFinite(data) && data > 0) {
-        const synced = Math.max(optimistic, Math.floor(data));
+      if (res.error && /function|argument|signature|schema cache/i.test(res.error.message)) {
+        res = await withTimeout(
+          supabase.rpc('increment_neighbor_thanks', {
+            p_target_kind: targetKind,
+            p_target_key: targetKey,
+          }),
+          8000,
+        );
+      }
+      if (!res.error && typeof res.data === 'number' && Number.isFinite(res.data) && res.data > 0) {
+        const synced = Math.max(optimistic, Math.floor(res.data));
         const latest = readState();
         latest.counts[localKey] = synced;
         writeState(latest);
         return { thanked: true, count: synced, alreadyThanked: false };
       }
     } catch {
-      // Offline or migration not yet pushed: keep optimistic local count cleanly.
+      // Offline, rate-limited, or migration not yet pushed: keep optimistic local count cleanly.
     }
   }
 

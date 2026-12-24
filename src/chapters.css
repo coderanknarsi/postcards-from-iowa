@@ -526,3 +526,136 @@
     width: 30%;
   }
 }
+
+/* ---------- 99-County Representation Map Coverage Tiers ---------- */
+
+.map-representation-head {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #fff6e2 0%, #f9e6c1 100%);
+  border: 1.5px solid #e3c28a;
+}
+
+.map-representation-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.map-representation-top b {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #4a2910;
+}
+
+.map-representation-top span {
+  font-size: 11px;
+  font-weight: 700;
+  color: #8a5e32;
+}
+
+.map-representation-bar {
+  height: 7px;
+  border-radius: 99px;
+  overflow: hidden;
+  background: rgba(130, 85, 40, 0.16);
+}
+
+.map-representation-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #62c74c 0%, #2f9638 100%);
+  transition: width 0.35s ease;
+}
+
+.county {
+  cursor: pointer;
+}
+
+.county-cov-none {
+  fill: #e7dfd0;
+}
+
+.county-cov-none:hover {
+  fill: #dcd0ba;
+}
+
+.county-cov-growing {
+  fill: #a7dc8f;
+}
+
+.county-cov-growing:hover {
+  fill: #90d174;
+}
+
+.county-cov-featured {
+  fill: #f6bf52;
+}
+
+.county-cov-featured:hover {
+  fill: #efa932;
+}
+
+.county-cov-thriving {
+  fill: #45a849;
+}
+
+.county-cov-thriving:hover {
+  fill: #35943a;
+}
+
+.map-photo-badge circle {
+  fill: #fffaf0;
+  stroke: #5a3816;
+  stroke-width: 1.5;
+}
+
+.map-photo-badge.cov-featured circle {
+  fill: #fff1b8;
+  stroke: #b45309;
+}
+
+.map-photo-badge.cov-thriving circle {
+  fill: #246f2b;
+  stroke: #fffaf0;
+}
+
+.map-photo-badge text {
+  text-anchor: middle;
+  font-size: 8.5px;
+  font-weight: 800;
+  fill: #4a2910;
+  pointer-events: none;
+}
+
+.map-photo-badge.cov-thriving text {
+  fill: #ffffff;
+}
+
+.map-count-pip circle {
+  fill: #c9362b;
+  stroke: #ffffff;
+  stroke-width: 1.4;
+}
+
+.map-count-pip text {
+  text-anchor: middle;
+  font-size: 7.5px;
+  font-weight: 900;
+  fill: #ffffff;
+  pointer-events: none;
+}
+
+.lg-cov-none { background: #e7dfd0; }
+.lg-cov-growing { background: #a7dc8f; }
+.lg-cov-featured { background: #f6bf52; }
+.lg-cov-thriving { background: #45a849; }

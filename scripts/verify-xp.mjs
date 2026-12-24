@@ -432,6 +432,82 @@ assert.equal(xp.rankForPopCans(75_000).nextTitle, null);
   });
   assert.ok(landmarkShare.includes('Roseman Covered Bridge'), 'Landmark share includes landmark title');
   assert.ok(landmarkShare.includes('Can you beat my county?'), 'Landmark share includes neighbor challenge hook');
+
+  // /play referral URL builder + clean printed postcard footer
+  assert.equal(
+    sh.buildPlayShareUrl(),
+    'https://postcardsfromthemidwest.com/play',
+    'buildPlayShareUrl without referral returns clean live /play URL',
+  );
+  assert.equal(
+    sh.buildPlayShareUrl('PolkFarmer'),
+    'https://postcardsfromthemidwest.com/play?ref=PolkFarmer',
+    'buildPlayShareUrl appends valid ref query param',
+  );
+  assert.equal(
+    sh.buildPlayShareUrl('IA-7K4M2', 'https://postcardsfromthemidwest.com/play?utm_source=postcard'),
+    'https://postcardsfromthemidwest.com/play?utm_source=postcard&ref=IA-7K4M2',
+    'buildPlayShareUrl preserves existing query params when adding ref',
+  );
+  const specialRef = 'Jane & Bob+1#Iowa';
+  const specialUrl = sh.buildPlayShareUrl(specialRef);
+  assert.ok(
+    specialUrl.startsWith('https://postcardsfromthemidwest.com/play?ref='),
+    'buildPlayShareUrl anchors to live postcardsfromthemidwest.com/play',
+  );
+  assert.equal(
+    new URL(specialUrl).searchParams.get('ref'),
+    specialRef,
+    'buildPlayShareUrl properly encodes and round-trips special characters in referral codes',
+  );
+  assert.equal(
+    sh.PRINTED_POSTCARD_FOOTER,
+    'Play free on iOS & Android • postcardsfromthemidwest.com/play',
+    'Printed postcard footer stays clean regardless of referral code',
+  );
+  assert.ok(
+    !sh.PRINTED_POSTCARD_FOOTER.includes('ref=') && !sh.PRINTED_POSTCARD_FOOTER.includes('localhost'),
+    'Printed postcard footer never leaks referral params or localhost',
+  );
+
+  // Cumulative photo submission rewards: approved + featured in a single admin action pays BOTH (+100 + 250 = +350 Coins, +1 Sweet Corn)
+  const cumBaseProg = { ...prog.defaultProgress(), diesel: 2 };
+  const cumBaseCoins = cumBaseProg.coins;
+  const cumBaseDiesel = cumBaseProg.diesel;
+  const cumulativeRes = prog.reconcilePhotoSubmissionXp(cumBaseProg, [
+    {
+      id: 'sub-cumulative-1',
+      title: 'Loess Hills Sunset',
+      county: 'Monona County',
+      town: 'Onawa',
+      status: 'approved',
+      galleryPublished: true,
+      featuredOn: '2026-12-21',
+    },
+  ]);
+  assert.equal(cumulativeRes.notices.length, 2, 'Simultaneous approval + Weekly Feature emits both reward notices');
+  assert.equal(
+    cumulativeRes.progress.coins - cumBaseCoins,
+    prog.PHOTO_APPROVED_COINS + prog.PHOTO_FEATURED_BONUS_COINS,
+    'Player receives both +100 Coins (approved) and +250 Coins (featured) cumulatively',
+  );
+  assert.equal(
+    cumulativeRes.progress.diesel - cumBaseDiesel,
+    prog.PHOTO_APPROVED_DIESEL,
+    'Player receives +1 Sweet Corn alongside cumulative Coins',
+  );
+  const repeatRes = prog.reconcilePhotoSubmissionXp(cumulativeRes.progress, [
+    {
+      id: 'sub-cumulative-1',
+      title: 'Loess Hills Sunset',
+      county: 'Monona County',
+      town: 'Onawa',
+      status: 'approved',
+      galleryPublished: true,
+      featuredOn: '2026-12-21',
+    },
+  ]);
+  assert.equal(repeatRes.notices.length, 0, 'Idempotent reconciliation never double-pays cumulative photo rewards');
 }
 
 // 12. Clean Daily Puzzle Speed Tiebreaker, 0-Pop-Can Replays, Central Time Daily Key & Supporter Pass Fairness

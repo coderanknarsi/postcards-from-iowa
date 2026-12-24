@@ -32,6 +32,12 @@
       ]
     },
     {
+      "source": "/media/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=86400" }
+      ]
+    },
+    {
       "source": "/postcards/(.*)",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=86400" },
@@ -45,7 +51,7 @@
       ]
     },
     {
-      "source": "/(index\\.html|privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt|robots\\.txt|sitemap\\.xml|site/.*)",
+      "source": "/(index\\.html|play|play/|play/index\\.html|play/.*|partners|partners/|partners\\.html|privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt|robots\\.txt|sitemap\\.xml|site/.*|media/.*)",
       "headers": [
         { "key": "X-Robots-Tag", "value": "all" }
       ]
@@ -78,7 +84,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!assets/|site/|postcards/|favicon\\.svg|privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt|robots\\.txt|sitemap\\.xml).*)",
+      "source": "/((?!assets/|site/|media/|postcards/|favicon\\.svg|privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt|robots\\.txt|sitemap\\.xml).*)",
       "has": [
         { "type": "host", "value": "postcards-from-iowa-admin.vercel.app" }
       ],
@@ -97,7 +103,23 @@
       "destination": "/ops.html"
     },
     {
-      "source": "/((?!assets/|site/|postcards/|favicon\\.svg|ops\\.html|privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt|robots\\.txt|sitemap\\.xml).*)",
+      "source": "/partners",
+      "destination": "/partners.html"
+    },
+    {
+      "source": "/partners/",
+      "destination": "/partners.html"
+    },
+    {
+      "source": "/play",
+      "destination": "/play/index.html"
+    },
+    {
+      "source": "/play/",
+      "destination": "/play/index.html"
+    },
+    {
+      "source": "/((?!assets/|site/|media/|postcards/|play/|favicon\\.svg|ops\\.html|partners\\.html|privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt|robots\\.txt|sitemap\\.xml).*)",
       "destination": "/index.html"
     }
   ]

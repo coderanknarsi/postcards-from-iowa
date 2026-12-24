@@ -34,6 +34,12 @@ export interface CommunityPhoto {
   publishedAt: string;
   /** Number of neighbor thanks hearts received on this postcard. */
   thanksCount?: number;
+  /** Optional month/season when the photo was taken, e.g. 'Fall 2026'. */
+  capturedSeason?: string;
+  /** Opaque public author identifier for 'More postcards by [Name]' (never raw user_id/email). */
+  authorKey?: string;
+  /** YYYY-MM-DD if this postcard was also spotlighted as a Weekly Neighbor Puzzle. */
+  featuredDay?: string;
 }
 
 interface CommunityRow {
@@ -52,6 +58,8 @@ interface CommunityRow {
   active: boolean;
   published_at: string;
   thanks_count?: number | null;
+  captured_season?: string | null;
+  author_key?: string | null;
 }
 
 interface CommunitySource {
@@ -136,21 +144,43 @@ class SupabaseCommunitySource implements CommunitySource {
       showBetweenLevels: row.show_between_levels,
       publishedAt: row.published_at,
       thanksCount: typeof row.thanks_count === 'number' ? row.thanks_count : 0,
+      capturedSeason: (row.captured_season ?? '').trim() || undefined,
+      authorKey: (row.author_key ?? '').trim() || undefined,
     };
   }
 
   async list(): Promise<CommunityPhoto[]> {
     const supabase = await getSupabase();
-    const { data, error } = await withTimeout(
+    const publicColumns =
+      'id, submission_id, title, town, county, story, credit, photo_path, width, height, show_on_home, show_between_levels, active, published_at, thanks_count, captured_season, author_key';
+    const coreColumns =
+      'id, submission_id, title, town, county, story, credit, photo_path, width, height, show_on_home, show_between_levels, active, published_at';
+
+    const firstRes = await withTimeout(
       supabase
         .from('community_photos')
-        .select('*')
+        .select(publicColumns)
         .eq('active', true)
         .order('published_at', { ascending: false })
         .limit(120),
     );
-    if (error) throw new Error(error.message);
-    return Promise.all(((data ?? []) as CommunityRow[]).map((row) => this.toPhoto(row)));
+    let rows: CommunityRow[] = [];
+    if (firstRes.error && /column|schema cache/i.test(firstRes.error.message)) {
+      const fallbackRes = await withTimeout(
+        supabase
+          .from('community_photos')
+          .select(coreColumns)
+          .eq('active', true)
+          .order('published_at', { ascending: false })
+          .limit(120),
+      );
+      if (fallbackRes.error) throw new Error(fallbackRes.error.message);
+      rows = (fallbackRes.data ?? []) as unknown as CommunityRow[];
+    } else {
+      if (firstRes.error) throw new Error(firstRes.error.message);
+      rows = (firstRes.data ?? []) as unknown as CommunityRow[];
+    }
+    return Promise.all(rows.map((row) => this.toPhoto(row)));
   }
 }
 
@@ -258,9 +288,71 @@ export function mergeCommunityWithFeatured(
       showBetweenLevels: true,
       publishedAt: `${puzzle.day}T12:00:00.000Z`,
       thanksCount: puzzle.thanksCount ?? 0,
+      capturedSeason: puzzle.capturedSeason,
+      authorKey: puzzle.authorKey,
+      featuredDay: puzzle.day,
     }));
 
-  return dedupeCommunityPhotos([...galleryPhotos, ...fromFeatured]);
+  const featuredBySub = new Map<string, string>();
+  for (const puzzle of featuredPuzzles) {
+    if (puzzle.submissionId && !puzzle.sponsorId && !puzzle.sponsorName) {
+      featuredBySub.set(puzzle.submissionId, puzzle.day);
+    }
+  }
+  const enrichedGallery = galleryPhotos.map((photo) =>
+    photo.submissionId && featuredBySub.has(photo.submissionId) && !photo.featuredDay
+      ? { ...photo, featuredDay: featuredBySub.get(photo.submissionId) }
+      : photo,
+  );
+
+  return dedupeCommunityPhotos([...enrichedGallery, ...fromFeatured]);
+}
+
+export type CountyCoverageTier = 'none' | 'growing' | 'featured' | 'thriving';
+
+/** Returns all approved community postcards belonging to the given Iowa county (normalized). */
+export function photosForCounty(photos: CommunityPhoto[], county: string): CommunityPhoto[] {
+  const key = normalizeCommunityCountyKey(county);
+  if (!key) return [];
+  return photos.filter((photo) => normalizeCommunityCountyKey(photo.county) === key);
+}
+
+/** Map of normalized county key (e.g. 'polk', 'madison') -> count of approved postcards. */
+export function countyPhotoCounts(photos: CommunityPhoto[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const photo of photos) {
+    const key = normalizeCommunityCountyKey(photo.county);
+    if (!key || key === 'outside iowa' || key === 'iowa') continue;
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/** Number of unique Iowa counties with at least one approved neighbor postcard (0..99). */
+export function representedCountyCount(photos: CommunityPhoto[]): number {
+  return Math.min(99, Object.keys(countyPhotoCounts(photos)).length);
+}
+
+/** Cooperative coverage tier for the 99-county representation map. */
+export function countyCoverageTier(count: number, hasFeatured: boolean): CountyCoverageTier {
+  if (count <= 0) return 'none';
+  if (count >= 5) return 'thriving';
+  if (hasFeatured) return 'featured';
+  return 'growing';
+}
+
+/** Filters community postcards by opaque public authorKey (falling back to sanitized credit match on legacy rows). */
+export function photosByAuthor(
+  photos: CommunityPhoto[],
+  opts: { authorKey?: string; credit?: string },
+): CommunityPhoto[] {
+  const cleanKey = (opts.authorKey ?? '').trim();
+  const cleanCredit = (opts.credit ?? '').trim().toLowerCase();
+  if (!cleanKey && !cleanCredit) return [];
+  return photos.filter((photo) => {
+    if (cleanKey && photo.authorKey) return photo.authorKey === cleanKey;
+    return Boolean(cleanCredit && photo.credit.trim().toLowerCase() === cleanCredit);
+  });
 }
 
 /**

@@ -1,11 +1,38 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Camera, Heart, MapPin, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Bookmark, Camera, Check, Copy, Download, Heart, Mail, MapPin, RotateCcw, RotateCw, Share2, User, X, ZoomIn, ZoomOut } from 'lucide-react';
+import {
+  trackCommunityPostcardFavorited,
+  trackCommunityPostcardFlipped,
+  trackCommunityPostcardShared,
+  trackCommunityThanksSent,
+} from './analytics';
 import type { CommunityPhoto } from './communityPhotos';
+import { isPostcardDisplayBadge, type ContributorBadgeDef } from './contributorBadges';
 import type { Level } from './game';
-import { hasThankedPhoto, resolvedThanksCount, sendNeighborThanks } from './neighborThanks';
+import {
+  formatThanksFeedback,
+  hasThankedPhoto,
+  neighborDisplayName,
+  resolvedThanksCount,
+  sendNeighborThanks,
+} from './neighborThanks';
+import { isFavoritePostcard, toggleFavoritePostcard } from './postcardFavorites';
 import { PostcardArt } from './PostcardArt';
 import photoCredits from './photo-credits.json';
+import {
+  buildPlayShareUrl,
+  copyPostcardShareLink,
+  downloadPostcardJpeg,
+  isMobileTouchWebShareAvailable,
+  isNativePlatformRuntime,
+  postcardExportFilename,
+  PRINTED_POSTCARD_FOOTER,
+  renderShareablePostcardBlob,
+  sharePostcardImageOrText,
+  type ShareablePostcardInput,
+  type SharePayload,
+} from './share';
 
 export const CREDITS = photoCredits as Record<string, { credit: string; source: string; license: string }>;
 
@@ -449,23 +476,31 @@ export function NeighborThanksButton({
   targetKey,
   localKey,
   initialCount = 0,
+  credit,
+  county,
   onTap,
+  onThanked,
   compact = false,
 }: {
   targetKind: 'community_photo' | 'featured_puzzle';
   targetKey: string;
   localKey: string;
   initialCount?: number;
+  credit?: string;
+  county?: string;
   onTap?: () => void;
+  onThanked?: (count: number) => void;
   compact?: boolean;
 }) {
   const [thanked, setThanked] = useState(() => hasThankedPhoto(localKey));
   const [count, setCount] = useState(() => resolvedThanksCount(localKey, initialCount));
+  const [justThanked, setJustThanked] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     setThanked(hasThankedPhoto(localKey));
     setCount(resolvedThanksCount(localKey, initialCount));
+    setJustThanked(false);
   }, [localKey, initialCount]);
 
   const handleThanks = async () => {
@@ -473,6 +508,7 @@ export function NeighborThanksButton({
     onTap?.();
     setBusy(true);
     setThanked(true);
+    setJustThanked(true);
     setCount((prev) => prev + 1);
     try {
       const res = await sendNeighborThanks({
@@ -483,6 +519,14 @@ export function NeighborThanksButton({
       });
       setThanked(res.thanked);
       setCount(res.count);
+      if (!res.alreadyThanked) {
+        trackCommunityThanksSent({
+          target_kind: targetKind,
+          county: county ?? 'Iowa',
+          new_count: res.count,
+        });
+        onThanked?.(res.count);
+      }
     } finally {
       setBusy(false);
     }
@@ -493,17 +537,24 @@ export function NeighborThanksButton({
       <button
         type="button"
         className={`neighbor-thanks-btn ${thanked ? 'is-thanked' : ''}`}
-        onClick={() => void handleThanks()}
+        onClick={(e) => {
+          e.stopPropagation();
+          void handleThanks();
+        }}
         disabled={thanked || busy}
         aria-pressed={thanked}
       >
         <Heart size={15} fill={thanked ? 'currentColor' : 'none'} />
-        <span>{thanked ? 'Loved' : 'Love This'}</span>
+        <span>{thanked ? 'Thanked' : 'Send Thanks'}</span>
         {count > 0 && <span className="neighbor-thanks-pill">{count.toLocaleString()}</span>}
       </button>
       {count > 0 && (
         <span className="neighbor-thanks-caption">
-          {count === 1 ? '1 neighbor loved this photo' : `${count.toLocaleString()} neighbors loved this photo`}
+          {justThanked || thanked
+            ? formatThanksFeedback(count, credit)
+            : count === 1
+              ? '1 neighbor sent thanks'
+              : `${count.toLocaleString()} neighbors sent thanks`}
         </span>
       )}
     </div>
@@ -516,6 +567,16 @@ export function NeighborPostcardCard({
   eyebrow,
   stampSublabel,
   className = '',
+  badge,
+  thanksTargetKind = 'community_photo',
+  thanksTargetKey,
+  thanksLocalKey,
+  inviteCode,
+  shareSurface = 'postcard',
+  hideDefaultActions = false,
+  onViewAuthor,
+  onFavoriteChanged,
+  onTap,
   onClose,
   children,
 }: {
@@ -524,13 +585,71 @@ export function NeighborPostcardCard({
   eyebrow: string;
   stampSublabel: string;
   className?: string;
+  badge?: ContributorBadgeDef | null;
+  thanksTargetKind?: 'community_photo' | 'featured_puzzle';
+  thanksTargetKey?: string;
+  thanksLocalKey?: string;
+  inviteCode?: string | null;
+  shareSurface?: SharePayload['surface'];
+  hideDefaultActions?: boolean;
+  onViewAuthor?: (authorKey: string | undefined, credit: string) => void;
+  onFavoriteChanged?: (favorited: boolean) => void;
+  onTap?: () => void;
   onClose?: () => void;
   children?: ReactNode;
 }) {
   const [enlarged, setEnlarged] = useState(false);
+  const [flipped, setFlipped] = useState(false);
+  const [shareSheetOpen, setShareSheetOpen] = useState(false);
+
+  const favoriteId = photo.submissionId || photo.id;
+  const [favorited, setFavorited] = useState(() => isFavoritePostcard(favoriteId));
+
+  const resolvedTargetKey = thanksTargetKey ?? photo.submissionId ?? photo.id;
+  const resolvedLocalKey = thanksLocalKey ?? (photo.submissionId ? `sub:${photo.submissionId}` : `photo:${photo.id}`);
+  const [thanksCount, setThanksCount] = useState(() => resolvedThanksCount(resolvedLocalKey, photo.thanksCount ?? 0));
+
+  useEffect(() => {
+    setFlipped(false);
+    setFavorited(isFavoritePostcard(favoriteId));
+    setThanksCount(resolvedThanksCount(resolvedLocalKey, photo.thanksCount ?? 0));
+    setShareSheetOpen(false);
+  }, [favoriteId, resolvedLocalKey, photo.thanksCount]);
+
+  // Keep First Postcard in Profile only; only higher-tier contributor badges appear on in-game postcards.
+  const displayBadge = isPostcardDisplayBadge(badge) ? badge : null;
   const placeLabel = photo.town ? `${photo.town} · ${photo.county}` : photo.county;
   const stampTown = photo.town || photo.county.replace(/ County$/i, '') || 'IOWA';
   const startsWithGreetings = /^greetings\s+from\b/i.test(photo.title.trim());
+  const shortAuthor = neighborDisplayName(photo.credit);
+
+  const toggleFlip = () => {
+    onTap?.();
+    const next = !flipped;
+    setFlipped(next);
+    trackCommunityPostcardFlipped({
+      side: next ? 'back' : 'front',
+      county: photo.county,
+      postcard_id: favoriteId,
+    });
+  };
+
+  const handleToggleFavorite = () => {
+    onTap?.();
+    const result = toggleFavoritePostcard(favoriteId);
+    setFavorited(result.favorited);
+    trackCommunityPostcardFavorited({
+      favorited: result.favorited,
+      county: photo.county,
+      postcard_id: favoriteId,
+    });
+    onFavoriteChanged?.(result.favorited);
+  };
+
+  const handleOpenShareSheet = () => {
+    onTap?.();
+    setShareSheetOpen(true);
+  };
 
   return (
     <div
@@ -543,31 +662,165 @@ export function NeighborPostcardCard({
           <Camera size={13} />
           <span>{eyebrow}</span>
         </div>
-        {onClose && (
-          <button className="sheet-close neighbor-postcard-close" onClick={onClose} aria-label="Close neighbor postcard">
-            <X size={18} />
+        <div className="neighbor-postcard-head-right">
+          <button
+            type="button"
+            className="postcard-flip-pill"
+            onClick={(event) => {
+              event.stopPropagation();
+              toggleFlip();
+            }}
+            aria-pressed={flipped}
+            aria-label={flipped ? 'Show photo front' : 'Flip postcard to read story'}
+          >
+            <RotateCw size={12} />
+            <span>{flipped ? 'Photo' : 'Flip'}</span>
           </button>
-        )}
+          {onClose && (
+            <button className="sheet-close neighbor-postcard-close" onClick={onClose} aria-label="Close neighbor postcard">
+              <X size={18} />
+            </button>
+          )}
+        </div>
       </div>
 
-      <button
-        type="button"
-        className="neighbor-postcard-photo-mat photo-zoom-trigger"
-        onClick={(event) => {
-          event.stopPropagation();
-          setEnlarged(true);
+      {/* Tap-to-flip 3D postcard stage */}
+      <div
+        className={`postcard-flip-scene ${flipped ? 'is-flipped' : ''}`}
+        onClick={toggleFlip}
+        role="button"
+        tabIndex={0}
+        aria-label={flipped ? `Back of ${photo.title} postcard. Tap to flip to photo.` : `Front of ${photo.title} postcard. Tap to flip and read the neighbor's story.`}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            toggleFlip();
+          }
         }}
-        aria-label={`Tap to enlarge ${photo.title}`}
       >
-        <img
-          className="neighbor-postcard-img"
-          src={photo.photo}
-          alt={`${photo.title} in ${placeLabel}`}
-        />
-        <span className="photo-zoom-pill" aria-hidden="true">
-          <ZoomIn size={12} /> Tap to enlarge
-        </span>
-      </button>
+        <div className="postcard-flip-inner">
+          {/* FRONT FACE */}
+          <div className="postcard-face postcard-face-front" aria-hidden={flipped}>
+            <div className="neighbor-postcard-photo-mat">
+              <img
+                className="neighbor-postcard-img"
+                src={photo.photo}
+                alt={`${photo.title} in ${placeLabel}`}
+              />
+              <span className="postcard-front-location">
+                <MapPin size={11} /> {placeLabel}
+              </span>
+              <button
+                type="button"
+                className="postcard-front-zoom"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setEnlarged(true);
+                }}
+                aria-label={`Enlarge photo of ${photo.title}`}
+              >
+                <ZoomIn size={14} />
+              </button>
+              <span className="postcard-flip-cue" aria-hidden="true">
+                <RotateCw size={11} /> Tap to flip
+              </span>
+            </div>
+
+            <div className="postcard-front-caption">
+              <div className="postcard-front-title-row">
+                <h2 id={titleId} className="neighbor-postcard-title">
+                  {photo.title}
+                </h2>
+                {thanksCount > 0 && (
+                  <span className="postcard-front-hearts" aria-label={`${thanksCount} thanks`}>
+                    ♥ {thanksCount.toLocaleString()}
+                  </span>
+                )}
+              </div>
+              <div className="postcard-front-credit-row">
+                <span className="neighbor-postcard-credit">
+                  Sent by <b>{photo.credit}</b>
+                </span>
+                {displayBadge && (
+                  <span className="contributor-badge-pill" title={displayBadge.description}>
+                    <span aria-hidden="true">{displayBadge.icon}</span> {displayBadge.shortLabel}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* BACK FACE (Classic Airmail Postcard) */}
+          <div className="postcard-face postcard-face-back" aria-hidden={!flipped}>
+            <div className="neighbor-postcard-back">
+              <div className="neighbor-postcard-rule" aria-hidden="true">
+                <span>✦ POST CARD ✦</span>
+              </div>
+              <div className="neighbor-postcard-columns">
+                <div className="neighbor-postcard-message">
+                  <span className="neighbor-postcard-kicker">
+                    {startsWithGreetings ? 'Iowa Road Trip' : 'Greetings from'}
+                  </span>
+                  <h3 className="neighbor-postcard-title">{photo.title}</h3>
+                  <p className="neighbor-postcard-place">
+                    <MapPin size={13} /> {placeLabel}
+                    {photo.capturedSeason ? ` · ${photo.capturedSeason}` : ''}
+                  </p>
+                  <p className="neighbor-postcard-story">
+                    {photo.story?.trim()
+                      ? `“${photo.story.trim()}”`
+                      : 'A favorite Iowa view shared with neighbors across all 99 counties.'}
+                  </p>
+                  <div className="postcard-back-meta">
+                    <p className="neighbor-postcard-credit">
+                      Sent by <b>{photo.credit}</b>
+                    </p>
+                    {displayBadge && (
+                      <span className="contributor-badge-pill" title={displayBadge.description}>
+                        <span aria-hidden="true">{displayBadge.icon}</span> {displayBadge.shortLabel}
+                      </span>
+                    )}
+                  </div>
+                  <div className="postcard-back-stats">
+                    <span className="postcard-back-thanks">
+                      ♥ {thanksCount === 1 ? '1 neighbor thanked' : `${thanksCount.toLocaleString()} neighbors thanked`}
+                    </span>
+                    {onViewAuthor && photo.credit && (
+                      <button
+                        type="button"
+                        className="postcard-author-link"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onViewAuthor(photo.authorKey, photo.credit);
+                        }}
+                      >
+                        <User size={12} /> More postcards by {shortAuthor}
+                      </button>
+                    )}
+                    <a
+                      className="postcard-report-link"
+                      href={`mailto:hello@postcardsfromthemidwest.com?subject=${encodeURIComponent(
+                        `Report Postcard: ${photo.title} (${photo.county})`,
+                      )}&body=${encodeURIComponent(
+                        `Postcard ID: ${photo.id}\nCounty: ${photo.county}\nTitle: ${photo.title}\nCredit: ${photo.credit}\n\nReason for report:\n`,
+                      )}`}
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      Report
+                    </a>
+                  </div>
+                </div>
+
+                <div className="neighbor-postcard-postage" aria-hidden="true">
+                  <IowaPostageStamp />
+                  <PostmarkStamp town={stampTown} sublabel={stampSublabel} />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       {enlarged && (
         <PhotoLightbox
           src={photo.photo}
@@ -579,37 +832,279 @@ export function NeighborPostcardCard({
         />
       )}
 
-      <div className="neighbor-postcard-back">
-        <div className="neighbor-postcard-rule" aria-hidden="true">
-          <span>✦ POST CARD ✦</span>
-        </div>
-        <div className="neighbor-postcard-columns">
-          <div className="neighbor-postcard-message">
-            <span className="neighbor-postcard-kicker">
-              {startsWithGreetings ? 'Iowa Road Trip' : 'Greetings from'}
-            </span>
-            <h2 id={titleId} className="neighbor-postcard-title">
-              {photo.title}
-            </h2>
-            <p className="neighbor-postcard-place">
-              <MapPin size={13} /> {placeLabel}
-            </p>
-            {photo.story && <p className="neighbor-postcard-story">{photo.story}</p>}
-            <p className="neighbor-postcard-credit">
-              Sent by <b>{photo.credit}</b>
-            </p>
+      {!hideDefaultActions && (
+        <div className="postcard-trio-actions">
+          <div className="postcard-trio-row">
+            <NeighborThanksButton
+              targetKind={thanksTargetKind}
+              targetKey={resolvedTargetKey}
+              localKey={resolvedLocalKey}
+              initialCount={photo.thanksCount ?? 0}
+              credit={photo.credit}
+              county={photo.county}
+              onTap={onTap}
+              onThanked={(next) => setThanksCount(next)}
+              compact
+            />
+            <button
+              type="button"
+              className={`postcard-action-pill ${favorited ? 'is-saved' : ''}`}
+              onClick={handleToggleFavorite}
+              aria-pressed={favorited}
+            >
+              <Bookmark size={15} fill={favorited ? 'currentColor' : 'none'} />
+              <span>{favorited ? 'Saved' : 'Save'}</span>
+            </button>
+            <button
+              type="button"
+              className="postcard-action-pill is-share"
+              onClick={handleOpenShareSheet}
+            >
+              <Share2 size={15} />
+              <span>Share</span>
+            </button>
           </div>
+        </div>
+      )}
 
-          <div className="neighbor-postcard-postage" aria-hidden="true">
-            <IowaPostageStamp />
-            <PostmarkStamp town={stampTown} sublabel={stampSublabel} />
-          </div>
-        </div>
-      </div>
+      {shareSheetOpen && (
+        <PostcardShareSheet
+          input={{
+            photoUrl: photo.photo,
+            title: photo.title,
+            town: photo.town,
+            county: photo.county,
+            credit: photo.credit,
+            inviteCode,
+            surface: shareSurface,
+          }}
+          onTap={onTap}
+          onClose={() => setShareSheetOpen(false)}
+        />
+      )}
 
       {children && <div className="neighbor-postcard-actions">{children}</div>}
       <div className="neighbor-postcard-airmail neighbor-postcard-airmail-bottom" aria-hidden="true" />
     </div>
+  );
+}
+
+/* ---------- Resilient In-App Share Preview Sheet ---------- */
+
+export function PostcardShareSheet({
+  input,
+  onTap,
+  onClose,
+}: {
+  input: ShareablePostcardInput;
+  onTap?: () => void;
+  onClose: () => void;
+}) {
+  const [renderedBlob, setRenderedBlob] = useState<Blob | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [exportStatus, setExportStatus] = useState<'rendering' | 'ready' | 'fallback'>('rendering');
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [savedFeedback, setSavedFeedback] = useState<string | null>(null);
+
+  const isNative = isNativePlatformRuntime();
+  const showMobileWebShare = isMobileTouchWebShareAvailable();
+  const playUrl = buildPlayShareUrl(input.inviteCode);
+  const filename = postcardExportFilename(input.title, input.county);
+  const countyTag = [input.town?.trim(), input.county.trim()].filter(Boolean).join(' · ') || 'Iowa';
+
+  useEffect(() => {
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    setExportStatus('rendering');
+    setRenderedBlob(null);
+    setPreviewUrl(null);
+
+    void renderShareablePostcardBlob(input).then((blob) => {
+      if (cancelled) return;
+      if (blob) {
+        objectUrl = URL.createObjectURL(blob);
+        setRenderedBlob(blob);
+        setPreviewUrl(objectUrl);
+        setExportStatus('ready');
+      } else {
+        setExportStatus('fallback');
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [input.photoUrl, input.title, input.town, input.county, input.credit]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [onClose]);
+
+  const handleSaveImageDesktop = () => {
+    if (!renderedBlob) return;
+    onTap?.();
+    downloadPostcardJpeg(renderedBlob, filename);
+    trackCommunityPostcardShared({
+      mode: 'image',
+      county: input.county,
+      surface: input.surface ?? 'postcard',
+    });
+    setSavedFeedback('Postcard saved!');
+    window.setTimeout(() => setSavedFeedback(null), 2400);
+  };
+
+  const handleNativeOrMobileShare = async () => {
+    if (busy) return;
+    onTap?.();
+    setBusy(true);
+    try {
+      const res = await sharePostcardImageOrText(input, exportStatus === 'ready' ? renderedBlob : null);
+      if (res.outcome === 'shared') {
+        setSavedFeedback('Shared!');
+        window.setTimeout(() => setSavedFeedback(null), 2200);
+      } else if (res.outcome === 'copied') {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 2200);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCopyLink = async () => {
+    onTap?.();
+    const ok = await copyPostcardShareLink({
+      title: input.title,
+      town: input.town,
+      county: input.county,
+      credit: input.credit,
+      inviteCode: input.inviteCode,
+      surface: input.surface,
+    });
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2400);
+    }
+  };
+
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
+    <div
+      className="overlay share-preview-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="share-preview-title"
+      onClick={onClose}
+    >
+      <div className="share-preview-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="neighbor-postcard-airmail neighbor-postcard-airmail-top" aria-hidden="true" />
+        <div className="share-preview-head">
+          <span className="share-preview-eyebrow">
+            <Mail size={14} /> Ready to Mail
+          </span>
+          <h2 id="share-preview-title">Share Postcard</h2>
+          <button type="button" className="sheet-close" onClick={onClose} aria-label="Close share preview">
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="share-preview-stage">
+          {previewUrl ? (
+            <img
+              src={previewUrl}
+              alt={`${input.title} shareable postcard`}
+              className="share-preview-rendered"
+            />
+          ) : (
+            <div className="share-preview-fallback-card">
+              <div className="share-preview-fallback-photo-wrap">
+                <img src={input.photoUrl} alt={input.title} className="share-preview-fallback-img" />
+                <span className="share-preview-fallback-tag">{countyTag}</span>
+              </div>
+              <div className="share-preview-fallback-meta">
+                <b>{input.title}</b>
+                {input.credit && <span>Photo by {input.credit}</span>}
+                <small>{PRINTED_POSTCARD_FOOTER}</small>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {exportStatus === 'fallback' && (
+          <p className="share-preview-notice" role="status">
+            Image download isn&apos;t available for this photo right now — you can still copy or share the postcard link!
+          </p>
+        )}
+
+        <div className="share-preview-link-pill" title={playUrl}>
+          <span>{playUrl.replace(/^https?:\/\//, '')}</span>
+        </div>
+
+        <div className="share-preview-actions">
+          {isNative ? (
+            <>
+              <button
+                type="button"
+                className="chunky chunky-green"
+                disabled={busy || exportStatus === 'rendering'}
+                onClick={() => void handleNativeOrMobileShare()}
+              >
+                <Share2 size={17} /> {savedFeedback ?? (busy ? 'Preparing…' : 'Share / Save Postcard')}
+              </button>
+              <button
+                type="button"
+                className="chunky chunky-blue"
+                onClick={() => void handleCopyLink()}
+              >
+                {copied ? <Check size={17} /> : <Copy size={17} />} {copied ? 'Link copied!' : 'Copy Link'}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="chunky chunky-green"
+                disabled={exportStatus !== 'ready' || !renderedBlob}
+                onClick={handleSaveImageDesktop}
+              >
+                <Download size={17} />{' '}
+                {savedFeedback ?? (exportStatus === 'rendering' ? 'Preparing JPEG…' : 'Save Image')}
+              </button>
+              <button
+                type="button"
+                className="chunky chunky-blue"
+                onClick={() => void handleCopyLink()}
+              >
+                {copied ? <Check size={17} /> : <Copy size={17} />} {copied ? 'Link copied!' : 'Copy Link'}
+              </button>
+              {showMobileWebShare && (
+                <button
+                  type="button"
+                  className="share-preview-secondary-btn"
+                  disabled={busy}
+                  onClick={() => void handleNativeOrMobileShare()}
+                >
+                  <Share2 size={15} /> {busy ? 'Opening share…' : 'Share'}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+        <div className="neighbor-postcard-airmail neighbor-postcard-airmail-bottom" aria-hidden="true" />
+      </div>
+    </div>,
+    document.body,
   );
 }
 

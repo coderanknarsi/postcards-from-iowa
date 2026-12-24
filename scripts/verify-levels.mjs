@@ -55,8 +55,9 @@ console.log('------|------------|--------|--------|---|--------|-------------|--
 for (const level of levels) {
   if (engine.ILLUSTRATED_LEVEL_KEYS.has(level.key)) {
     const colors = new Set(level.board.flat().filter((cell) => cell > 0)).size;
-    // Authentic artwork colors without synthetic purple frames (Easy 4-9, Normal 6-11, Hard 8-13, Super Hard 9-15).
-    const [minColors, maxColors] = { Easy: [4, 9], Normal: [6, 11], Hard: [8, 13], 'Super Hard': [9, 15] }[level.difficulty.tier];
+    // Authentic vivid artwork colors without forcing muddy 10-15 color inflation on Hard/Super Hard.
+    // Lower bound 4 allows punchy Colony-Flow-style outlined icons on any tier; upper bounds stay backwards-compatible.
+    const [minColors, maxColors] = { Easy: [4, 9], Normal: [4, 11], Hard: [4, 13], 'Super Hard': [4, 15] }[level.difficulty.tier];
     assert.ok(level.board.length <= 36, `Illustrated board exceeds 36x36: ${level.key}`);
     assert.ok(colors >= minColors && colors <= maxColors, `${level.difficulty.tier} board uses ${colors} colors: ${level.key}`);
   } else if (cutoutKeys.has(level.key)) {

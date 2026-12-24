@@ -1,46 +1,105 @@
-import type { CSSProperties } from 'react';
+import { useId, useState } from 'react';
 
 export interface ArtData {
   rows: string[];
   legend: Record<string, string>;
 }
 
-/** Cozy amber Prairie Honey Jar icon matching `src/diesel.tsx` without pulling game/Supabase runtime. */
-export function HoneyJarBadge({ count = 5, size = 28 }: { count?: number | string; size?: number }) {
+/** Glossy golden ear of Iowa Sweet Corn matching `src/diesel.tsx` without pulling game/Supabase runtime. */
+export function SweetCornBadge({ count = 5, size = 28 }: { count?: number | string; size?: number }) {
+  const uid = useId().replace(/:/g, '');
+  const cobId = `site-corn-cob-${uid}`;
+  const huskLId = `site-corn-hl-${uid}`;
+  const huskRId = `site-corn-hr-${uid}`;
+
   return (
     <svg width={size} height={(size * 36) / 32} viewBox="0 0 32 36" aria-hidden="true">
-      <ellipse cx="16" cy="33.4" rx="10.2" ry="2.1" fill="rgba(78, 42, 6, 0.2)" />
+      <defs>
+        <linearGradient id={cobId} x1="0.18" y1="0.08" x2="0.88" y2="0.92">
+          <stop offset="0%" stopColor="#fff282" />
+          <stop offset="38%" stopColor="#ffc524" />
+          <stop offset="78%" stopColor="#eb930e" />
+          <stop offset="100%" stopColor="#c46b06" />
+        </linearGradient>
+        <linearGradient id={huskLId} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#85e056" />
+          <stop offset="55%" stopColor="#4bae2d" />
+          <stop offset="100%" stopColor="#2d7a1d" />
+        </linearGradient>
+        <linearGradient id={huskRId} x1="1" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#74d647" />
+          <stop offset="55%" stopColor="#3f9c25" />
+          <stop offset="100%" stopColor="#256917" />
+        </linearGradient>
+      </defs>
+
+      <ellipse cx="16" cy="33.8" rx="9.4" ry="2" fill="rgba(78, 42, 6, 0.22)" />
       <path
-        d="M8.5 11.5 H23.5 C26.2 13.4 27.2 16.5 27.2 21.5 V28.4 C27.2 31.6 24.8 33.5 21.4 33.5 H10.6 C7.2 33.5 4.8 31.6 4.8 28.4 V21.5 C4.8 16.5 5.8 13.4 8.5 11.5 Z"
-        fill="#ffd84d"
-        stroke="#6e3f06"
-        strokeWidth="1.6"
+        d="M9.6 25.5 C5.4 20.5 4.8 14.5 7.4 10.6 C8.4 14.5 9.8 17.5 11.4 21 Z"
+        fill="#388e22"
+        stroke="#1f5414"
+        strokeWidth="1.2"
         strokeLinejoin="round"
       />
       <path
-        d="M6.1 16.2 Q11 17.5 16 16.3 T25.9 16.2 V28.1 C25.9 30.6 24.0 32.1 21.2 32.1 H10.8 C8.0 32.1 6.1 30.6 6.1 28.1 Z"
-        fill="#ec9b12"
-      />
-      <path d="M6.2 16.2 Q11 14.9 16 16.2 T25.8 16.2" fill="none" stroke="#ffe98a" strokeWidth="1.5" strokeLinecap="round" />
-      <path d="M8.4 14.6 C7.5 17.2 7.4 23.5 7.7 28.6" fill="none" stroke="rgba(255, 255, 255, 0.7)" strokeWidth="2" strokeLinecap="round" />
-      <path
-        d="M6.2 6.8 C6.2 3.8 9.8 2.2 16 2.2 C22.2 2.2 25.8 3.8 25.8 6.8 L27.2 10.6 C25.2 12.1 23.2 10.6 21.4 11.8 C19.6 12.9 17.8 11.0 16 12.0 C14.2 11.0 12.4 12.9 10.6 11.8 C8.8 10.6 6.8 12.1 4.8 10.6 Z"
-        fill="#fff3d1"
-        stroke="#6e3f06"
-        strokeWidth="1.5"
+        d="M22.4 25.5 C26.6 20.5 27.2 14.5 24.6 10.6 C23.6 14.5 22.2 17.5 20.6 21 Z"
+        fill="#2f7f1c"
+        stroke="#1f5414"
+        strokeWidth="1.2"
         strokeLinejoin="round"
       />
-      <rect x="7.4" y="8.4" width="17.2" height="2.4" rx="1.2" fill="#b86b1b" stroke="#6e3f06" strokeWidth="1.1" />
-      <circle cx="16" cy="9.6" r="1.35" fill="#e09132" stroke="#6e3f06" strokeWidth="0.9" />
+      <path
+        d="M16 2.2 C20.8 2.2 24.1 6.8 24.2 14.6 C24.3 22.2 21.8 29.2 16 30.2 C10.2 29.2 7.7 22.2 7.8 14.6 C7.9 6.8 11.2 2.2 16 2.2 Z"
+        fill={`url(#${cobId})`}
+        stroke="#5c3108"
+        strokeWidth="1.65"
+        strokeLinejoin="round"
+      />
+      <g stroke="#c8730a" strokeWidth="0.95" strokeLinecap="round" opacity="0.78" fill="none">
+        <path d="M12.4 4.2 C11.4 11 11.3 19 12.1 26.2" />
+        <path d="M16 3.2 V27.4" />
+        <path d="M19.6 4.2 C20.6 11 20.7 19 19.9 26.2" />
+        <path d="M10.1 8.4 Q16 9.8 21.9 8.4" />
+        <path d="M8.9 13.0 Q16 14.5 23.1 13.0" />
+        <path d="M8.6 17.6 Q16 19.1 23.4 17.6" />
+        <path d="M9.1 22.1 Q16 23.4 22.9 22.1" />
+      </g>
+      <g fill="rgba(255, 255, 255, 0.78)">
+        <ellipse cx="13.5" cy="6.1" rx="1.25" ry="1.65" transform="rotate(-14 13.5 6.1)" />
+        <ellipse cx="11.2" cy="10.7" rx="1.1" ry="1.65" transform="rotate(-10 11.2 10.7)" />
+        <ellipse cx="14.2" cy="10.9" rx="1.05" ry="1.5" />
+      </g>
+      <path
+        d="M16 33.4 C10.4 32.8 5.2 28.4 3.4 20.2 C6.8 21.4 10.8 23.8 14.8 28.6 Z"
+        fill={`url(#${huskLId})`}
+        stroke="#1f5414"
+        strokeWidth="1.45"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M16 33.4 C21.6 32.8 26.8 28.4 28.6 20.2 C25.2 21.4 21.2 23.8 17.2 28.6 Z"
+        fill={`url(#${huskRId})`}
+        stroke="#1f5414"
+        strokeWidth="1.45"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M10.4 26.6 Q16 29.8 21.6 26.6 L18.2 32.8 Q16 34 13.8 32.8 Z"
+        fill={`url(#${huskLId})`}
+        stroke="#1f5414"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
       <text
         x="16"
-        y="26.6"
+        y="23.5"
         textAnchor="middle"
-        fontSize="14"
+        fontSize={String(count).length > 1 ? '11.5' : '14.5'}
         fontWeight="700"
-        fill="#fff"
-        stroke="#6e3f06"
-        strokeWidth="3"
+        fill="#ffffff"
+        stroke="#4a2204"
+        strokeWidth="3.8"
+        strokeLinejoin="round"
         paintOrder="stroke"
         fontFamily="Fredoka, system-ui, sans-serif"
       >
@@ -71,15 +130,18 @@ export function PopCanBadge({ size = 24 }: { size?: number }) {
 
 /** Iowa Showdown Blue Ribbon Duel Crest matching `src/HomeView.tsx`. */
 export function ShowdownCrestBadge({ size = 28 }: { size?: number }) {
+  const uid = useId().replace(/:/g, '');
+  const goldId = `siteShowdownGold-${uid}`;
+  const coreId = `siteShowdownCore-${uid}`;
   return (
     <svg viewBox="0 0 36 36" width={size} height={size} aria-hidden="true">
       <defs>
-        <linearGradient id="siteShowdownGold" x1="0" y1="0" x2="0" y2="1">
+        <linearGradient id={goldId} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#fff3b0" />
           <stop offset="50%" stopColor="#fbbf24" />
           <stop offset="100%" stopColor="#d97706" />
         </linearGradient>
-        <linearGradient id="siteShowdownCore" x1="0" y1="0" x2="0" y2="1">
+        <linearGradient id={coreId} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#1e40af" />
           <stop offset="100%" stopColor="#0f172a" />
         </linearGradient>
@@ -92,14 +154,14 @@ export function ShowdownCrestBadge({ size = 28 }: { size?: number }) {
       </g>
       <path
         d="M 18 5.5 L 28.5 9.5 V 18.2 C 28.5 24.4 23.9 29.2 18 31.4 C 12.1 29.2 7.5 24.4 7.5 18.2 V 9.5 Z"
-        fill="url(#siteShowdownCore)"
-        stroke="url(#siteShowdownGold)"
+        fill={`url(#${coreId})`}
+        stroke={`url(#${goldId})`}
         strokeWidth="2.4"
         strokeLinejoin="round"
       />
       <path
         d="M 19.6 10.2 L 13.4 19.1 H 17.7 L 16.3 26.2 L 22.8 17.1 H 18.4 Z"
-        fill="url(#siteShowdownGold)"
+        fill={`url(#${goldId})`}
         stroke="#78350f"
         strokeWidth="0.9"
         strokeLinejoin="round"
@@ -108,14 +170,21 @@ export function ShowdownCrestBadge({ size = 28 }: { size?: number }) {
   );
 }
 
-/** Animated Sunny the Prairie Honeybee & Painted Wooden Beehive Meadow hero artwork. */
-export function SunnyMeadowScene({
+/** Interactive Midwest Raccoon, Woven Picnic Basket & Sweet Corn Meadow hero postcard. */
+export function RaccoonMeadowScene({
   quip,
-  onClickBee,
+  onClickRaccoon,
 }: {
   quip: string;
-  onClickBee: () => void;
+  onClickRaccoon: () => void;
 }) {
+  const [pulseCount, setPulseCount] = useState(0);
+
+  const handleTap = () => {
+    setPulseCount((n) => n + 1);
+    onClickRaccoon();
+  };
+
   return (
     <div className="site-hero-postcard">
       <div className="site-hero-airmail-bar" aria-hidden="true" />
@@ -124,250 +193,43 @@ export function SunnyMeadowScene({
           <strong>GREETINGS FROM IOWA</strong>
           <small>CHAPTER 1 · 100 LEVELS</small>
         </span>
-        <span className="site-stamp-chip">PRAIRIE HONEYBEE EDITION</span>
+        <span className="site-stamp-chip">MIDWEST RACCOON EDITION</span>
       </div>
 
       <div className="site-meadow-stage">
         <button
           type="button"
           className="site-quip-bubble"
-          onClick={onClickBee}
-          title="Tap Sunny for another Midwest greeting"
+          onClick={handleTap}
+          title="Tap for another Midwest greeting"
         >
           <span>“{quip}”</span>
-          <small>Tap Sunny</small>
+          <small>Tap our raccoon for another saying</small>
         </button>
 
-        <svg
-          className="site-meadow-svg"
-          viewBox="0 0 380 240"
-          role="img"
-          aria-label="Sunny the prairie honeybee hovering between a painted wooden beehive, honey jar, and blooming Iowa wildflowers"
+        <button
+          type="button"
+          className="site-meadow-art-btn"
+          onClick={handleTap}
+          aria-label="Midwest raccoon waving beside a woven picnic basket, golden Iowa sweet corn, and prairie wildflowers — click for another Midwest saying"
         >
-          <defs>
-            <linearGradient id="siteMeadowSky" x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0%" stopColor="#6fb8ff" />
-              <stop offset="58%" stopColor="#bfe3ff" />
-              <stop offset="100%" stopColor="#ffe7b8" />
-            </linearGradient>
-            <linearGradient id="siteMeadowField" x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0%" stopColor="#8fd14f" />
-              <stop offset="100%" stopColor="#4fa83a" />
-            </linearGradient>
-          </defs>
-
-          <rect width="380" height="240" rx="16" fill="url(#siteMeadowSky)" />
-          <circle cx="318" cy="52" r="28" fill="#fff3b0" opacity="0.92" />
-          <g fill="#ffffff" opacity="0.94">
-            <ellipse cx="78" cy="48" rx="34" ry="12" />
-            <ellipse cx="104" cy="40" rx="22" ry="14" />
-            <ellipse cx="222" cy="72" rx="28" ry="10" />
-            <ellipse cx="242" cy="65" rx="18" ry="11" />
-          </g>
-
-          {/* Rolling prairie hills */}
-          <path d="M0 154 Q98 122 204 148 T380 138 V240 H0 Z" fill="#7cbf5a" />
-          <path d="M0 176 Q130 148 250 172 T380 166 V240 H0 Z" fill="url(#siteMeadowField)" />
-
-          {/* Ground shadows */}
-          <ellipse cx="72" cy="214" rx="42" ry="7" fill="rgba(52, 28, 8, 0.24)" />
-          <ellipse cx="134" cy="213" rx="17" ry="3.8" fill="rgba(52, 28, 8, 0.16)" />
-          <ellipse cx="302" cy="214" rx="56" ry="7.2" fill="rgba(52, 28, 8, 0.22)" />
-          <ellipse className="site-bee-shadow" cx="194" cy="214" rx="22" ry="4.4" fill="rgba(52, 28, 8, 0.22)" />
-
-          {/* Golden dotted flight arc from hive to wildflowers */}
-          <path
-            d="M78 182 C 122 124, 168 106, 204 118 C 234 128, 256 144, 284 126"
-            fill="none"
-            stroke="#fde047"
-            strokeWidth="2.6"
-            strokeLinecap="round"
-            strokeDasharray="4 6"
-            opacity="0.85"
-          />
-
-          {/* Cozy Painted Wooden Prairie Beehive + Honey Jar */}
-          <g transform="translate(32 108)">
-            <rect x="10" y="88" width="56" height="10" rx="3.5" fill="#7c4a1d" stroke="#451a03" strokeWidth="2" />
-            <rect x="15" y="96" width="8" height="7" rx="2" fill="#5c3415" />
-            <rect x="53" y="96" width="8" height="7" rx="2" fill="#5c3415" />
-            <rect x="13" y="64" width="50" height="25" rx="4.5" fill="#fffbeb" stroke="#92400e" strokeWidth="2.4" />
-            <rect x="29" y="71" width="18" height="3.2" rx="1.6" fill="#d97706" opacity="0.55" />
-            <rect x="13" y="40" width="50" height="24" rx="4.5" fill="#fef3c7" stroke="#92400e" strokeWidth="2.4" />
-            <rect x="29" y="49" width="18" height="3.2" rx="1.6" fill="#d97706" opacity="0.55" />
-            <path d="M6 43 L38 18 L70 43 Z" fill="#d97706" stroke="#78350f" strokeWidth="2.5" strokeLinejoin="round" />
-            <path d="M12 41 L38 21.5 L64 41" fill="none" stroke="#fbbf24" strokeWidth="1.6" opacity="0.55" />
-            <polygon
-              points="38,26 42.5,28.6 42.5,33.8 38,36.4 33.5,33.8 33.5,28.6"
-              fill="#fde047"
-              stroke="#78350f"
-              strokeWidth="1.5"
+          <picture key={pulseCount} className={pulseCount > 0 ? 'site-raccoon-pop' : undefined}>
+            <source srcSet="/site/hero-raccoon-meadow.webp" type="image/webp" />
+            <img
+              className="site-meadow-img"
+              src="/site/hero-raccoon-meadow.jpg"
+              alt="Cheerful 3D clay Midwest raccoon wearing a blue vest and red bandana, waving beside a woven wicker picnic basket with red gingham cloth, golden Iowa sweet corn, colorful 3D puzzle cubes, and prairie wildflowers"
+              width={1140}
+              height={760}
             />
-            <ellipse cx="38" cy="83" rx="8.5" ry="5" fill="#451a03" />
-            <rect x="27" y="87" width="22" height="3.8" rx="1.9" fill="#b45309" />
-            <g transform="translate(64 78)">
-              <rect x="1" y="7" width="14" height="15" rx="4.5" fill="#f59e0b" stroke="#78350f" strokeWidth="1.8" />
-              <path d="M3.5 11 Q8 13 12.5 11" stroke="#fde68a" strokeWidth="1.6" fill="none" strokeLinecap="round" />
-              <path d="M0 7 Q8 3 16 7 L14 10 H2 Z" fill="#fef3c7" stroke="#78350f" strokeWidth="1.5" />
-            </g>
-            <path
-              d="M6 102 Q3 93 0 89 M10 102 Q10 92 14 88 M68 102 Q72 93 77 90"
-              stroke="#35822b"
-              strokeWidth="2.6"
-              strokeLinecap="round"
-              fill="none"
-            />
-          </g>
-
-          {/* Sweet Pink Prairie Clover */}
-          <g className="site-sway-slow" style={{ transformOrigin: '134px 212px' } as CSSProperties}>
-            <path d="M134 212 Q131 194 134 174" stroke="#35822b" strokeWidth="3.4" strokeLinecap="round" fill="none" />
-            <ellipse cx="126" cy="198" rx="7" ry="4" transform="rotate(-24 126 198)" fill="#49a838" />
-            <ellipse cx="142" cy="195" rx="7" ry="4" transform="rotate(24 142 195)" fill="#49a838" />
-            <circle cx="134" cy="171" r="9.5" fill="#ec4899" stroke="#9d174d" strokeWidth="1.6" />
-            <circle cx="130.5" cy="168" r="5.2" fill="#f472b6" />
-            <circle cx="137.5" cy="169" r="4.6" fill="#f9a8d4" opacity="0.85" />
-            <circle cx="134" cy="165.5" r="3.4" fill="#fbcfe8" opacity="0.85" />
-          </g>
-
-          {/* Right Iowa Prairie Wildflower Patch */}
-          <g transform="translate(24 44)">
-            <path
-              d="M224 170 Q216 146 210 132 M258 170 Q256 142 262 124 M296 170 Q302 146 312 134"
-              stroke="#2f7d28"
-              strokeWidth="3"
-              strokeLinecap="round"
-              fill="none"
-            />
-            {/* Black-Eyed Susan */}
-            <g className="site-sway-med" style={{ transformOrigin: '240px 169px' } as CSSProperties}>
-              <path d="M242 169 Q234 142 238 112" stroke="#3b8c2e" strokeWidth="3.8" strokeLinecap="round" fill="none" />
-              <ellipse cx="229" cy="146" rx="9" ry="4.4" transform="rotate(-28 229 146)" fill="#4cb03c" />
-              <ellipse cx="247" cy="140" rx="8.5" ry="4.2" transform="rotate(25 247 140)" fill="#4cb03c" />
-              <g transform="translate(238 110)">
-                {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (
-                  <ellipse
-                    key={deg}
-                    cx="10.5"
-                    cy="0"
-                    rx="7.5"
-                    ry="3.6"
-                    transform={`rotate(${deg})`}
-                    fill="#facc15"
-                    stroke="#ca8a04"
-                    strokeWidth="1.1"
-                  />
-                ))}
-                <circle cx="0" cy="0" r="6.2" fill="#451a03" stroke="#290f02" strokeWidth="1.3" />
-              </g>
-            </g>
-            {/* Purple Prairie Coneflower */}
-            <g className="site-sway-slow" style={{ transformOrigin: '276px 170px' } as CSSProperties}>
-              <path d="M275 170 Q282 136 278 98" stroke="#2f7d28" strokeWidth="4" strokeLinecap="round" fill="none" />
-              <ellipse cx="268" cy="138" rx="10" ry="4.6" transform="rotate(-24 268 138)" fill="#4cb03c" />
-              <ellipse cx="288" cy="132" rx="9.5" ry="4.5" transform="rotate(24 288 132)" fill="#4cb03c" />
-              <g transform="translate(278 96)">
-                {[-62, -38, -14, 14, 38, 62].map((deg) => (
-                  <ellipse
-                    key={deg}
-                    cx="0"
-                    cy="10.5"
-                    rx="3.8"
-                    ry="9.2"
-                    transform={`rotate(${deg})`}
-                    fill="#c084fc"
-                    stroke="#7e22ce"
-                    strokeWidth="1.1"
-                  />
-                ))}
-                <ellipse cx="0" cy="-1.5" rx="7.2" ry="6.2" fill="#ea580c" stroke="#7c2d12" strokeWidth="1.4" />
-                <circle cx="-2.2" cy="-3" r="1.3" fill="#fde047" />
-                <circle cx="2" cy="-2.2" r="1.2" fill="#fde047" />
-              </g>
-            </g>
-            {/* Prairie Daisy */}
-            <g className="site-sway-med" style={{ transformOrigin: '304px 169px' } as CSSProperties}>
-              <path d="M303 169 Q310 150 308 130" stroke="#3b8c2e" strokeWidth="3.5" strokeLinecap="round" fill="none" />
-              <g transform="translate(308 128)">
-                {[0, 51, 102, 153, 204, 255, 306].map((deg) => (
-                  <ellipse
-                    key={deg}
-                    cx="8.5"
-                    cy="0"
-                    rx="6.2"
-                    ry="3.2"
-                    transform={`rotate(${deg})`}
-                    fill="#fffbeb"
-                    stroke="#d97706"
-                    strokeWidth="1"
-                  />
-                ))}
-                <circle cx="0" cy="0" r="5" fill="#f59e0b" stroke="#92400e" strokeWidth="1.2" />
-              </g>
-            </g>
-          </g>
-
-          {/* Sunny the Prairie Honeybee (clickable, gentle hover bob + wing flutter) */}
-          <g
-            className="site-bee-clickable"
-            onClick={onClickBee}
-            style={{ cursor: 'pointer' }}
-            transform="translate(196 116)"
-          >
-            <g className="site-bee-bob">
-              <g transform="rotate(-5) scale(1.22)">
-                <ellipse
-                  className="site-wing-back"
-                  cx="-7"
-                  cy="-17"
-                  rx="17"
-                  ry="8.5"
-                  transform="rotate(-22 -7 -17)"
-                  fill="rgba(255, 255, 255, 0.92)"
-                  stroke="#93c5fd"
-                  strokeWidth="1.6"
-                />
-                <ellipse
-                  className="site-wing-front"
-                  cx="7"
-                  cy="-19"
-                  rx="15.5"
-                  ry="8"
-                  transform="rotate(18 7 -19)"
-                  fill="rgba(255, 255, 255, 0.92)"
-                  stroke="#93c5fd"
-                  strokeWidth="1.6"
-                />
-                <ellipse cx="-6" cy="0" rx="22" ry="15.5" fill="#fbbf24" stroke="#3b200c" strokeWidth="2.4" />
-                <path d="M-17 -13 Q-20 0 -17 13" stroke="#3b200c" strokeWidth="5.2" strokeLinecap="round" fill="none" />
-                <path d="M-4 -14.5 Q-7 0 -4 14.5" stroke="#3b200c" strokeWidth="5.5" strokeLinecap="round" fill="none" />
-                <path d="M-28 -1.5 L-34 0.5 L-28 2.5 Z" fill="#3b200c" />
-                <ellipse cx="-10" cy="-7" rx="10.5" ry="3.6" fill="#fef08a" opacity="0.62" />
-                <circle cx="-8" cy="14" r="4.2" fill="#f59e0b" stroke="#78350f" strokeWidth="1.2" />
-                <circle cx="15" cy="-2.5" r="12.8" fill="#6b3d17" stroke="#3b200c" strokeWidth="2.2" />
-                <path d="M11 -14 Q16 -25 24 -26.5" stroke="#3b200c" strokeWidth="2.1" strokeLinecap="round" fill="none" />
-                <path d="M18 -13 Q24 -22.5 32 -22.5" stroke="#3b200c" strokeWidth="2.1" strokeLinecap="round" fill="none" />
-                <circle cx="24" cy="-26.5" r="2.4" fill="#fbbf24" />
-                <circle cx="32" cy="-22.5" r="2.4" fill="#fbbf24" />
-                <circle cx="14.5" cy="-5" r="3.9" fill="#fff" />
-                <circle cx="23.5" cy="-5" r="3.9" fill="#fff" />
-                <circle cx="15.8" cy="-4.7" r="2" fill="#26323a" />
-                <circle cx="24.8" cy="-4.7" r="2" fill="#26323a" />
-                <circle cx="16.4" cy="-5.6" r="0.8" fill="#fff" />
-                <circle cx="25.4" cy="-5.6" r="0.8" fill="#fff" />
-                <circle cx="10.8" cy="1.2" r="2.4" fill="#ff8aa0" opacity="0.65" />
-                <circle cx="26.8" cy="1.2" r="2.4" fill="#ff8aa0" opacity="0.65" />
-                <path d="M15 3.2 q4.4 3.8 8.8 0" stroke="#fde68a" strokeWidth="2" fill="none" strokeLinecap="round" />
-              </g>
-            </g>
-          </g>
-        </svg>
+          </picture>
+        </button>
       </div>
 
       <div className="site-hero-pill-strip">
         <div className="site-hero-mini-pill">
-          <HoneyJarBadge count={5} size={22} />
-          <span>Wildflower Honey Jars</span>
+          <SweetCornBadge count={5} size={22} />
+          <span>Iowa Sweet Corn</span>
         </div>
         <div className="site-hero-mini-pill">
           <PopCanBadge size={18} />
@@ -383,10 +245,85 @@ export function SunnyMeadowScene({
 }
 
 /**
- * Renders the authentic Prairie Beehive Mosaic Board from `src/BoardRenderer.tsx`:
- * clover-verge sandstone perimeter flight lane, 3D mosaic grid, and the wooden Prairie Beehive at the bottom porch.
+ * Authentic upright 3D clay-toy raccoon from the live game (`raccoon-carry-upright.png` + paw overlay),
+ * standing on the perimeter track and hugging a glossy 3D colored cube at chest height.
  */
-export function BeehiveMosaicPreview({ art, label }: { art: ArtData; label: string }) {
+function UprightCarryRaccoon({
+  x,
+  y,
+  size = 34,
+  cubeColor,
+  faceLeft = false,
+}: {
+  x: number;
+  y: number;
+  size?: number;
+  cubeColor: string;
+  faceLeft?: boolean;
+}) {
+  const half = size * 0.5;
+  const blockPx = size * 0.25;
+  const cubeCx = (faceLeft ? -1 : 1) * size * 0.164;
+  const cubeCy = size * 0.078;
+  const bx = cubeCx - blockPx * 0.5;
+  const by = cubeCy - blockPx * 0.5;
+  const br = Math.max(1.6, blockPx * 0.22);
+
+  return (
+    <g transform={`translate(${x} ${y})`}>
+      {/* Compact grounded shadow beneath both striding feet */}
+      <ellipse cx="0" cy={size * 0.43} rx={size * 0.31} ry={size * 0.1} fill="rgba(58, 30, 10, 0.34)" />
+      {/* Upright clay-toy raccoon body sprite */}
+      <g transform={faceLeft ? 'scale(-1 1)' : undefined}>
+        <image href="/site/raccoon-upright.png" x={-half} y={-half} width={size} height={size} />
+      </g>
+      {/* Glossy 3D colored cube hugged snugly against the chest */}
+      <rect
+        x={bx - 0.9}
+        y={by - 0.7}
+        width={blockPx + 1.8}
+        height={blockPx + 1.8}
+        rx={br + 0.8}
+        fill="rgba(34, 18, 8, 0.4)"
+      />
+      <rect x={bx} y={by} width={blockPx} height={blockPx} rx={br} fill={cubeColor} />
+      <rect
+        x={bx + 0.9}
+        y={by + 0.8}
+        width={Math.max(1, blockPx - 1.8)}
+        height={Math.max(1, blockPx * 0.34)}
+        rx={br * 0.6}
+        fill="rgba(255, 255, 255, 0.45)"
+      />
+      <rect
+        x={bx + 0.4}
+        y={by + 0.4}
+        width={blockPx - 0.8}
+        height={blockPx - 0.8}
+        rx={Math.max(1, br - 0.3)}
+        fill="none"
+        stroke="rgba(255, 255, 255, 0.62)"
+        strokeWidth="0.7"
+      />
+      {/* Sculpted gripping foreground paw layered cleanly over the cube */}
+      <g transform={faceLeft ? 'scale(-1 1)' : undefined}>
+        <image href="/site/raccoon-upright-paw.png" x={-half} y={-half} width={size} height={size} />
+      </g>
+    </g>
+  );
+}
+
+/**
+ * Renders the authentic Picnic Basket Mosaic Board from `src/BoardRenderer.tsx`:
+ * clover-verge sandstone perimeter track, plump 3D voxel mosaic cubes, real upright 3D clay-toy raccoons
+ * carrying color-matched cubes, and the woven wicker picnic basket with red gingham cloth at the bottom porch.
+ */
+export function PicnicMosaicPreview({ art, label }: { art: ArtData; label: string }) {
+  const uid = useId().replace(/:/g, '');
+  const wellGradId = `siteWellGrad-${uid}`;
+  const ginghamId = `siteBoardGingham-${uid}`;
+  const wickerId = `siteBoardWicker-${uid}`;
+
   const size = art.rows.length;
   const boardOrigin = 26;
   const boardPx = 228;
@@ -412,15 +349,32 @@ export function BeehiveMosaicPreview({ art, label }: { art: ArtData; label: stri
   return (
     <svg
       className="site-mosaic-svg"
-      viewBox="0 0 280 342"
+      viewBox="0 0 280 344"
       role="img"
-      aria-label={`${label} 3D mosaic puzzle board with clover perimeter flight lane and wooden prairie beehive`}
+      aria-label={`${label} 3D mosaic puzzle board with clover perimeter track, upright clay raccoons carrying cubes, and woven picnic basket`}
     >
+      <defs>
+        <linearGradient id={wellGradId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#f3e3c3" />
+          <stop offset="100%" stopColor="#e6cfa6" />
+        </linearGradient>
+        <linearGradient id={wickerId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#f2c27a" />
+          <stop offset="55%" stopColor="#d39247" />
+          <stop offset="100%" stopColor="#985722" />
+        </linearGradient>
+        <pattern id={ginghamId} width="6" height="6" patternUnits="userSpaceOnUse">
+          <rect width="6" height="6" fill="#fff7ed" />
+          <rect width="3" height="6" fill="rgba(220, 38, 38, 0.56)" />
+          <rect width="6" height="3" fill="rgba(220, 38, 38, 0.56)" />
+        </pattern>
+      </defs>
+
       {/* Warm wood-and-cream postcard frame */}
       <rect x="6" y="10" width="268" height="274" rx="20" fill="#b4692b" />
       <rect x="6" y="6" width="268" height="272" rx="20" fill="#fffaf0" stroke="#e7cfa8" strokeWidth="2" />
 
-      {/* Clover-grass outer shoulder + warm honey-stone perimeter flight track */}
+      {/* Clover-grass outer shoulder + warm sandstone perimeter track */}
       <rect
         x="15"
         y="15"
@@ -453,55 +407,135 @@ export function BeehiveMosaicPreview({ art, label }: { art: ArtData; label: stri
         strokeDasharray="5 5"
       />
 
-      {/* Cedar inner curb + mosaic well */}
+      {/* Cedar inner curb + warm cream tabletop mosaic well */}
       <rect x={boardOrigin - 3} y={boardOrigin - 3} width={boardPx + 6} height={boardPx + 6} rx="7" fill="#8b572a" />
-      <rect x={boardOrigin} y={boardOrigin} width={boardPx} height={boardPx} rx="5" fill="#7c83a3" />
+      <rect x={boardOrigin} y={boardOrigin} width={boardPx} height={boardPx} rx="5" fill={`url(#${wellGradId})`} />
 
-      {/* Crisp 3D chiseled mosaic tiles */}
+      {/* Plump cheek-to-cheek 3D NeeDoh/voxel cubes matching `src/BoardRenderer.tsx` */}
       {art.rows.map((row, r) =>
         [...row].map((ch, c) => {
           const hex = art.legend[ch];
           if (!hex) return null;
-          const x = boardOrigin + c * cell + 0.45;
-          const y = boardOrigin + r * cell + 0.45;
-          const s = cell - 0.9;
+          const x = boardOrigin + c * cell;
+          const y = boardOrigin + r * cell;
+          const s = cell + 0.16;
+          const rad = Math.max(1.25, cell * 0.22);
           return (
             <g key={`${r}-${c}`}>
-              <rect x={x + 0.35} y={y + 0.85} width={s} height={s} rx={1.6} fill="rgba(20, 24, 44, 0.34)" />
-              <rect x={x} y={y} width={s} height={s} rx={1.6} fill={hex} />
-              <rect x={x + 0.6} y={y + 0.5} width={Math.max(1, s - 1.2)} height={Math.max(0.9, s * 0.26)} rx={0.8} fill="rgba(255,255,255,0.34)" />
+              <rect x={x} y={y} width={s} height={s} rx={rad} fill={hex} />
+              <rect
+                x={x + cell * 0.12}
+                y={y + cell * 0.1}
+                width={cell * 0.72}
+                height={cell * 0.28}
+                rx={rad * 0.65}
+                fill="rgba(255, 255, 255, 0.34)"
+              />
+              <rect
+                x={x + 0.15}
+                y={y + 0.15}
+                width={Math.max(0.5, cell - 0.3)}
+                height={Math.max(0.5, cell - 0.3)}
+                rx={rad}
+                fill="none"
+                stroke="rgba(24, 14, 8, 0.18)"
+                strokeWidth="0.45"
+              />
             </g>
           );
         }),
       )}
 
-      {/* Two little color-matched prairie honeybees zooming along the perimeter flight lane */}
-      <g transform="translate(18 116) rotate(-90) scale(0.42)">
-        <ellipse cx="-6" cy="-14" rx="14" ry="7" fill="#ffffff" stroke="#3b200c" strokeWidth="2" />
-        <ellipse cx="6" cy="-15" rx="13" ry="6.5" fill="#ffffff" stroke="#3b200c" strokeWidth="2" />
-        <ellipse cx="-4" cy="0" rx="18" ry="13" fill={crateColors[0]?.color ?? '#fbbf24'} stroke="#1c0f08" strokeWidth="3" />
-        <circle cx="13" cy="-2" r="10" fill="#6b3d17" stroke="#1c0f08" strokeWidth="2.8" />
-      </g>
-      <g transform="translate(184 15) scale(0.42)">
-        <ellipse cx="-6" cy="-14" rx="14" ry="7" fill="#ffffff" stroke="#3b200c" strokeWidth="2" />
-        <ellipse cx="6" cy="-15" rx="13" ry="6.5" fill="#ffffff" stroke="#3b200c" strokeWidth="2" />
-        <ellipse cx="-4" cy="0" rx="18" ry="13" fill={crateColors[1]?.color ?? '#38bdf8'} stroke="#1c0f08" strokeWidth="3" />
-        <circle cx="13" cy="-2" r="10" fill="#6b3d17" stroke="#1c0f08" strokeWidth="2.8" />
+      {/* Real upright 3D clay-toy raccoons carrying color-matched 3D cubes along the perimeter track */}
+      <UprightCarryRaccoon x={16} y={142} size={34} cubeColor={crateColors[0]?.color ?? '#2f7de8'} />
+      <UprightCarryRaccoon x={264} y={176} size={34} cubeColor={crateColors[1]?.color ?? '#e5483d'} faceLeft />
+      <UprightCarryRaccoon x={74} y={261} size={33} cubeColor={crateColors[2]?.color ?? '#fbbf24'} />
+
+      {/* Cozy Woven Wicker Picnic Basket centered at bottom of the board */}
+      <g transform="translate(140 274)">
+        <ellipse cx="2" cy="3" rx="34" ry="6" fill="rgba(69, 26, 3, 0.28)" />
+        {/* Pasture grass tufts */}
+        <path
+          d="M-24 2 Q-28 -5 -32 -7 M-21 2 Q-23 -6 -25 -9 M21 2 Q23 -6 25 -9 M24 2 Q28 -5 32 -7"
+          stroke="#4d9b2a"
+          strokeWidth="2.1"
+          strokeLinecap="round"
+          fill="none"
+        />
+        {/* Open shadowy basket interior */}
+        <ellipse cx="0" cy="-26" rx="25" ry="6.8" fill="#2c1608" stroke="#7a431b" strokeWidth="2.2" />
+        {/* Arched wicker handle */}
+        <path
+          d="M-19 -26 C-19 -42 19 -42 19 -26"
+          fill="none"
+          stroke="#5c3415"
+          strokeWidth="4.6"
+          strokeLinecap="round"
+        />
+        <path
+          d="M-19 -26 C-19 -42 19 -42 19 -26"
+          fill="none"
+          stroke="#d99a52"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+        />
+        {/* Billowing red-and-white gingham cloth along rim */}
+        <path
+          d="M-23 -26 Q-15 -34 -7 -31 Q0 -35 8 -31 Q16 -34 23 -26 Q11 -29 0 -29.5 Q-11 -29 -23 -26 Z"
+          fill={`url(#${ginghamId})`}
+          stroke="#7f1d1d"
+          strokeWidth="1.2"
+          strokeLinejoin="round"
+        />
+        {/* Tapered woven wicker body */}
+        <path
+          d="M-26 -25 Q0 -18 26 -25 L22 -3 Q21.5 1 18 1 H-18 Q-21.5 1 -22 -3 Z"
+          fill={`url(#${wickerId})`}
+          stroke="#5c3415"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+        />
+        {/* Interlaced weave lines */}
+        <g stroke="#7a431b" strokeWidth="1.15" opacity="0.52" strokeLinecap="round">
+          <line x1="-22" y1="-17" x2="22" y2="-17" />
+          <line x1="-21" y1="-10.5" x2="21" y2="-10.5" />
+          <line x1="-20" y1="-4.5" x2="20" y2="-4.5" />
+          <line x1="-13" y1="-22" x2="-12" y2="0" />
+          <line x1="0" y1="-21" x2="0" y2="0" />
+          <line x1="13" y1="-22" x2="12" y2="0" />
+        </g>
+        {/* Front rolled rim */}
+        <path
+          d="M-25.5 -25 Q0 -18.2 25.5 -25"
+          fill="none"
+          stroke="#7a431b"
+          strokeWidth="4.8"
+          strokeLinecap="round"
+        />
+        <path
+          d="M-25.5 -25 Q0 -18.2 25.5 -25"
+          fill="none"
+          stroke="#e3a85c"
+          strokeWidth="2.8"
+          strokeLinecap="round"
+        />
+        {/* Gingham flap corner hanging over front-left */}
+        <path
+          d="M-20 -22 Q-12.5 -18.5 -5.5 -19.5 L-12 -10 Z"
+          fill={`url(#${ginghamId})`}
+          stroke="#7f1d1d"
+          strokeWidth="1.1"
+          strokeLinejoin="round"
+        />
+        {/* Leather straps with brass buckles */}
+        <rect x="6" y="-20" width="3.8" height="10.5" rx="1.2" fill="#7c2d12" stroke="#431407" strokeWidth="0.9" />
+        <rect x="6.5" y="-14" width="2.8" height="2.4" rx="0.6" fill="#fbbf24" stroke="#78350f" strokeWidth="0.6" />
+        <rect x="14.2" y="-21" width="3.8" height="10.5" rx="1.2" fill="#7c2d12" stroke="#431407" strokeWidth="0.9" />
+        <rect x="14.7" y="-15" width="2.8" height="2.4" rx="0.6" fill="#fbbf24" stroke="#78350f" strokeWidth="0.6" />
       </g>
 
-      {/* Cozy Wooden Prairie Beehive centered at bottom of the board */}
-      <g transform="translate(115 244) scale(0.66)">
-        <ellipse cx="38" cy="52" rx="28" ry="5" fill="rgba(69, 26, 3, 0.26)" />
-        <rect x="10" y="44" width="56" height="8" rx="3" fill="#7c4a1d" stroke="#451a03" strokeWidth="2.2" />
-        <rect x="13" y="24" width="50" height="21" rx="4" fill="#fffbeb" stroke="#92400e" strokeWidth="2.4" />
-        <rect x="13" y="6" width="50" height="19" rx="4" fill="#fef3c7" stroke="#92400e" strokeWidth="2.4" />
-        <path d="M6 9 L38 -12 L70 9 Z" fill="#d97706" stroke="#78350f" strokeWidth="2.6" strokeLinejoin="round" />
-        <polygon points="38,-5 42,-2.5 42,2.5 38,5 34,2.5 34,-2.5" fill="#fde047" stroke="#78350f" strokeWidth="1.5" />
-        <ellipse cx="38" cy="39" rx="8.5" ry="5" fill="#451a03" />
-      </g>
-
-      {/* Numbered color-matched launch crates below the hive */}
-      <g transform="translate(26 292)">
+      {/* Numbered color-matched launch crates below the picnic basket */}
+      <g transform="translate(26 294)">
         {crateColors.map((crate, idx) => (
           <g key={idx} transform={`translate(${idx * 59} 0)`}>
             <rect x="0" y="4" width="50" height="42" rx="11" fill="rgba(78, 42, 10, 0.25)" />

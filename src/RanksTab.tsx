@@ -39,6 +39,8 @@ import {
 import { buildPrizeWinShareText, shareContent, shareLinkWithInvite } from './share';
 import { OffersModal } from './OffersModal';
 import { NeighborInviteCard } from './NeighborInviteCard';
+import { ContributorBadgesSection } from './CommunitySheets';
+import type { PhotoSubmission } from './submissions';
 import { PopCan } from './PopCan';
 import { SponsorLockup, useLiveSponsors } from './SponsorLockup';
 import { resolvePrizePresenter, type SponsorshipFlight } from './sponsors';
@@ -1275,11 +1277,15 @@ export function ShowdownTab({
 
 export function RanksTab({
   progress,
+  mySubmissions = [],
+  onOpenMyPostcards,
   onProfileSaved,
   onRedeemInviteCode,
   onTap,
 }: {
   progress: Progress;
+  mySubmissions?: PhotoSubmission[];
+  onOpenMyPostcards?: () => void;
   onProfileSaved: (profile: LeaderboardProfile) => void;
   onRedeemInviteCode?: (rawCode: string) => { ok: boolean; error?: string; unlockedCoins: number };
   onTap: () => void;
@@ -1476,6 +1482,17 @@ export function RanksTab({
 
         {onRedeemInviteCode && (
           <NeighborInviteCard progress={settled} onRedeemCode={onRedeemInviteCode} onTap={onTap} />
+        )}
+
+        <ContributorBadgesSection submissions={mySubmissions} compact />
+        {onOpenMyPostcards && (
+          <button
+            type="button"
+            className="link-button ranks-my-postcards-link"
+            onClick={onOpenMyPostcards}
+          >
+            Open My Postcards ({mySubmissions.length})
+          </button>
         )}
 
         <div className="me-row">
@@ -1910,6 +1927,17 @@ export function RanksTab({
 
       {onRedeemInviteCode && (
         <NeighborInviteCard progress={settled} onRedeemCode={onRedeemInviteCode} onTap={onTap} />
+      )}
+
+      <ContributorBadgesSection submissions={mySubmissions} compact />
+      {onOpenMyPostcards && (
+        <button
+          type="button"
+          className="link-button ranks-my-postcards-link"
+          onClick={onOpenMyPostcards}
+        >
+          Open My Postcards ({mySubmissions.length})
+        </button>
       )}
 
       <div className="me-row me-row-live">

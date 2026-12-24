@@ -32,6 +32,8 @@
 	<string>Take a photo of a favorite Midwest landmark to submit as a community postcard puzzle.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose a photo from your library to submit as a community postcard puzzle.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Save Iowa postcards from the game to your Photos library.</string>
 	<key>NSUserTrackingUsageDescription</key>
 	<string>This identifier helps show relevant ads to keep Postcards from the Midwest free to play.</string>
 	<key>SKAdNetworkItems</key>

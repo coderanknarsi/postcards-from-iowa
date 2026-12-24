@@ -9,6 +9,7 @@ export function Logo({ className }: { className?: string }) {
   const id = useId().replace(/:/g, '');
   const perforated = `perf-${id}`;
   const gold = `gold-${id}`;
+  const wordId = `word-${id}`;
   const word = { x: 120, y: 56, textAnchor: 'middle' as const, fontSize: 50, fontWeight: 700, textLength: 216, lengthAdjust: 'spacingAndGlyphs' as const };
   return (
     <svg className={className} viewBox="0 0 240 124" role="img" aria-label={APP_NAME} fontFamily="Fredoka, system-ui, sans-serif">
@@ -28,6 +29,11 @@ export function Logo({ className }: { className?: string }) {
             </g>
           ))}
         </mask>
+        {/* The word is defined once; the shadow, outline and gold layers below are <use> clones, so screen readers
+            and crawlers only ever see "Postcards" one time (the SVG itself is labelled with the full app name). */}
+        <text id={wordId} aria-hidden="true" {...word}>
+          Postcards
+        </text>
       </defs>
 
       <g transform="rotate(-3 120 92)" aria-hidden="true">
@@ -36,22 +42,16 @@ export function Logo({ className }: { className?: string }) {
           <rect x="28" y="72" width="184" height="40" rx="3" fill="#e5483d" />
           <rect x="33" y="77" width="174" height="30" rx="2" fill="none" stroke="#fffaf0" strokeWidth="1.5" strokeDasharray="3 2" opacity=".75" />
         </g>
-        <text x="120" y="100" textAnchor="middle" fill="#fffaf0" fontWeight={700} letterSpacing="0.8">
+        <text x="120" y="100" textAnchor="middle" fill="#fffaf0" fontWeight={700} letterSpacing="0.8" aria-hidden="true">
           <tspan fontSize="12.5" fontWeight={600}>from the </tspan>
           <tspan fontSize="19.5" letterSpacing="1.1">MIDWEST</tspan>
         </text>
       </g>
 
       <g aria-hidden="true">
-        <text {...word} fill="#7a3510" stroke="#7a3510" strokeWidth="11" strokeLinejoin="round" transform="translate(0 5)">
-          Postcards
-        </text>
-        <text {...word} fill="#fffaf0" stroke="#fffaf0" strokeWidth="11" strokeLinejoin="round">
-          Postcards
-        </text>
-        <text {...word} fill={`url(#${gold})`} stroke="#b65215" strokeWidth="2.5" strokeLinejoin="round" paintOrder="stroke">
-          Postcards
-        </text>
+        <use href={`#${wordId}`} aria-hidden="true" fill="#7a3510" stroke="#7a3510" strokeWidth="11" strokeLinejoin="round" transform="translate(0 5)" />
+        <use href={`#${wordId}`} aria-hidden="true" fill="#fffaf0" stroke="#fffaf0" strokeWidth="11" strokeLinejoin="round" />
+        <use href={`#${wordId}`} aria-hidden="true" fill={`url(#${gold})`} stroke="#b65215" strokeWidth="2.5" strokeLinejoin="round" paintOrder="stroke" />
       </g>
     </svg>
   );

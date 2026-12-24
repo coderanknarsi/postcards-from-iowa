@@ -49,11 +49,34 @@ function copyCampaignPostcardsPlugin(): Plugin {
   };
 }
 
+/**
+ * Maps clean `/partners` URLs to `/partners.html` during `dev:admin` and `preview:admin`, matching `vercel.json`.
+ */
+function partnersRouteRewritePlugin(): Plugin {
+  const rewrite = (req: { url?: string }, _res: unknown, next: () => void) => {
+    if (req.url === '/partners' || req.url === '/partners/' || req.url?.startsWith('/partners?')) {
+      req.url = req.url.replace(/^\/partners\/?/, '/partners.html');
+    } else if (req.url === '/play' || req.url === '/play/' || req.url?.startsWith('/play?')) {
+      req.url = req.url.replace(/^\/play\/?/, '/play/index.html');
+    }
+    next();
+  };
+  return {
+    name: 'partners-route-rewrite',
+    configureServer(server) {
+      server.middlewares.use(rewrite);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(rewrite);
+    },
+  };
+}
+
 export default defineConfig({
   root: 'admin',
   envDir: '..',
   publicDir: 'public',
-  plugins: [react(), copyCampaignPostcardsPlugin()],
+  plugins: [react(), copyCampaignPostcardsPlugin(), partnersRouteRewritePlugin()],
   server: {
     port: 5174,
     strictPort: false,
@@ -71,6 +94,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: 'admin/index.html',
+        partners: 'admin/partners.html',
         ops: 'admin/ops.html',
       },
     },

@@ -4,6 +4,7 @@ import { App as CapApp } from '@capacitor/app';
 import {
   ArrowRight,
   Award,
+  Camera,
   Coins,
   Eye,
   FastForward,
@@ -21,6 +22,7 @@ import {
   Star,
   Timer,
   Tv,
+  User,
   Wrench,
   X,
 } from 'lucide-react';
@@ -46,8 +48,9 @@ import {
   type ScoreBreakdown,
 } from './game';
 import { Cube, cubeVars, GameBoard, HitchLinks, SlotTornadoLayer } from './BoardRenderer';
-import { NeighborPostcardCard, NeighborThanksButton, PixelPostcard, PostcardPhoto, PostmarkStamp, photoUrl } from './Postcard';
+import { NeighborPostcardCard, PixelPostcard, PostcardPhoto, PostmarkStamp, photoUrl } from './Postcard';
 import { CleanWaterPassCard, HomeScreen, WELCOME_INTRO_FEATURE, type HomeHarvestDrop } from './HomeView';
+import { AuthorPostcardsModal } from './CommunitySheets';
 import { DieselCan, DieselSheet, dieselStatus } from './diesel';
 import {
   cachedFeatured,
@@ -61,17 +64,30 @@ import {
 } from './featured';
 import {
   cachedCommunityPhotos,
+  formatCommunityCountyLabel,
   loadCommunityPhotos,
   mergeCommunityWithFeatured,
+  normalizeCommunityCountyKey,
+  photosForCounty,
   pickRoadsideSnapshot,
   type CommunityPhoto,
   type RoadsideSnapshotMatch,
 } from './communityPhotos';
+import {
+  canShowCommunityPrompt,
+  dismissCommunityPrompt,
+  markCountyVisited,
+} from './communityPrompts';
+import { highestBadgeForPublicAuthor } from './contributorBadges';
+import { neighborDisplayName } from './neighborThanks';
 import { deleteRemotePlayerData, leaderboardService, type PrizeAward } from './leaderboard';
 import {
   initAnalytics,
   resetAnalyticsIdentity,
   trackAppOpened,
+  trackCommunityCountyGalleryOpened,
+  trackCommunityPhotoPromptTapped,
+  trackCommunityPostcardViewed,
   trackDailyPuzzleCompleted,
   trackDailyRewardClaimed,
   trackEvent,
@@ -97,7 +113,12 @@ import {
   type ActiveShowdownMatch,
   type ShowdownRunResult,
 } from './showdown';
-import { submissionService } from './submissions';
+import {
+  claimServerPhotoReward,
+  getOrCreatePublicAuthorKey,
+  retryPendingSubmissions,
+} from './submissions';
+import { pruneStaleFavorites } from './postcardFavorites';
 import { rankForPopCans } from './xp';
 import {
   activeInviteCode,
@@ -154,6 +175,7 @@ import {
   spendDiesel,
   recordPhotoSubmission,
   recordWin,
+  setHomeCounty,
   advanceInterstitialCadence,
   saveProgress,
   markCommunityPhotoSeen,
@@ -191,14 +213,15 @@ import {
   ENABLE_SPONSORS,
   INTERSTITIAL_EVERY_N_LEVELS,
   INTERSTITIAL_PREP_DELAY_MS,
+  STORAGE_PREFIX,
 } from './brand';
 import { consumeUrlInviteCode, syncNeighborReferrals } from './referrals';
 import {
   buildDailyResultShareText,
   buildLandmarkShareText,
-  buildNeighborSnapshotShareText,
   shareContent,
   shareLinkWithInvite,
+  sharePostcardImageOrText,
 } from './share';
 import { SponsorLockup, useLiveSponsors } from './SponsorLockup';
 import {
@@ -844,8 +867,13 @@ function App() {
   const [photoNotices, setPhotoNotices] = useState<PhotoXpNotice[]>([]);
   const [claimableAwards, setClaimableAwards] = useState<PrizeAward[]>([]);
   const dismissedAwardIdsRef = useRef<Set<string>>(new Set());
-  const [openSubmitSignal, setOpenSubmitSignal] = useState(0);
+  const [openSubmitRequest, setOpenSubmitRequest] = useState<{ county?: string; context?: string; nonce: number } | null>(null);
+  const [openCountyGallerySignal, setOpenCountyGallerySignal] = useState<{ county: string; nonce: number } | null>(null);
   const [weeklySpotlightPuzzle, setWeeklySpotlightPuzzle] = useState<FeaturedPuzzle | null>(null);
+  const [spotlightAuthorDrawer, setSpotlightAuthorDrawer] = useState<{ authorKey?: string; credit: string } | null>(null);
+  const [isArchiveReplay, setIsArchiveReplay] = useState(false);
+  const [countyVisitPromptDismissed, setCountyVisitPromptDismissed] = useState(false);
+  const [weeklyPromptDismissed, setWeeklyPromptDismissed] = useState(false);
   const showdownSettledAttemptRef = useRef(-1);
   const activeElapsedMsRef = useRef(0);
   const activeClockTickRef = useRef<number | null>(null);
@@ -1178,11 +1206,19 @@ function App() {
     window.setTimeout(() => setToastMsg((current) => (current === message ? null : current)), 1900);
   };
 
-  const restart = (levelId = game.levelId, customLevel?: Level, showdownMatch: ActiveShowdownMatch | null = null) => {
+  const restart = (
+    levelId = game.levelId,
+    customLevel?: Level,
+    showdownMatch: ActiveShowdownMatch | null = null,
+    opts?: { archiveReplay?: boolean },
+  ) => {
     setHomeHarvest(null);
     pendingHarvestRef.current = null;
     setActiveShowdown(showdownMatch);
     setShowdownResult(null);
+    setIsArchiveReplay(Boolean(opts?.archiveReplay));
+    setCountyVisitPromptDismissed(false);
+    setWeeklyPromptDismissed(false);
     setArmed(null);
     setBoosterOffer(null);
     setSpeedOfferOpen(false);
@@ -1373,7 +1409,8 @@ function App() {
 
     if (isAlbum) {
       const day = level.key.replace(/^featured-/, '');
-      const xpSummary = devFinished ? undefined : previewNeighborWinXp(progress, day);
+      // Archive "Replay for Fun" never affects active week streak or Prize Board Pop Cans.
+      const xpSummary = devFinished || isArchiveReplay ? undefined : previewNeighborWinXp(progress, day);
       earnedPopCansForAudio = xpSummary?.rawTotal ?? 0;
       if (rankForPopCans(progress.popCans + earnedPopCansForAudio).index > prevRankIdx) {
         hasMilestoneForAudio = true;
@@ -1400,6 +1437,7 @@ function App() {
           usedBooster: usedBooster || usedRescue,
           proof,
           devFinished,
+          awardXp: !isArchiveReplay,
         });
         const finalNext = dueForInterstitial ? next : advanceInterstitialCadence(next, false);
         settledAfterWin = finalNext;
@@ -2109,11 +2147,42 @@ function App() {
     setScreen('game');
   };
 
+  const replayPastWeekly = (puzzle: FeaturedPuzzle) => {
+    sfx.playUiPop(progress.settings);
+    sfx.playTransitionWhoosh(progress.settings);
+    const custom = featuredLevel(puzzle);
+    restart(custom.id, custom, null, { archiveReplay: true });
+    setScreen('game');
+  };
+
+  // Auto-show "Neighbor of the Week" spotlight card once per America/Chicago week when a neighbor photo is live.
+  useEffect(() => {
+    if (screen !== 'home' || !featuredToday || !featuredToday.photo) return;
+    if (ENABLE_SPONSORS && (featuredToday.sponsorName || featuredToday.sponsorshipId || featuredToday.sponsorId)) return;
+    if (!progress.seenFeatures.includes(WELCOME_INTRO_FEATURE)) return;
+    if (claimableAwards.length > 0 || photoNotices.length > 0) return;
+    const seenKey = `${STORAGE_PREFIX}:weekly-spotlight-seen:v1`;
+    try {
+      const seenWeek = localStorage.getItem(seenKey);
+      if (seenWeek === weekKey) return;
+      localStorage.setItem(seenKey, weekKey);
+    } catch {
+      return;
+    }
+    trackCommunityPostcardViewed({
+      source: 'weekly_spotlight',
+      county: featuredToday.county,
+      postcard_id: featuredToday.submissionId ?? featuredToday.day,
+    });
+    setWeeklySpotlightPuzzle(featuredToday);
+  }, [screen, featuredToday, weekKey, progress.seenFeatures, claimableAwards.length, photoNotices.length]);
+
   const photoReward = photoSubmissionReward(progress, todayDateKey());
-  const payPhotoSubmission = () => {
+  const payPhotoSubmission = (opts?: { isResubmit?: boolean }) => {
+    if (opts?.isResubmit) return 0;
     const today = todayDateKey();
-    const coins = photoSubmissionReward(progress, today);
-    updateProgress((current) => recordPhotoSubmission(current, today));
+    const coins = photoSubmissionReward(progress, today, false);
+    updateProgress((current) => recordPhotoSubmission(current, today, false));
     return coins;
   };
 
@@ -2142,19 +2211,29 @@ function App() {
       const now = Date.now();
       if (!force && now - lastRefreshAt < 4000) return;
       lastRefreshAt = now;
-      void loadFeatured(todayDateKey()).then((items) => {
-        if (!cancelled) setFeatured(items);
-      });
-      void loadCommunityPhotos().then((items) => {
-        if (!cancelled) setRawCommunityPhotos(items);
-      });
+      void Promise.all([loadFeatured(todayDateKey()), loadCommunityPhotos()]).then(
+        ([featuredItems, communityItems]) => {
+          if (cancelled) return;
+          setFeatured(featuredItems);
+          setRawCommunityPhotos(communityItems);
+          if (featuredItems.length > 0 || communityItems.length > 0) {
+            const validIds = new Set<string>();
+            for (const p of communityItems) {
+              validIds.add(p.id);
+              if (p.submissionId) validIds.add(`featured-sub-${p.submissionId}`);
+            }
+            for (const f of featuredItems) {
+              validIds.add(`featured-${f.day}`);
+              if (f.submissionId) validIds.add(`featured-sub-${f.submissionId}`);
+            }
+            pruneStaleFavorites(validIds);
+          }
+        },
+      );
     };
 
-    refreshLiveFeeds(true);
-
-    if (screen === 'home') {
-      void submissionService()
-        .list()
+    const syncPendingSubmissions = () => {
+      void retryPendingSubmissions()
         .then((items) => {
           if (cancelled || items.length === 0) return;
           let earnedNotices: PhotoXpNotice[] = [];
@@ -2166,6 +2245,9 @@ function App() {
             return res.progress;
           });
           if (earnedNotices.length > 0) {
+            for (const notice of earnedNotices) {
+              void claimServerPhotoReward(notice.id, notice.kind).catch(() => undefined);
+            }
             setPhotoNotices((prev) => {
               const existingKeys = new Set(prev.map((n) => `${n.kind}:${n.id}`));
               const additions = earnedNotices.filter((n) => !existingKeys.has(`${n.kind}:${n.id}`));
@@ -2174,7 +2256,17 @@ function App() {
           }
         })
         .catch(() => undefined);
+    };
 
+    refreshLiveFeeds(true);
+    // Automatically retry any locally queued offline submissions on app startup / screen mount.
+    syncPendingSubmissions();
+
+    if (progressRef.current.leaderboardProfile?.playerId) {
+      getOrCreatePublicAuthorKey(progressRef.current.leaderboardProfile.playerId);
+    }
+
+    if (screen === 'home') {
       void syncNeighborReferrals(progressRef.current)
         .then((res) => {
           if (cancelled || res.verifiedReferralIds.length === 0) return;
@@ -2212,15 +2304,21 @@ function App() {
     }
 
     const onWindowFocus = () => refreshLiveFeeds(false);
+    const onWindowOnline = () => {
+      refreshLiveFeeds(true);
+      syncPendingSubmissions();
+    };
     const onVisibility = () => {
       if (document.visibilityState === 'visible') refreshLiveFeeds(false);
     };
     window.addEventListener('focus', onWindowFocus);
+    window.addEventListener('online', onWindowOnline);
     document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
       cancelled = true;
       window.removeEventListener('focus', onWindowFocus);
+      window.removeEventListener('online', onWindowOnline);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [screen]);
@@ -2417,6 +2515,26 @@ function App() {
   const shareCelebrationPostcard = async () => {
     sfx.tap(progress.settings);
     const invite = activeInviteCode(progress);
+    const src = photoUrl(level);
+    if (src) {
+      const res = await sharePostcardImageOrText({
+        photoUrl: src,
+        title: level.name,
+        town: level.location,
+        county: level.county,
+        story: level.history,
+        credit: activeFeaturedItem?.credit ?? level.photoCredit,
+        capturedSeason: activeFeaturedItem?.capturedSeason,
+        inviteCode: invite,
+        surface: 'postcard',
+      });
+      if (res.outcome === 'copied') {
+        flashToast('Postcard message copied to clipboard!');
+      } else if (res.outcome === 'shared' && res.mode === 'image') {
+        flashToast('Branded postcard ready to share!');
+      }
+      return;
+    }
     const outcome = await shareContent({
       title: `${level.name} — ${APP_NAME}`,
       text: buildLandmarkShareText({
@@ -2431,28 +2549,6 @@ function App() {
     });
     if (outcome === 'copied') {
       flashToast('Postcard message copied to clipboard!');
-    }
-  };
-
-  const shareRoadsidePostcard = async () => {
-    if (!roadsideSnapshot) return;
-    sfx.tap(progress.settings);
-    const invite = activeInviteCode(progress);
-    const photo = roadsideSnapshot.match.photo;
-    const outcome = await shareContent({
-      title: `${photo.title} — ${APP_NAME}`,
-      text: buildNeighborSnapshotShareText({
-        title: photo.title,
-        town: photo.town,
-        county: photo.county,
-        credit: photo.credit,
-      }),
-      url: shareLinkWithInvite(invite),
-      dialogTitle: 'Share Roadside Postcard',
-      surface: 'roadside',
-    });
-    if (outcome === 'copied') {
-      flashToast('Postcard link copied to clipboard!');
     }
   };
 
@@ -2516,6 +2612,8 @@ function App() {
               updateProgress((current) => markCommunityPhotoSeen(current, photoId))
             }
             onPlayNeighbor={playNeighbor}
+            onReplayPastWeekly={replayPastWeekly}
+            onSetHomeCounty={(county) => updateProgress((current) => setHomeCounty(current, county))}
             onOpenDiesel={() => {
               sfx.tap(progress.settings);
               setDieselSheet('info');
@@ -2559,50 +2657,134 @@ function App() {
               dismissedAwardIdsRef.current.add(awardId);
               setClaimableAwards((prev) => prev.filter((a) => a.id !== awardId));
             }}
-            openSubmitSignal={openSubmitSignal}
+            openSubmitRequest={openSubmitRequest}
+            openCountyGallerySignal={openCountyGallerySignal}
             backActionRef={homeBackRef}
           />
-          {weeklySpotlightPuzzle && (
-            <div
-              className="overlay weekly-spotlight-overlay"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="weekly-spotlight-title"
-              onClick={() => setWeeklySpotlightPuzzle(null)}
-            >
-              <div className="weekly-spotlight-card" onClick={(e) => e.stopPropagation()}>
-                <button
-                  type="button"
-                  className="sheet-close"
-                  onClick={() => setWeeklySpotlightPuzzle(null)}
-                  aria-label="Close weekly spotlight"
-                >
-                  <X size={18} />
-                </button>
-                <span className="weekly-spotlight-eyebrow">
-                  <Sparkles size={13} /> {formatWeekRange(weekKey)}
-                </span>
-                <h2 id="weekly-spotlight-title" className="weekly-spotlight-heading">
-                  Weekly Neighbor Puzzle
-                </h2>
-                <p className="weekly-spotlight-attribution">
-                  Weekly Neighbor Spotlight · {weeklySpotlightPuzzle.county.replace(/\s+County$/i, '')} County, IA · Photo by{' '}
-                  <b>{weeklySpotlightPuzzle.credit}</b>
-                </p>
-                <p className="weekly-spotlight-teaser">
-                  Clear the board to stamp and reveal <b>{weeklySpotlightPuzzle.title}</b> as a full postcard!
-                </p>
-                <div className="weekly-spotlight-actions">
-                  <button
-                    type="button"
-                    className="chunky chunky-green"
-                    onClick={() => launchWeeklyPuzzleNow(weeklySpotlightPuzzle)}
+          {weeklySpotlightPuzzle && (() => {
+            const spotlightAsPhoto: CommunityPhoto = {
+              id: weeklySpotlightPuzzle.submissionId
+                ? `featured-sub-${weeklySpotlightPuzzle.submissionId}`
+                : `featured-${weeklySpotlightPuzzle.day}`,
+              submissionId: weeklySpotlightPuzzle.submissionId,
+              title: weeklySpotlightPuzzle.title,
+              town: weeklySpotlightPuzzle.town,
+              county: formatCommunityCountyLabel(weeklySpotlightPuzzle.county),
+              story: weeklySpotlightPuzzle.story,
+              credit: weeklySpotlightPuzzle.credit,
+              photo: weeklySpotlightPuzzle.photo,
+              width: 1080,
+              height: 810,
+              showOnHome: true,
+              showBetweenLevels: true,
+              publishedAt: `${weeklySpotlightPuzzle.day}T12:00:00.000Z`,
+              thanksCount: weeklySpotlightPuzzle.thanksCount ?? 0,
+              capturedSeason: weeklySpotlightPuzzle.capturedSeason,
+              authorKey: weeklySpotlightPuzzle.authorKey,
+              featuredDay: weeklySpotlightPuzzle.day,
+            };
+            const spotlightBadge = highestBadgeForPublicAuthor(
+              weeklySpotlightPuzzle.authorKey,
+              weeklySpotlightPuzzle.credit,
+              communityPhotos,
+              featured,
+            );
+            const spotlightShortAuthor = neighborDisplayName(weeklySpotlightPuzzle.credit);
+            const hometownLabel = [
+              weeklySpotlightPuzzle.town?.trim(),
+              `${formatCommunityCountyLabel(weeklySpotlightPuzzle.county)}, IA`,
+            ]
+              .filter(Boolean)
+              .join(', ');
+            return (
+              <div
+                className="overlay weekly-spotlight-overlay"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="weekly-spotlight-title"
+                onClick={() => setWeeklySpotlightPuzzle(null)}
+              >
+                <div className="weekly-spotlight-wrap" onClick={(e) => e.stopPropagation()}>
+                  <NeighborPostcardCard
+                    photo={spotlightAsPhoto}
+                    titleId="weekly-spotlight-title"
+                    eyebrow={`Neighbor of the Week · ${formatWeekRange(weekKey, { withPrefix: false })}`}
+                    stampSublabel="WEEKLY ★"
+                    className="weekly-spotlight-postcard"
+                    badge={spotlightBadge}
+                    thanksTargetKind="featured_puzzle"
+                    thanksTargetKey={weeklySpotlightPuzzle.day}
+                    thanksLocalKey={
+                      weeklySpotlightPuzzle.submissionId
+                        ? `sub:${weeklySpotlightPuzzle.submissionId}`
+                        : `featured:${weeklySpotlightPuzzle.day}`
+                    }
+                    inviteCode={progress.leaderboardProfile?.handle || progress.inviteCode}
+                    onViewAuthor={(aKey, aCredit) => {
+                      setWeeklySpotlightPuzzle(null);
+                      setSpotlightAuthorDrawer({ authorKey: aKey, credit: aCredit });
+                    }}
+                    onTap={() => sfx.tap(progress.settings)}
+                    onClose={() => setWeeklySpotlightPuzzle(null)}
                   >
-                    Play Weekly Puzzle <ArrowRight size={17} />
-                  </button>
+                    <p className="weekly-spotlight-hometown">
+                      <MapPin size={13} /> {hometownLabel}
+                    </p>
+                    {weeklySpotlightPuzzle.story && (
+                      <p className="weekly-spotlight-story">“{weeklySpotlightPuzzle.story}”</p>
+                    )}
+                    <button
+                      type="button"
+                      className="weekly-spotlight-author-btn"
+                      onClick={() => {
+                        sfx.tap(progress.settings);
+                        setWeeklySpotlightPuzzle(null);
+                        setSpotlightAuthorDrawer({
+                          authorKey: weeklySpotlightPuzzle.authorKey,
+                          credit: weeklySpotlightPuzzle.credit,
+                        });
+                      }}
+                    >
+                      <User size={13} /> More postcards by {spotlightShortAuthor}
+                    </button>
+                    <div className="weekly-spotlight-actions">
+                      <button
+                        type="button"
+                        className="chunky chunky-green"
+                        onClick={() => launchWeeklyPuzzleNow(weeklySpotlightPuzzle)}
+                      >
+                        Play This Week&apos;s Puzzle <ArrowRight size={17} />
+                      </button>
+                      <button
+                        type="button"
+                        className="chunky chunky-blue weekly-spotlight-share-own"
+                        onClick={() => {
+                          sfx.tap(progress.settings);
+                          setWeeklySpotlightPuzzle(null);
+                          setOpenSubmitRequest({
+                            context: 'Want your Iowa photo featured as a future Weekly Neighbor Puzzle?',
+                            nonce: Date.now(),
+                          });
+                        }}
+                      >
+                        <Camera size={16} /> Share Your Own Iowa
+                      </button>
+                    </div>
+                  </NeighborPostcardCard>
                 </div>
               </div>
-            </div>
+            );
+          })()}
+          {spotlightAuthorDrawer && (
+            <AuthorPostcardsModal
+              authorKey={spotlightAuthorDrawer.authorKey}
+              credit={spotlightAuthorDrawer.credit}
+              communityPhotos={communityPhotos}
+              featured={featured}
+              inviteCode={progress.leaderboardProfile?.handle || progress.inviteCode}
+              onClose={() => setSpotlightAuthorDrawer(null)}
+              onTap={() => sfx.tap(progress.settings)}
+            />
           )}
           {toastMsg && (
             <div className="toast" role="status">
@@ -3829,33 +4011,64 @@ function App() {
                 <button className="sheet-close" onClick={() => setDismissedPostcard(true)} aria-label="Close postcard">
                   <X size={18} />
                 </button>
-                <div className="postcard-photo">
-                  <PostcardPhoto key={level.id} level={level} />
-                  <PostmarkStamp town={level.location} countyNumber={!isCustom ? chapter.index + 1 : undefined} />
-                </div>
+                {isFeatured && activeFeaturedItem && !isSponsoredPuzzle ? (
+                  <NeighborPostcardCard
+                    photo={{
+                      id: activeFeaturedItem.submissionId
+                        ? `featured-sub-${activeFeaturedItem.submissionId}`
+                        : `featured-${activeFeaturedItem.day}`,
+                      submissionId: activeFeaturedItem.submissionId,
+                      title: activeFeaturedItem.title,
+                      town: activeFeaturedItem.town,
+                      county: formatCommunityCountyLabel(activeFeaturedItem.county),
+                      story: activeFeaturedItem.story,
+                      credit: activeFeaturedItem.credit,
+                      photo: activeFeaturedItem.photo,
+                      width: 1080,
+                      height: 810,
+                      showOnHome: true,
+                      showBetweenLevels: true,
+                      publishedAt: `${activeFeaturedItem.day}T12:00:00.000Z`,
+                      thanksCount: activeFeaturedItem.thanksCount ?? 0,
+                      capturedSeason: activeFeaturedItem.capturedSeason,
+                      authorKey: activeFeaturedItem.authorKey,
+                      featuredDay: activeFeaturedItem.day,
+                    }}
+                    titleId="celebrate-neighbor-title"
+                    eyebrow={isArchiveReplay ? 'Past Weekly Spotlight' : 'Neighbor Postcard Unlocked'}
+                    stampSublabel="STAMPED ★"
+                    className="celebrate-neighbor-flip"
+                    badge={highestBadgeForPublicAuthor(
+                      activeFeaturedItem.authorKey,
+                      activeFeaturedItem.credit,
+                      communityPhotos,
+                      featured,
+                    )}
+                    thanksTargetKind="featured_puzzle"
+                    thanksTargetKey={activeFeaturedItem.day}
+                    thanksLocalKey={
+                      activeFeaturedItem.submissionId
+                        ? `sub:${activeFeaturedItem.submissionId}`
+                        : `featured:${activeFeaturedItem.day}`
+                    }
+                    inviteCode={activeInviteCode(progress)}
+                    onTap={() => sfx.tap(progress.settings)}
+                  />
+                ) : (
+                  <div className="postcard-photo">
+                    <PostcardPhoto key={level.id} level={level} />
+                    <PostmarkStamp town={level.location} countyNumber={!isCustom ? chapter.index + 1 : undefined} />
+                  </div>
+                )}
                 <div className="postcard-body">
-                  <h3 className="postcard-landmark-title">{level.name}</h3>
-                  <p className="postcard-place">
-                    <MapPin size={14} /> {level.location} · {level.county}
-                  </p>
-                  {isFeatured && activeFeaturedItem && !isSponsoredPuzzle && (
-                    <p className="postcard-neighbor-credit">
-                      Photo by <b>{activeFeaturedItem.credit}</b>
-                    </p>
-                  )}
-                  <p className="postcard-history">{level.history}</p>
-                  {isFeatured && activeFeaturedItem && !isSponsoredPuzzle && (
-                    <NeighborThanksButton
-                      targetKind="featured_puzzle"
-                      targetKey={activeFeaturedItem.day}
-                      localKey={
-                        activeFeaturedItem.submissionId
-                          ? `sub:${activeFeaturedItem.submissionId}`
-                          : `featured:${activeFeaturedItem.day}`
-                      }
-                      initialCount={activeFeaturedItem.thanksCount ?? 0}
-                      onTap={() => sfx.tap(progress.settings)}
-                    />
+                  {!(isFeatured && activeFeaturedItem && !isSponsoredPuzzle) && (
+                    <>
+                      <h3 className="postcard-landmark-title">{level.name}</h3>
+                      <p className="postcard-place">
+                        <MapPin size={14} /> {level.location} · {level.county}
+                      </p>
+                      <p className="postcard-history">{level.history}</p>
+                    </>
                   )}
                   {winSummary && (
                     <ClearStars
@@ -3887,21 +4100,93 @@ function App() {
                     </div>
                   )}
                   {winSummary?.countyJustCompleted ? (
-                    <div className="county-bonus-card" aria-label="County completion bonus">
-                      <span className="county-bonus-label">County Complete Bonus</span>
-                      <div className="county-bonus-items">
-                        <span className="county-bonus-pill">
-                          <span className="coin-dot" /> +{COUNTY_BONUS_COINS} bonus
-                          {reward > 0 ? ` (+${reward} level)` : ''}
-                        </span>
-                        <span className="county-bonus-pill county-bonus-diesel">
-                          <DieselCan count={`+${COUNTY_BONUS_DIESEL}`} size={18} /> +{COUNTY_BONUS_DIESEL} Sweet Corn
-                        </span>
-                        <span className="county-bonus-pill">
-                          <PopCan size={15} /> +300 Pop Cans
-                        </span>
+                    <>
+                      <div className="county-bonus-card" aria-label="County completion bonus">
+                        <span className="county-bonus-label">County Complete Bonus</span>
+                        <div className="county-bonus-items">
+                          <span className="county-bonus-pill">
+                            <span className="coin-dot" /> +{COUNTY_BONUS_COINS} bonus
+                            {reward > 0 ? ` (+${reward} level)` : ''}
+                          </span>
+                          <span className="county-bonus-pill county-bonus-diesel">
+                            <DieselCan count={`+${COUNTY_BONUS_DIESEL}`} size={18} /> +{COUNTY_BONUS_DIESEL} Sweet Corn
+                          </span>
+                          <span className="county-bonus-pill">
+                            <PopCan size={15} /> +300 Pop Cans
+                          </span>
+                        </div>
                       </div>
-                    </div>
+                      {(() => {
+                        const countyPhotos = photosForCounty(communityPhotos, chapter.county);
+                        const shortName = chapter.county.replace(/ County$/i, '');
+                        return (
+                          <div className="county-complete-neighbors" aria-label={`Neighbor postcards in ${chapter.county}`}>
+                            {countyPhotos.length > 0 ? (
+                              <>
+                                <p className="county-complete-neighbors-title">
+                                  Look what your neighbors shared in <b>{chapter.county}</b>!
+                                </p>
+                                <div className="county-complete-thumbs">
+                                  {countyPhotos.slice(0, 3).map((item) => (
+                                    <div key={item.id} className="county-complete-thumb-card">
+                                      <span
+                                        className="county-complete-thumb-img"
+                                        style={{ backgroundImage: `url(${item.photo})` }}
+                                      />
+                                      <b>{item.title}</b>
+                                      <small>{item.credit}</small>
+                                    </div>
+                                  ))}
+                                </div>
+                                <button
+                                  type="button"
+                                  className="county-complete-explore-btn"
+                                  onClick={() => {
+                                    sfx.tap(progress.settings);
+                                    trackCommunityCountyGalleryOpened({
+                                      county: chapter.county,
+                                      photo_count: countyPhotos.length,
+                                      source: 'county_complete',
+                                    });
+                                    setOpenCountyGallerySignal({ county: chapter.county, nonce: Date.now() });
+                                    goHome();
+                                  }}
+                                >
+                                  <MapPin size={14} /> Explore {shortName} Postcards
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <p className="county-complete-neighbors-empty">
+                                  No neighbor postcards from <b>{chapter.county}</b> yet — be the first to put it on
+                                  the map!
+                                </p>
+                                <button
+                                  type="button"
+                                  className="county-complete-add-btn"
+                                  onClick={() => {
+                                    sfx.tap(progress.settings);
+                                    trackCommunityPhotoPromptTapped({
+                                      moment: 'county_complete',
+                                      county: chapter.county,
+                                    });
+                                    dismissCommunityPrompt('county_complete', normalizeCommunityCountyKey(chapter.county));
+                                    setOpenSubmitRequest({
+                                      county: chapter.county,
+                                      context: `You just finished ${chapter.county}! Be the first to put it on the Iowa map.`,
+                                      nonce: Date.now(),
+                                    });
+                                    goHome();
+                                  }}
+                                >
+                                  <Camera size={14} /> + Add {shortName} Photo
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </>
                   ) : (
                     reward > 0 && (
                       <p className="coin-reward">
@@ -3909,6 +4194,55 @@ function App() {
                       </p>
                     )
                   )}
+                  {!isCustom &&
+                    !winSummary?.countyJustCompleted &&
+                    !countyVisitPromptDismissed &&
+                    level.chapterStep === 1 &&
+                    (() => {
+                      const cKey = normalizeCommunityCountyKey(chapter.county);
+                      const isFirstVisit = markCountyVisited(cKey);
+                      const lowCoverage = photosForCounty(communityPhotos, chapter.county).length < 3;
+                      if (!isFirstVisit && !lowCoverage) return null;
+                      if (!canShowCommunityPrompt('county_first_visit', cKey)) return null;
+                      const shortCounty = chapter.county.replace(/ County$/i, '');
+                      return (
+                        <div className="victory-community-nudge" role="status">
+                          <span>Welcome to {chapter.county}! Got a favorite photo from around here?</span>
+                          <div className="victory-community-nudge-btns">
+                            <button
+                              type="button"
+                              className="community-nudge-cta"
+                              onClick={() => {
+                                sfx.tap(progress.settings);
+                                trackCommunityPhotoPromptTapped({
+                                  moment: 'county_first_visit',
+                                  county: chapter.county,
+                                });
+                                dismissCommunityPrompt('county_first_visit', cKey);
+                                setOpenSubmitRequest({
+                                  county: chapter.county,
+                                  context: `Just arrived in ${chapter.county}? Share a local postcard!`,
+                                  nonce: Date.now(),
+                                });
+                                goHome();
+                              }}
+                            >
+                              <Camera size={13} /> + Add {shortCounty} Photo
+                            </button>
+                            <button
+                              type="button"
+                              className="community-nudge-dismiss"
+                              onClick={() => {
+                                dismissCommunityPrompt('county_first_visit', cKey);
+                                setCountyVisitPromptDismissed(true);
+                              }}
+                            >
+                              Not now
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   {isDaily && (
                     <p className="victory-chapter postcard-streak">
                       <Flame size={13} style={{ display: 'inline', verticalAlign: '-2px' }} /> {progress.dailyStreak} week streak
@@ -3966,19 +4300,46 @@ function App() {
                       <RotateCcw size={16} /> Replay for Faster Time (0 Pop Cans)
                     </button>
                   )}
-                  {isDaily && isFeatured && !isSponsoredPuzzle && (
-                    <button
-                      type="button"
-                      className="link-button celebrate-submit-own-link"
-                      onClick={() => {
-                        sfx.tap(progress.settings);
-                        setOpenSubmitSignal((n) => n + 1);
-                        goHome();
-                      }}
-                    >
-                      Submit Your Own Photo
-                    </button>
-                  )}
+                  {isDaily &&
+                    isFeatured &&
+                    !isSponsoredPuzzle &&
+                    !weeklyPromptDismissed &&
+                    canShowCommunityPrompt('weekly_puzzle_complete', weekKey) && (
+                      <div className="victory-community-nudge" role="status">
+                        <span>Loved playing a neighbor&apos;s Iowa photo? Send yours for a future Weekly Spotlight!</span>
+                        <div className="victory-community-nudge-btns">
+                          <button
+                            type="button"
+                            className="community-nudge-cta"
+                            onClick={() => {
+                              sfx.tap(progress.settings);
+                              trackCommunityPhotoPromptTapped({
+                                moment: 'weekly_puzzle_complete',
+                                county: level.county,
+                              });
+                              dismissCommunityPrompt('weekly_puzzle_complete', weekKey);
+                              setOpenSubmitRequest({
+                                context: 'Submit a photo for a chance to be featured as the Weekly Neighbor Puzzle!',
+                                nonce: Date.now(),
+                              });
+                              goHome();
+                            }}
+                          >
+                            <Camera size={13} /> Share Your Own Iowa
+                          </button>
+                          <button
+                            type="button"
+                            className="community-nudge-dismiss"
+                            onClick={() => {
+                              dismissCommunityPrompt('weekly_puzzle_complete', weekKey);
+                              setWeeklyPromptDismissed(true);
+                            }}
+                          >
+                            Later
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   {ENABLE_SPONSORS && !isCustom && chapterDone && (
                     <SponsorLockup
                       flight={resolveCountyPostageSponsor(sponsorBundle, chapter.county)}
@@ -4078,35 +4439,37 @@ function App() {
               }
               stampSublabel="ROADSIDE"
               className="roadside-snapshot-card"
+              badge={highestBadgeForPublicAuthor(
+                roadsideSnapshot.match.photo.authorKey,
+                roadsideSnapshot.match.photo.credit,
+                communityPhotos,
+                featured,
+              )}
+              thanksTargetKind={
+                roadsideSnapshot.match.photo.id.startsWith('featured-') && !roadsideSnapshot.match.photo.submissionId
+                  ? 'featured_puzzle'
+                  : 'community_photo'
+              }
+              thanksTargetKey={
+                roadsideSnapshot.match.photo.submissionId
+                  ? roadsideSnapshot.match.photo.submissionId
+                  : roadsideSnapshot.match.photo.id.startsWith('featured-')
+                    ? roadsideSnapshot.match.photo.id.replace(/^featured-/, '')
+                    : roadsideSnapshot.match.photo.id
+              }
+              thanksLocalKey={
+                roadsideSnapshot.match.photo.submissionId
+                  ? `sub:${roadsideSnapshot.match.photo.submissionId}`
+                  : `photo:${roadsideSnapshot.match.photo.id}`
+              }
+              inviteCode={progress.leaderboardProfile?.handle || progress.inviteCode}
+              shareSurface="roadside"
+              onTap={() => sfx.tap(progress.settings)}
             >
-              <NeighborThanksButton
-                targetKind={
-                  roadsideSnapshot.match.photo.id.startsWith('featured-') && !roadsideSnapshot.match.photo.submissionId
-                    ? 'featured_puzzle'
-                    : 'community_photo'
-                }
-                targetKey={
-                  roadsideSnapshot.match.photo.submissionId
-                    ? roadsideSnapshot.match.photo.submissionId
-                    : roadsideSnapshot.match.photo.id.startsWith('featured-')
-                      ? roadsideSnapshot.match.photo.id.replace(/^featured-/, '')
-                      : roadsideSnapshot.match.photo.id
-                }
-                localKey={
-                  roadsideSnapshot.match.photo.submissionId
-                    ? `sub:${roadsideSnapshot.match.photo.submissionId}`
-                    : `photo:${roadsideSnapshot.match.photo.id}`
-                }
-                initialCount={roadsideSnapshot.match.photo.thanksCount ?? 0}
-                onTap={() => sfx.tap(progress.settings)}
-              />
               <button className="chunky chunky-green roadside-continue-btn" onClick={continueFromRoadside}>
                 Continue to Level {roadsideSnapshot.nextLevelId} <ArrowRight size={18} />
               </button>
               <div className="roadside-secondary-actions">
-                <button type="button" className="link-button link-light" onClick={() => void shareRoadsidePostcard()}>
-                  <Share2 size={14} /> Share Postcard
-                </button>
                 <button className="link-button link-light" onClick={goHome}>
                   <HomeIcon size={15} /> Back to the farm
                 </button>

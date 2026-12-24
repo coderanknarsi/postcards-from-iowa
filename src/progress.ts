@@ -273,6 +273,8 @@ export interface Progress {
   pendingXpQueue: PendingXpEvent[];
   /** Optional public Leaderboard profile created at Level 10+. */
   leaderboardProfile: LeaderboardProfile | null;
+  /** Optional voluntary Iowa Home County (no GPS required) used for hometown scrapbook nudges. */
+  homeCounty: string | null;
   /** 1v1 Iowa Showdown asynchronous duel tickets, streak ladder, trophies, and league standing. */
   showdown: ShowdownState;
 }
@@ -298,6 +300,8 @@ export const PHOTO_APPROVED_COINS = 100;
 export const PHOTO_APPROVED_DIESEL = 1;
 /** Additional Coin bonus when an approved photo is picked as the Weekly Neighbor Puzzle (+250 Coins, 0 Pop Cans). */
 export const PHOTO_FEATURED_BONUS_COINS = 250;
+/** Optional future weekly cap on paid photo approval rewards (null = uncapped while tuning the economy). */
+export const MAX_PAID_APPROVALS_PER_WEEK: number | null = null;
 /** Verified Neighbor Invite reward (+75 Coins for both neighbors once the new neighbor clears Level 3; 0 Pop Cans). */
 export const REFERRAL_REWARD_COINS = 75;
 export const REFERRAL_REQUIRED_CLEARS = 3;
@@ -447,6 +451,7 @@ export function defaultProgress(now = Date.now()): Progress {
     claimedMilestones: [],
     pendingXpQueue: [],
     leaderboardProfile: null,
+    homeCounty: null,
     showdown: emptyShowdownState(now),
   };
 }
@@ -513,6 +518,7 @@ interface StoredProgress {
   claimedMilestones?: string[];
   pendingXpQueue?: PendingXpEvent[];
   leaderboardProfile?: LeaderboardProfile | null;
+  homeCounty?: string | null;
   showdown?: Partial<ShowdownState> | null;
 }
 
@@ -947,6 +953,10 @@ export function loadProgress(now = Date.now()): Progress {
       ? (saved.pendingXpQueue as PendingXpEvent[]).filter((event) => event?.kind !== 'ad_reward').slice(-250)
       : [],
     leaderboardProfile: sanitizeProfile(saved.leaderboardProfile),
+    homeCounty:
+      typeof saved.homeCounty === 'string' && saved.homeCounty.trim().length >= 3 && saved.homeCounty.trim().length <= 40
+        ? saved.homeCounty.trim()
+        : null,
     showdown: sanitizeShowdownState(saved.showdown, now),
   };
   return settleXpPeriods(settleDiesel(loaded, now), now);
@@ -973,6 +983,7 @@ export function saveProgress(progress: Progress): void {
     levelsSinceSnapshot: progress.levelsSinceSnapshot,
     levelsSinceInterstitial: progress.levelsSinceInterstitial,
     hasSupporterPass: progress.hasSupporterPass,
+    homeCounty: progress.homeCounty,
     activeState: progress.activeState,
     votedNextState: progress.votedNextState,
     inviteCode: progress.inviteCode,
@@ -1691,13 +1702,15 @@ export function chapterComplete(progress: Progress, chapter: Chapter): boolean {
   return chapterProgress(progress, chapter) === chapter.levelIds.length;
 }
 
-/** Coins earned for a photo submission today (0 if today's thank-you was already paid). */
-export function photoSubmissionReward(progress: Progress, dateKey: string): number {
+/** Coins earned for a photo submission today (0 if today's America/Chicago thank-you was already paid or on resubmission). */
+export function photoSubmissionReward(progress: Progress, dateKey: string, isResubmit = false): number {
+  if (isResubmit) return 0;
   return progress.lastPhotoSubmitDate === dateKey ? 0 : SUBMISSION_BONUS_COINS;
 }
 
-export function recordPhotoSubmission(progress: Progress, dateKey: string): Progress {
-  const coins = photoSubmissionReward(progress, dateKey);
+export function recordPhotoSubmission(progress: Progress, dateKey: string, isResubmit = false): Progress {
+  if (isResubmit) return progress;
+  const coins = photoSubmissionReward(progress, dateKey, false);
   return { ...progress, coins: progress.coins + coins, lastPhotoSubmitDate: dateKey };
 }
 
@@ -1898,6 +1911,24 @@ export function reconcilePhotoSubmissionXp(
 
 export function activeInviteCode(progress: Progress): string {
   return progress.leaderboardProfile?.handle || progress.inviteCode;
+}
+
+/** Returns the player's voluntary Iowa Home County (prefers explicit homeCounty, falling back to leaderboardProfile). */
+export function effectiveHomeCounty(progress: Progress): string | null {
+  const direct = (progress.homeCounty ?? '').trim();
+  if (direct && direct !== 'Outside Iowa') return direct;
+  const fromProfile = (progress.leaderboardProfile?.homeCounty ?? '').trim();
+  if (fromProfile && fromProfile !== 'Outside Iowa') return fromProfile;
+  return null;
+}
+
+/** Updates the player's voluntary Home County without requiring GPS or leaderboard enrollment. */
+export function setHomeCounty(progress: Progress, county: string | null): Progress {
+  const clean = (county ?? '').trim();
+  return {
+    ...progress,
+    homeCounty: clean.length >= 3 ? clean : null,
+  };
 }
 
 export function validateInviteCodeInput(

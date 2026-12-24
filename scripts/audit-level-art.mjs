@@ -43,6 +43,350 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+/* ---------- Colony-Flow Board Readability / Muddy-Blob Analyzer ---------- */
+const toLinear = (c) => {
+  const v = c / 255;
+  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+};
+
+function hexToRgb(hex) {
+  const clean = String(hex ?? '#888888').replace(/^#/, '');
+  if (clean.length === 3) {
+    return [0, 1, 2].map((i) => parseInt(clean[i] + clean[i], 16));
+  }
+  return [0, 2, 4].map((i) => parseInt(clean.slice(i, i + 2), 16) || 0);
+}
+
+function rgbToLab([r, g, b]) {
+  const [lr, lg, lb] = [toLinear(r), toLinear(g), toLinear(b)];
+  const x = (lr * 0.4124 + lg * 0.3576 + lb * 0.1805) / 0.95047;
+  const y = lr * 0.2126 + lg * 0.7152 + lb * 0.0722;
+  const z = (lr * 0.0193 + lg * 0.1192 + lb * 0.9505) / 1.08883;
+  const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  return [116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))];
+}
+
+const labDistance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+function rgbToHsl([r, g, b]) {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const mx = Math.max(rn, gn, bn);
+  const mn = Math.min(rn, gn, bn);
+  const d = mx - mn;
+  const l = (mx + mn) / 2;
+  let h = 0;
+  let s = 0;
+  if (d !== 0) {
+    s = d / (1 - Math.abs(2 * l - 1));
+    if (mx === rn) h = ((gn - bn) / d) % 6;
+    else if (mx === gn) h = (bn - rn) / d + 2;
+    else h = (rn - gn) / d + 4;
+    h = Math.round(h * 60);
+    if (h < 0) h += 360;
+  }
+  return [h, s, l];
+}
+
+function isDarkInkRgb(rgb) {
+  const [L, a, b] = rgbToLab(rgb);
+  const C = Math.hypot(a, b);
+  if (L < 14 && C < 22) return true;
+  if (L < 25 && C < 14) return true;
+  if (L < 27 && C < 20 && a >= -2 && a <= 17 && b >= -16 && b <= 3) return true;
+  return false;
+}
+
+function isMuddyRgb(rgb) {
+  const [h, s, l] = rgbToHsl(rgb);
+  const [L, a, b] = rgbToLab(rgb);
+  const C = Math.hypot(a, b);
+  if (isDarkInkRgb(rgb)) return false; // crisp dark plum/charcoal outlines are not mud
+  if (L > 72) return false; // clean white/cream/pastel
+  // Muddy browns, dark russet, dingy taupe-browns
+  if (h >= 5 && h <= 50 && l >= 0.12 && l <= 0.46 && s >= 0.14 && s <= 0.75) return true;
+  // Murky olive / swampy yellow-green (exclude vivid sunlit lime)
+  if (h > 50 && h <= 78 && l <= 0.44 && s <= 0.60) return true;
+  // Dingy dark plum-brown (shadowed bark / logs)
+  if ((h >= 325 || h < 5) && l >= 0.14 && l <= 0.34 && s <= 0.45) return true;
+  // Overcast / gloomy mid-dark grays
+  if (s < 0.14 && L >= 20 && L <= 58) return true;
+  return false;
+}
+
+function isCleanBackdropRgb(rgb) {
+  if (isMuddyRgb(rgb)) return false;
+  const [h, s, l] = rgbToHsl(rgb);
+  const [L, a, b] = rgbToLab(rgb);
+  if (L >= 76) return true; // crisp white / cream / light pastel
+  if (h >= 175 && h <= 245 && l >= 0.40 && s >= 0.25) return true; // bright sky / turquoise
+  if (h >= 210 && h <= 285 && Math.hypot(a, b) >= 26 && l >= 0.15) return true; // vivid twilight sky
+  return false;
+}
+
+function isVividRgb(rgb) {
+  if (isMuddyRgb(rgb)) return false;
+  const [, s, l] = rgbToHsl(rgb);
+  const [, a, b] = rgbToLab(rgb);
+  return Math.hypot(a, b) >= 32 && l >= 0.28 && l <= 0.86 && s >= 0.32;
+}
+
+function analyzeBoardReadability(board, palette) {
+  const H = board.length;
+  const W = board[0]?.length ?? 0;
+  const rgbMap = new Map();
+  const labMap = new Map();
+  const hexMap = new Map();
+
+  const ensureColor = (cid) => {
+    if (rgbMap.has(cid)) return;
+    const hex = palette[cid] ?? '#888888';
+    const rgb = hexToRgb(hex);
+    hexMap.set(cid, hex);
+    rgbMap.set(cid, rgb);
+    labMap.set(cid, rgbToLab(rgb));
+  };
+
+  // Flood-fill exterior empty cells (0) to detect uniform procedural peel/stamp/circle rims.
+  const ext = Array.from({ length: H }, () => new Uint8Array(W));
+  const eq = [];
+  const pushExt = (r, c) => {
+    if (r < 0 || c < 0 || r >= H || c >= W || ext[r][c] || board[r][c] > 0) return;
+    ext[r][c] = 1;
+    eq.push([r, c]);
+  };
+  for (let c = 0; c < W; c += 1) {
+    pushExt(0, c);
+    pushExt(H - 1, c);
+  }
+  for (let r = 0; r < H; r += 1) {
+    pushExt(r, 0);
+    pushExt(r, W - 1);
+  }
+  for (let qi = 0; qi < eq.length; qi += 1) {
+    const [r, c] = eq[qi];
+    pushExt(r - 1, c);
+    pushExt(r + 1, c);
+    pushExt(r, c - 1);
+    pushExt(r, c + 1);
+  }
+
+  const exposed = [];
+  for (let r = 0; r < H; r += 1) {
+    for (let c = 0; c < W; c += 1) {
+      const cid = board[r][c];
+      if (!cid || cid <= 0) continue;
+      ensureColor(cid);
+      const isExp =
+        r === 0 || r === H - 1 || c === 0 || c === W - 1 ||
+        ext[r - 1][c] || ext[r + 1][c] || ext[r][c - 1] || ext[r][c + 1];
+      if (isExp) exposed.push([r, c, cid]);
+    }
+  }
+  const expCounts = new Map();
+  for (const [, , cid] of exposed) expCounts.set(cid, (expCounts.get(cid) ?? 0) + 1);
+  const topExp = [...expCounts.entries()].sort((a, b) => b[1] - a[1])[0];
+  const isRim = Array.from({ length: H }, () => new Uint8Array(W));
+  if (topExp && topExp[1] / Math.max(1, exposed.length) >= 0.72 && !isDarkInkRgb(rgbMap.get(topExp[0]))) {
+    const rimCid = topExp[0];
+    for (const [r, c, cid] of exposed) if (cid === rimCid) isRim[r][c] = 1;
+    for (let r = 0; r < H; r += 1) {
+      for (let c = 0; c < W; c += 1) {
+        if (board[r][c] === rimCid && !isRim[r][c] && (r <= 1 || r >= H - 2 || c <= 1 || c >= W - 2)) {
+          isRim[r][c] = 1;
+        }
+      }
+    }
+  }
+
+  const counts = new Map();
+  const borderInteriorCounts = new Map();
+  let interiorTotal = 0;
+  let muddyTiles = 0;
+  let darkInkTiles = 0;
+  let darkDullTiles = 0;
+  let veryDarkTiles = 0;
+  let borderInteriorTotal = 0;
+
+  for (let r = 0; r < H; r += 1) {
+    for (let c = 0; c < W; c += 1) {
+      const cid = board[r][c];
+      if (!cid || cid <= 0 || isRim[r][c]) continue;
+      ensureColor(cid);
+      interiorTotal += 1;
+      counts.set(cid, (counts.get(cid) ?? 0) + 1);
+      const rgb = rgbMap.get(cid);
+      const [L, a, b] = labMap.get(cid);
+      const C = Math.hypot(a, b);
+      if (isMuddyRgb(rgb)) muddyTiles += 1;
+      if (isDarkInkRgb(rgb)) darkInkTiles += 1;
+      if (L < 28 && C < 30) darkDullTiles += 1;
+      if (L < 24) veryDarkTiles += 1;
+      if (r <= 2 || r >= H - 3 || c <= 2 || c >= W - 3) {
+        borderInteriorCounts.set(cid, (borderInteriorCounts.get(cid) ?? 0) + 1);
+        borderInteriorTotal += 1;
+      }
+    }
+  }
+
+  const denom = Math.max(1, interiorTotal);
+  const bgIds = new Set();
+  for (const [cid, cnt] of borderInteriorCounts.entries()) {
+    const share = cnt / Math.max(1, borderInteriorTotal);
+    const rgb = rgbMap.get(cid);
+    const [L] = labMap.get(cid);
+    if ((cnt >= 10 && isCleanBackdropRgb(rgb)) || (share >= 0.32 && !isMuddyRgb(rgb) && L >= 35)) {
+      bgIds.add(cid);
+    }
+  }
+
+  const darkOutlineShare = darkInkTiles / denom;
+  const treatDarkAsOutline = darkOutlineShare <= 0.25;
+  let fgTotal = 0;
+  for (const [cid, cnt] of counts.entries()) {
+    if (!bgIds.has(cid) && !(treatDarkAsOutline && isDarkInkRgb(rgbMap.get(cid)))) {
+      fgTotal += cnt;
+    }
+  }
+  fgTotal = Math.max(1, fgTotal);
+
+  // Connected components for foreground non-outline colors
+  const vis = new Uint8Array(H * W);
+  let largestBlob = 0;
+  let largestBlobHex = '';
+  let largestMudBlob = 0;
+  let largestMudBlobHex = '';
+  for (let r = 0; r < H; r += 1) {
+    for (let c = 0; c < W; c += 1) {
+      const idx = r * W + c;
+      const cid = board[r][c];
+      if (
+        !cid || cid <= 0 || isRim[r][c] || vis[idx] ||
+        bgIds.has(cid) || (treatDarkAsOutline && isDarkInkRgb(rgbMap.get(cid)))
+      ) continue;
+      const q = [[r, c]];
+      vis[idx] = 1;
+      let sz = 0;
+      for (let qi = 0; qi < q.length; qi += 1) {
+        const [cr, cc] = q[qi];
+        sz += 1;
+        for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+          const nr = cr + dr;
+          const nc = cc + dc;
+          if (nr >= 0 && nc >= 0 && nr < H && nc < W && !isRim[nr][nc] && !vis[nr * W + nc] && board[nr][nc] === cid) {
+            vis[nr * W + nc] = 1;
+            q.push([nr, nc]);
+          }
+        }
+      }
+      if (sz > largestBlob) {
+        largestBlob = sz;
+        largestBlobHex = hexMap.get(cid) ?? '';
+      }
+      const rgb = rgbMap.get(cid);
+      const [L, a, b] = labMap.get(cid);
+      const isDarkGloom = !treatDarkAsOutline && L < 28 && Math.hypot(a, b) < 30;
+      if ((isMuddyRgb(rgb) || isDarkGloom) && sz > largestMudBlob) {
+        largestMudBlob = sz;
+        largestMudBlobHex = hexMap.get(cid) ?? '';
+      }
+    }
+  }
+
+  // Hue diversity: distinct vivid 36-degree hue sectors covering >= 1.5% of interior tiles
+  const vividBuckets = new Set();
+  for (const [cid, cnt] of counts.entries()) {
+    if (cnt / denom >= 0.015 && isVividRgb(rgbMap.get(cid))) {
+      const [h] = rgbToHsl(rgbMap.get(cid));
+      vividBuckets.add(Math.floor(((h + 15) % 360) / 36));
+    }
+  }
+
+  // Interior edge contrast across adjacent differing tiles
+  let edgeSum = 0;
+  let edgeCount = 0;
+  let lowContrastEdges = 0;
+  for (let r = 0; r < H; r += 1) {
+    for (let c = 0; c < W; c += 1) {
+      const cid = board[r][c];
+      if (!cid || cid <= 0 || isRim[r][c]) continue;
+      for (const [dr, dc] of [[0, 1], [1, 0]]) {
+        const nr = r + dr;
+        const nc = c + dc;
+        if (nr < H && nc < W && !isRim[nr][nc] && board[nr][nc] > 0 && board[nr][nc] !== cid) {
+          const d = labDistance(labMap.get(cid), labMap.get(board[nr][nc]));
+          edgeSum += d;
+          edgeCount += 1;
+          if (d < 22) lowContrastEdges += 1;
+        }
+      }
+    }
+  }
+
+  const meanEdgeContrast = edgeCount ? edgeSum / edgeCount : 0;
+  const lowContrastEdgeShare = edgeCount ? lowContrastEdges / edgeCount : 0;
+  const mudShare = muddyTiles / denom;
+  const darkGloomShare = Math.max(0, darkDullTiles / denom - (treatDarkAsOutline ? darkOutlineShare : 0));
+  const excessVeryDark = Math.max(0, veryDarkTiles / denom - 0.35);
+  const combinedMud = Math.min(1, mudShare + darkGloomShare * 0.55 + excessVeryDark * 0.5);
+  const largestBlobShare = largestBlob / fgTotal;
+  const largestMudBlobShare = largestMudBlob / fgTotal;
+  const hasCutout = board.some((row) => row.includes(0));
+
+  const silhouetteClarity = Math.max(
+    0,
+    Math.min(
+      100,
+      Math.round(
+        (Math.min(meanEdgeContrast, 55) / 55) * 35 +
+          (1 - lowContrastEdgeShare) * 20 +
+          (Math.min(vividBuckets.size, 3) / 3) * 15 +
+          (1 - Math.min(1, combinedMud / 0.45)) * 30 -
+          Math.max(0, largestMudBlobShare - 0.22) * 55 -
+          Math.max(0, largestBlobShare - 0.44) * 30 +
+          (hasCutout && combinedMud < 0.15 ? 10 : 0),
+      ),
+    ),
+  );
+
+  const readabilityFlags = [];
+  const readabilityNotes = [];
+  if (mudShare >= 0.30 || (mudShare >= 0.24 && largestMudBlobShare >= 0.25) || combinedMud >= 0.38) {
+    readabilityFlags.push('MUDDY_BLOB');
+    readabilityNotes.push(
+      `Muddy/dark palette collapse (mudShare=${Math.round(mudShare * 100)}%, darkGloom=${Math.round(darkGloomShare * 100)}%, mudBlob=${Math.round(largestMudBlobShare * 100)}% ${largestMudBlobHex || largestBlobHex})`,
+    );
+  }
+  if (largestMudBlobShare >= 0.30 || (largestBlobShare >= 0.48 && silhouetteClarity < 85)) {
+    readabilityFlags.push('GIANT_BLOB');
+    readabilityNotes.push(
+      `Giant single-color foreground blob (${Math.round(largestBlobShare * 100)}% of foreground is ${largestBlobHex || 'one color'}, clarity=${silhouetteClarity}/100)`,
+    );
+  }
+  if (silhouetteClarity < 60 || (lowContrastEdgeShare > 0.34 && combinedMud > 0.20)) {
+    readabilityFlags.push('LOW_CONTRAST');
+    readabilityNotes.push(
+      `Low readability / palette separation (clarity=${silhouetteClarity}/100, meanEdgeΔE=${meanEdgeContrast.toFixed(1)}, vividHues=${vividBuckets.size})`,
+    );
+  }
+
+  return {
+    mudShare: Number(mudShare.toFixed(3)),
+    darkGloomShare: Number(darkGloomShare.toFixed(3)),
+    largestBlobShare: Number(largestBlobShare.toFixed(3)),
+    largestMudBlobShare: Number(largestMudBlobShare.toFixed(3)),
+    largestBlobHex,
+    hueDiversity: vividBuckets.size,
+    meanEdgeContrast: Number(meanEdgeContrast.toFixed(1)),
+    lowContrastEdgeShare: Number(lowContrastEdgeShare.toFixed(3)),
+    darkOutlineShare: Number(darkOutlineShare.toFixed(3)),
+    silhouetteClarity,
+    readabilityFlags,
+    readabilityNotes,
+  };
+}
+
 function buildBoardSvg(board, palette) {
   const size = board.length;
   const rects = [];
@@ -113,9 +457,10 @@ for (const level of LEVELS) {
   const boardSize = level.board.length;
   const colorCount = new Set(level.board.flat().filter((c) => c > 0)).size;
   const hasCutout = level.board.some((row) => row.includes(0));
+  const readability = analyzeBoardReadability(level.board, level.palette);
 
-  const flags = [];
-  const notes = [];
+  const flags = [...readability.readabilityFlags];
+  const notes = [...readability.readabilityNotes];
 
   let photoExists = false;
   let width = null;
@@ -259,6 +604,11 @@ for (const level of LEVELS) {
     boardSize,
     colorCount,
     hasCutout,
+    mudShare: readability.mudShare,
+    largestBlobShare: readability.largestBlobShare,
+    hueDiversity: readability.hueDiversity,
+    silhouetteClarity: readability.silhouetteClarity,
+    readability,
     duplicateWith: siblings,
     flags,
     notes,
@@ -271,6 +621,9 @@ const flagCounts = {
   BW_PHOTO: 0,
   TITLE_MISMATCH: 0,
   SLUG_MISMATCH: 0,
+  MUDDY_BLOB: 0,
+  GIANT_BLOB: 0,
+  LOW_CONTRAST: 0,
 };
 for (const r of records) {
   for (const f of r.flags) {
@@ -313,6 +666,9 @@ const cardsHtml = records
       BW_PHOTO: { label: `B&W / Low Sat (${rec.meanSat?.toFixed(2) ?? '?'})`, cls: 'badge-gray' },
       TITLE_MISMATCH: { label: 'Title Mismatch', cls: 'badge-red' },
       SLUG_MISMATCH: { label: 'Slug Mismatch', cls: 'badge-amber' },
+      MUDDY_BLOB: { label: `Muddy Blob (${Math.round(rec.mudShare * 100)}%)`, cls: 'badge-red' },
+      GIANT_BLOB: { label: `Giant Blob (${Math.round(rec.largestBlobShare * 100)}%)`, cls: 'badge-amber' },
+      LOW_CONTRAST: { label: `Low Clarity (${rec.silhouetteClarity}/100)`, cls: 'badge-red' },
     };
 
     const badgesHtml = rec.flags
@@ -375,7 +731,8 @@ const cardsHtml = records
             <div class="pane-label">Generated Pixel-Art Board</div>
             <div class="media-box board-wrap">${svg}</div>
             <div class="pane-foot">
-              <div><b>Grid:</b> ${rec.boardSize}×${rec.boardSize} · <b>Colors:</b> ${rec.colorCount}</div>
+              <div><b>Grid:</b> ${rec.boardSize}×${rec.boardSize} · <b>Colors:</b> ${rec.colorCount} · <b>Clarity:</b> ${rec.silhouetteClarity}/100</div>
+              <div><b>Mud:</b> ${Math.round(rec.mudShare * 100)}% · <b>Max Blob:</b> ${Math.round(rec.largestBlobShare * 100)}% · <b>Vivid Hues:</b> ${rec.hueDiversity}</div>
               <div><b>Cutout:</b> ${rec.hasCutout ? 'Yes' : 'No (Full Grid)'}</div>
             </div>
           </div>
@@ -754,7 +1111,7 @@ const html = `<!doctype html>
       <div>
         <h1>Postcards from Iowa — Level Art &amp; Photo Audit</h1>
         <div class="sub">
-          ${records.length} levels · <b>${flaggedCount} auto-flagged</b> (${flagCounts.DUPLICATE_PHOTO} duplicate photos · ${flagCounts.BW_PHOTO} B&amp;W / low-sat · ${flagCounts.TITLE_MISMATCH} title mismatches · ${flagCounts.MISSING_PHOTO} missing) · <span id="visible-count">${records.length} shown</span>
+          ${records.length} levels · <b>${flaggedCount} auto-flagged</b> (${flagCounts.MUDDY_BLOB} muddy blobs · ${flagCounts.GIANT_BLOB} giant blobs · ${flagCounts.LOW_CONTRAST} low clarity · ${flagCounts.DUPLICATE_PHOTO} duplicate photos · ${flagCounts.BW_PHOTO} B&amp;W · ${flagCounts.TITLE_MISMATCH} title mismatches · ${flagCounts.MISSING_PHOTO} missing) · <span id="visible-count">${records.length} shown</span>
         </div>
       </div>
       <div class="actions">
@@ -766,6 +1123,9 @@ const html = `<!doctype html>
       <div class="filter-pills">
         <button type="button" class="pill active" data-filter="all">All (${records.length})</button>
         <button type="button" class="pill" data-filter="flagged">Auto-Flagged (${flaggedCount})</button>
+        <button type="button" class="pill" data-filter="MUDDY_BLOB">Muddy Blobs (${flagCounts.MUDDY_BLOB})</button>
+        <button type="button" class="pill" data-filter="GIANT_BLOB">Giant Blobs (${flagCounts.GIANT_BLOB})</button>
+        <button type="button" class="pill" data-filter="LOW_CONTRAST">Low Clarity (${flagCounts.LOW_CONTRAST})</button>
         <button type="button" class="pill" data-filter="DUPLICATE_PHOTO">Duplicates (${flagCounts.DUPLICATE_PHOTO})</button>
         <button type="button" class="pill" data-filter="BW_PHOTO">B&amp;W Photos (${flagCounts.BW_PHOTO})</button>
         <button type="button" class="pill" data-filter="TITLE_MISMATCH">Title Mismatches (${flagCounts.TITLE_MISMATCH})</button>
@@ -969,11 +1329,27 @@ const htmlOutPath = path.join(REPORTS_DIR, 'level-art-audit.html');
 fs.writeFileSync(htmlOutPath, html, 'utf8');
 
 console.log(`Audited ${records.length} levels (${flaggedCount} auto-flagged):`);
+console.log(`  MUDDY_BLOB      : ${flagCounts.MUDDY_BLOB}`);
+console.log(`  GIANT_BLOB      : ${flagCounts.GIANT_BLOB}`);
+console.log(`  LOW_CONTRAST    : ${flagCounts.LOW_CONTRAST}`);
 console.log(`  MISSING_PHOTO   : ${flagCounts.MISSING_PHOTO}`);
 console.log(`  DUPLICATE_PHOTO : ${flagCounts.DUPLICATE_PHOTO}`);
 console.log(`  BW_PHOTO        : ${flagCounts.BW_PHOTO}`);
 console.log(`  TITLE_MISMATCH  : ${flagCounts.TITLE_MISMATCH}`);
 console.log(`  SLUG_MISMATCH   : ${flagCounts.SLUG_MISMATCH}`);
+
+const readabilityFlagged = records
+  .filter((r) => r.flags.some((f) => f === 'MUDDY_BLOB' || f === 'GIANT_BLOB' || f === 'LOW_CONTRAST'))
+  .sort((a, b) => a.silhouetteClarity - b.silhouetteClarity || b.mudShare - a.mudShare);
+if (readabilityFlagged.length > 0) {
+  console.log(`\nTop flagged muddy / low-clarity boards (${readabilityFlagged.length} total):`);
+  for (const r of readabilityFlagged.slice(0, 15)) {
+    const rFlags = r.flags.filter((f) => f === 'MUDDY_BLOB' || f === 'GIANT_BLOB' || f === 'LOW_CONTRAST').join(',');
+    console.log(
+      `  #${String(r.id).padStart(2)} ${r.key.padEnd(13)} ${r.name.padEnd(32)} clarity=${String(r.silhouetteClarity).padStart(3)}/100  mud=${String(Math.round(r.mudShare * 100)).padStart(2)}%  blob=${String(Math.round(r.largestBlobShare * 100)).padStart(2)}%  hues=${r.hueDiversity}  [${rFlags}]`,
+    );
+  }
+}
 console.log(`Wrote:`);
 console.log(`  ${jsonOutPath}`);
 console.log(`  ${htmlOutPath}`);

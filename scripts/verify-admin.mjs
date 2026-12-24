@@ -84,13 +84,28 @@ function loadTsModule(entry, envOverrides = {}) {
   assert.match(siteHtml, /https:\/\/postcardsfromthemidwest\.com\//, 'Public index.html must declare canonical domain');
   assert.doesNotMatch(siteHtml, /noindex/i, 'Public index.html must be indexable on postcardsfromthemidwest.com');
   assert.doesNotMatch(siteHtml, /tractor|tilly/i, 'Public index.html must not reference Tilly or tractors');
+  assert.doesNotMatch(
+    siteHtml,
+    /honeybee|beehive|bee-favicon|honey\s*jar|sunny\s+and\s+her/i,
+    'Public index.html must not reference old honeybees, Sunny, or beehives',
+  );
 
-  // Trace module graph of public index.html to ensure zero private admin leakage and zero tractor references
-  const scriptMatch = siteHtml.match(/src="\/assets\/([^"]+\.js)"/);
-  assert.ok(scriptMatch, 'Public index.html must reference a built /assets/*.js entry bundle');
+  const partnersHtmlPath = path.join(ROOT, 'dist-admin', 'partners.html');
+  assert.ok(fs.existsSync(partnersHtmlPath), 'dist-admin/partners.html must exist (run npm run build:admin first)');
+  const partnersHtml = fs.readFileSync(partnersHtmlPath, 'utf8');
+  assert.match(partnersHtml, /id="partners-root"/, 'Public partners.html must mount #partners-root');
+  assert.match(partnersHtml, /https:\/\/postcardsfromthemidwest\.com\/partners/, 'Public partners.html must declare canonical /partners URL');
+  assert.doesNotMatch(partnersHtml, /noindex/i, 'Public partners.html must be indexable on postcardsfromthemidwest.com');
+
+  // Trace module graph of public index.html and partners.html to ensure zero private admin leakage and zero legacy mascot references
+  const scriptMatches = [siteHtml, partnersHtml].map((html, idx) => {
+    const m = html.match(/src="\/assets\/([^"]+\.js)"/);
+    assert.ok(m, `Public HTML entry #${idx + 1} must reference a built /assets/*.js entry bundle`);
+    return m[1];
+  });
   const distAdminAssets = path.join(ROOT, 'dist-admin', 'assets');
   const visitedChunks = new Set();
-  const queue = [scriptMatch[1]];
+  const queue = [...scriptMatches];
   while (queue.length > 0) {
     const file = queue.pop();
     if (!file || visitedChunks.has(file)) continue;
@@ -108,6 +123,11 @@ function loadTsModule(entry, envOverrides = {}) {
       'sponsor_private',
       'admin_audit_log',
       'forfeit_or_dq_award',
+      'HoneyJarBadge',
+      'BeehiveMosaicPreview',
+      'SunnyMeadowScene',
+      'honeybee',
+      'beehive',
     ]) {
       assert.equal(
         code.includes(forbidden),

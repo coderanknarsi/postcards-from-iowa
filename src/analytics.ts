@@ -188,3 +188,85 @@ export function trackSupporterPassViewed(surface: 'shop' | 'post_interstitial' |
 export function trackSupporterPassPurchased(plan: TrackedPassPlan): void {
   trackEvent('supporter_pass_purchased', { plan });
 }
+
+/* ---------- Community Postcards & Neighbor Loop Analytics ---------- */
+
+export function trackCommunityPostcardViewed(params: {
+  source: 'album' | 'county_gallery' | 'my_postcards' | 'weekly_spotlight' | 'roadside' | 'post_win' | 'author_drawer';
+  county: string;
+  postcard_id?: string;
+}): void {
+  trackEvent('community_postcard_viewed', params);
+}
+
+export function trackCommunityPostcardFlipped(params: {
+  side: 'front' | 'back';
+  county: string;
+  postcard_id?: string;
+}): void {
+  trackEvent('community_postcard_flipped', params);
+}
+
+export function trackCommunityCountyGalleryOpened(params: {
+  county: string;
+  photo_count: number;
+  source: 'map' | 'county_complete' | 'album_filter' | 'home_nudge';
+}): void {
+  trackEvent('community_county_gallery_opened', params);
+}
+
+export function trackCommunityThanksSent(params: {
+  target_kind: 'community_photo' | 'featured_puzzle';
+  county: string;
+  new_count: number;
+}): void {
+  trackEvent('community_thanks_sent', params);
+}
+
+export function trackCommunityPostcardFavorited(params: {
+  favorited: boolean;
+  county: string;
+  postcard_id: string;
+}): void {
+  trackEvent('community_postcard_favorited', params);
+}
+
+export function trackCommunityPostcardShared(params: {
+  mode: 'image' | 'text';
+  county: string;
+  surface: string;
+}): void {
+  trackEvent('community_postcard_shared', params);
+}
+
+export function trackCommunityPhotoPromptTapped(params: {
+  moment: string;
+  county?: string;
+}): void {
+  trackEvent('community_photo_prompt_tapped', params);
+}
+
+export function trackCommunityPastWeeklyReplayed(params: {
+  day: string;
+  county: string;
+}): void {
+  trackEvent('community_past_weekly_replayed', params);
+}
+
+export function trackCommunityBadgeEarned(params: {
+  badge_id: string;
+  badge_title: string;
+}): void {
+  trackEvent('community_badge_earned', params);
+}
+
+export function trackCommunityHomeCountySet(params: { county: string }): void {
+  trackEvent('community_home_county_set', params);
+}
+
+export function trackCommunityResubmitStarted(params: {
+  county: string;
+  had_reason: boolean;
+}): void {
+  trackEvent('community_resubmit_started', params);
+}

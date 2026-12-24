@@ -68,15 +68,15 @@ export interface BeeColorProfile {
 }
 
 export interface VoxelShades {
-  topBright: string;
+  coreGlow: string;
   topMid: string;
-  topShade: string;
+  rimRich: string;
   bevelDark: string;
   bevelDarkRgb: [number, number, number];
   wallTop: string;
   wallBot: string;
   topHighlightAlpha: number;
-  leftHighlightAlpha: number;
+  beadAlpha: number;
 }
 
 function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
@@ -149,33 +149,39 @@ function voxelShades(hex: string): VoxelShades {
   const shadowSat = s < 0.1 ? s : Math.min(1, s + 0.14);
 
   const bevelDarkRgb = isVeryLight
-    ? hslToRgbTuple(h, Math.min(0.35, s * 0.8 + 0.05), Math.max(0.52, Math.min(0.78, l - 0.2)))
+    ? hslToRgbTuple(216, Math.min(0.26, s * 0.45 + 0.14), Math.max(0.62, Math.min(0.80, l - 0.16)))
     : isVeryDark
-      ? hslToRgbTuple(sh, shadowSat, Math.max(0.03, l - 0.1))
-      : hslToRgbTuple(sh, shadowSat, Math.max(0.06, Math.min(0.72, l - 0.19)));
+      ? hslToRgbTuple(sh, shadowSat, Math.max(0.03, l - 0.08))
+      : hslToRgbTuple(sh, shadowSat, Math.max(0.07, Math.min(0.74, l - 0.17)));
 
   entry = {
-    topBright: isVeryDark
-      ? hslStr(h, Math.min(1, s + 0.04), l + 0.16)
-      : hslStr(h, s, Math.min(0.98, l + 0.13)),
-    topMid: isVeryDark ? hslStr(h, s, l + 0.06) : hex,
-    topShade: isVeryDark
-      ? hslStr(sh, shadowSat, Math.max(0.05, l - 0.02))
-      : hslStr(sh, shadowSat, Math.max(0.08, Math.min(0.86, l - 0.08))),
+    // Creamy frosted subsurface glow in the plump center of each NeeDoh cube.
+    coreGlow: isVeryLight
+      ? hslStr(h, s * 0.35, Math.min(0.99, l + 0.08))
+      : isVeryDark
+        ? hslStr(h, Math.min(1, s + 0.08), l + 0.17)
+        : hslStr(h, Math.max(0, s - 0.05), Math.min(0.94, l + 0.15)),
+    topMid: isVeryDark ? hslStr(h, Math.min(1, s + 0.04), l + 0.07) : hex,
+    // Richer translucent silicone perimeter (icy pearl on white/cream so light cubes stay frosty, never muddy).
+    rimRich: isVeryLight
+      ? hslStr(216, Math.min(0.22, s * 0.45 + 0.11), Math.max(0.74, Math.min(0.88, l - 0.10)))
+      : isVeryDark
+        ? hslStr(sh, shadowSat, Math.max(0.04, l - 0.05))
+        : hslStr(sh, Math.min(1, s + 0.15), Math.max(0.09, Math.min(0.82, l - 0.11))),
     bevelDark: `rgb(${bevelDarkRgb[0]}, ${bevelDarkRgb[1]}, ${bevelDarkRgb[2]})`,
     bevelDarkRgb,
     wallTop: isVeryLight
-      ? hslStr(h, Math.min(0.32, s * 0.8 + 0.04), Math.max(0.56, Math.min(0.8, l - 0.16)))
+      ? hslStr(216, Math.min(0.24, s * 0.5 + 0.13), Math.max(0.64, Math.min(0.82, l - 0.16)))
       : isVeryDark
-        ? hslStr(sh, shadowSat, Math.max(0.05, l - 0.06))
-        : hslStr(sh, shadowSat, Math.max(0.09, Math.min(0.76, l - 0.15))),
+        ? hslStr(sh, shadowSat, Math.max(0.05, l - 0.05))
+        : hslStr(sh, shadowSat, Math.max(0.09, Math.min(0.76, l - 0.14))),
     wallBot: isVeryLight
-      ? hslStr(h, Math.min(0.38, s * 0.8 + 0.06), Math.max(0.45, Math.min(0.68, l - 0.28)))
+      ? hslStr(216, Math.min(0.28, s * 0.55 + 0.16), Math.max(0.52, Math.min(0.72, l - 0.26)))
       : isVeryDark
-        ? hslStr(sh, shadowSat, Math.max(0.02, l - 0.12))
-        : hslStr(sh, shadowSat, Math.max(0.05, Math.min(0.66, l - 0.25))),
-    topHighlightAlpha: isVeryDark ? 0.38 : isVeryLight ? 0.86 : 0.62,
-    leftHighlightAlpha: isVeryDark ? 0.24 : isVeryLight ? 0.56 : 0.36,
+        ? hslStr(sh, shadowSat, Math.max(0.02, l - 0.10))
+        : hslStr(sh, shadowSat, Math.max(0.06, Math.min(0.66, l - 0.22))),
+    topHighlightAlpha: isVeryDark ? 0.36 : isVeryLight ? 0.85 : 0.62,
+    beadAlpha: isVeryDark ? 0.48 : isVeryLight ? 0.72 : 0.64,
   };
   voxelShadeCache.set(hex, entry);
   return entry;
@@ -286,6 +292,8 @@ const CANVAS_H = 476;
 const GRID_LEFT = 27;
 const GRID_TOP = 27;
 const GRID_PX = 366;
+// Caps cube size on smaller grids (e.g. 20x20 Easy cutouts) so cubes stay compact & NeeDoh-sized instead of giant bricks.
+const MAX_CELL_PX = 14.8;
 const ROAD_LEFT_X = 17;
 const ROAD_RIGHT_X = 403;
 const ROAD_TOP_Y = 17;
@@ -293,14 +301,22 @@ const ROAD_BOTTOM_Y = 403;
 const ROAD_WIDTH = 13;
 const CARD = { x: 1, y: 1, w: 418, h: 418, r: 20, depth: 9 };
 
+function boardMetrics(size: number): { cell: number; left: number; top: number; used: number } {
+  const cell = Math.min(MAX_CELL_PX, GRID_PX / size);
+  const used = cell * size;
+  const pad = (GRID_PX - used) / 2;
+  return { cell, left: GRID_LEFT + pad, top: GRID_TOP + pad, used };
+}
+
 /** Maps logical grid/road coordinates (-1..size) so perimeter lane (-1 or size) rides the center of the gravel road. */
 function boardAxisToCanvas(coord: number, size: number, gridStart: number, roadLow: number, roadHigh: number): number {
-  const cell = GRID_PX / size;
-  const firstCenter = gridStart + 0.5 * cell;
-  const lastCenter = gridStart + (size - 0.5) * cell;
+  const { cell, left } = boardMetrics(size);
+  const origin = gridStart + (left - GRID_LEFT);
+  const firstCenter = origin + 0.5 * cell;
+  const lastCenter = origin + (size - 0.5) * cell;
   if (coord < 0) return firstCenter + coord * (firstCenter - roadLow);
   if (coord > size - 1) return lastCenter + (coord - (size - 1)) * (roadHigh - lastCenter);
-  return gridStart + (coord + 0.5) * cell;
+  return origin + (coord + 0.5) * cell;
 }
 
 function boardPointToCanvas(gx: number, gy: number, size: number): { x: number; y: number } {
@@ -344,7 +360,7 @@ function seeded(seed: number): () => number {
 
 function drawBackdrop(layer: HTMLCanvasElement, size: number, dpr = SCALE) {
   const ctx = layer.getContext('2d')!;
-  const cell = GRID_PX / size;
+  const { cell, left, top } = boardMetrics(size);
   syncCanvasDpr(layer, dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
@@ -460,14 +476,20 @@ function drawBackdrop(layer: HTMLCanvasElement, size: number, dpr = SCALE) {
   ctx.fillStyle = wellGrad;
   ctx.fillRect(GRID_LEFT, GRID_TOP, GRID_PX, GRID_PX);
 
-  ctx.strokeStyle = 'rgba(146, 98, 44, 0.12)';
-  ctx.lineWidth = 0.6;
-  for (let i = 1; i < size; i += 1) {
-    const gx = GRID_LEFT + i * cell;
-    const gy = GRID_TOP + i * cell;
+  ctx.strokeStyle = 'rgba(146, 98, 44, 0.085)';
+  ctx.lineWidth = 0.55;
+  const startX = left - Math.ceil((left - GRID_LEFT) / cell) * cell;
+  for (let gx = startX; gx < GRID_LEFT + GRID_PX; gx += cell) {
+    if (gx <= GRID_LEFT + 0.5) continue;
     ctx.beginPath();
     ctx.moveTo(gx, GRID_TOP);
     ctx.lineTo(gx, GRID_TOP + GRID_PX);
+    ctx.stroke();
+  }
+  const startY = top - Math.ceil((top - GRID_TOP) / cell) * cell;
+  for (let gy = startY; gy < GRID_TOP + GRID_PX; gy += cell) {
+    if (gy <= GRID_TOP + 0.5) continue;
+    ctx.beginPath();
     ctx.moveTo(GRID_LEFT, gy);
     ctx.lineTo(GRID_LEFT + GRID_PX, gy);
     ctx.stroke();
@@ -482,26 +504,27 @@ function drawBackdrop(layer: HTMLCanvasElement, size: number, dpr = SCALE) {
 }
 
 function chicletRadius(w: number, h: number): number {
-  return Math.max(1.2, Math.min(Math.min(w, h) * 0.18, 4.4));
+  return Math.max(1.5, Math.min(Math.min(w, h) * 0.21, 3.6));
 }
 
-function tileGap(cell: number): number {
-  return Math.max(0.26, Math.min(0.62, cell * 0.024));
+function tileGap(_cell: number): number {
+  return 0;
 }
 
 function tileExtrude(cell: number): number {
-  return Math.max(2.6, Math.min(5.4, cell * 0.36));
+  return Math.max(1.6, Math.min(3.0, cell * 0.21));
 }
 
 function tileLift(cell: number): number {
-  return Math.min(2.4, tileExtrude(cell) * 0.45);
+  return Math.min(1.4, tileExtrude(cell) * 0.45);
 }
 
 /**
- * Chunky Colony-Flow-style 3D voxel cube:
- * - Raised square top face (`w x h`) with 4-sided sculpted studio bevels (lit top/left, hue-shifted shaded bottom/right)
- * - Real downward 3D extruded vertical front wall (`extrude` px tall) with horizontal studio curvature shading
- * - Crisp front-ridge specular glint and clean color-matched hairline separation (zero muddy brown outlines)
+ * Plump, cheek-to-cheek NeeDoh / Colony-Flow squishy jelly cube:
+ * - Zero cell gap (`gap = 0`) with full-cell translucent backing so zero tabletop holes peek between 4 corners
+ * - Soft pillowy cube corners (~21% radius — unmistakably a squishy cube, never sharp Lego or round marbles)
+ * - Frosted translucent silicone cushion: luminous creamy-pastel top plateau, curved top-left frosted shoulder,
+ *   rich jewel-toned bottom-right translucent cushion, and a tiny glossy caustic bead glint
  */
 function drawVoxelCubeAt(
   ctx: CanvasRenderingContext2D,
@@ -514,105 +537,107 @@ function drawVoxelCubeAt(
 ) {
   const minDim = Math.min(w, h);
   const radius = chicletRadius(w, h);
-  const chamfer = Math.max(1.1, Math.min(3.5, minDim * 0.19));
   const [br, bg, bb] = vs.bevelDarkRgb;
 
   ctx.save();
 
-  // 1. 3D Extruded Vertical Front Wall protruding below the top face.
+  // 1. Compact, softly rounded translucent lower cushion lip (ONLY on exposed bottom cliffs / carried cubes).
   if (extrude > 0.15) {
-    const wallY = y + h * 0.42;
-    const wallH = h * 0.58 + extrude;
-    const wallGrad = ctx.createLinearGradient(0, y + h - 1, 0, y + h + extrude);
+    const wallY = y + h * 0.45;
+    const wallH = h * 0.55 + extrude;
+    const wallGrad = ctx.createLinearGradient(0, y + h - 0.5, 0, y + h + extrude);
     wallGrad.addColorStop(0, vs.wallTop);
     wallGrad.addColorStop(1, vs.wallBot);
     ctx.fillStyle = wallGrad;
     rr(ctx, x, wallY, w, wallH, radius);
     ctx.fill();
 
-    // Horizontal studio shading across the exposed vertical front wall (catch-light left, deeper corner right).
-    if (extrude >= 1.5) {
-      const horizGrad = ctx.createLinearGradient(x, 0, x + w, 0);
-      horizGrad.addColorStop(0, 'rgba(255, 255, 255, 0.18)');
-      horizGrad.addColorStop(0.24, 'rgba(255, 255, 255, 0)');
-      horizGrad.addColorStop(0.72, 'rgba(10, 4, 20, 0)');
-      horizGrad.addColorStop(1, 'rgba(10, 4, 20, 0.24)');
-      ctx.fillStyle = horizGrad;
+    if (extrude >= 1.2) {
+      const wrapGrad = ctx.createLinearGradient(x, 0, x + w, 0);
+      wrapGrad.addColorStop(0, 'rgba(255, 255, 255, 0.16)');
+      wrapGrad.addColorStop(0.28, 'rgba(255, 255, 255, 0)');
+      wrapGrad.addColorStop(0.72, 'rgba(12, 6, 24, 0)');
+      wrapGrad.addColorStop(1, 'rgba(12, 6, 24, 0.18)');
+      ctx.fillStyle = wrapGrad;
       rr(ctx, x, wallY, w, wallH, radius);
       ctx.fill();
-
-      ctx.strokeStyle = 'rgba(16, 8, 28, 0.22)';
-      ctx.lineWidth = Math.max(0.4, minDim * 0.032);
-      rr(ctx, x + 0.2, wallY, w - 0.4, wallH - 0.2, radius);
-      ctx.stroke();
     }
   }
 
-  // 2. Raised square top face with top-left -> bottom-right studio gradient.
-  const faceGrad = ctx.createLinearGradient(x, y, x + w * 0.85, y + h);
-  faceGrad.addColorStop(0, vs.topBright);
-  faceGrad.addColorStop(0.36, vs.topMid);
-  faceGrad.addColorStop(0.78, vs.topMid);
-  faceGrad.addColorStop(1, vs.topShade);
-  ctx.fillStyle = faceGrad;
-  rr(ctx, x, y, w, h, radius);
+  // 2. Full-cell tight squishy cushion fill (slight 0.25px bleed keeps touching cubes completely seamless with zero cream holes).
+  const pad = 0.12;
+  const fx = x - pad;
+  const fy = y - pad;
+  const fw = w + pad * 2;
+  const fh = h + pad * 2;
+  const bodyGrad = ctx.createLinearGradient(fx, fy, fx + fw * 0.85, fy + fh);
+  bodyGrad.addColorStop(0, vs.coreGlow);
+  bodyGrad.addColorStop(0.32, vs.topMid);
+  bodyGrad.addColorStop(0.78, vs.topMid);
+  bodyGrad.addColorStop(1, vs.rimRich);
+  ctx.fillStyle = bodyGrad;
+  rr(ctx, fx, fy, fw, fh, radius);
   ctx.fill();
 
-  // 3. Sculpted 4-sided 3D chamfered bevel + subtle domed sheen clipped cleanly to the top face.
+  // 3. Soft translucent NeeDoh pillow shading clipped cleanly inside the rounded cube silhouette.
   ctx.save();
-  rr(ctx, x, y, w, h, radius);
+  rr(ctx, fx, fy, fw, fh, radius);
   ctx.clip();
 
-  const topBev = ctx.createLinearGradient(0, y, 0, y + chamfer);
-  topBev.addColorStop(0, `rgba(255, 255, 255, ${vs.topHighlightAlpha})`);
-  topBev.addColorStop(1, 'rgba(255, 255, 255, 0)');
-  ctx.fillStyle = topBev;
-  ctx.fillRect(x, y, w, chamfer);
+  // 3a. Soft frosted inner cushion rim — smoothly wraps the top-left rounded cube corner (never flat bevel bars).
+  const edgeW = Math.max(1.1, minDim * 0.16);
+  const rimInset = edgeW * 0.5;
+  const innerR = Math.max(1.0, radius - rimInset * 0.45);
+  const topLeftRim = ctx.createLinearGradient(fx, fy, fx + fw * 0.78, fy + fh * 0.78);
+  topLeftRim.addColorStop(0, `rgba(255, 255, 255, ${(vs.topHighlightAlpha * 0.78).toFixed(2)})`);
+  topLeftRim.addColorStop(0.42, `rgba(255, 255, 255, ${(vs.topHighlightAlpha * 0.22).toFixed(2)})`);
+  topLeftRim.addColorStop(0.68, 'rgba(255, 255, 255, 0)');
+  ctx.strokeStyle = topLeftRim;
+  ctx.lineWidth = edgeW;
+  rr(ctx, fx + rimInset, fy + rimInset, fw - rimInset * 2, fh - rimInset * 2, innerR);
+  ctx.stroke();
 
-  const leftBev = ctx.createLinearGradient(x, 0, x + chamfer * 0.9, 0);
-  leftBev.addColorStop(0, `rgba(255, 255, 255, ${vs.leftHighlightAlpha})`);
-  leftBev.addColorStop(1, 'rgba(255, 255, 255, 0)');
-  ctx.fillStyle = leftBev;
-  ctx.fillRect(x, y, chamfer * 0.9, h);
+  // 3b. Soft jewel-toned bottom-right silicone cushion curve (gives plump 3D pillow tuck between touching cubes).
+  const botRightRim = ctx.createLinearGradient(fx + fw * 0.26, fy + fh * 0.26, fx + fw, fy + fh);
+  botRightRim.addColorStop(0, `rgba(${br}, ${bg}, ${bb}, 0)`);
+  botRightRim.addColorStop(0.55, `rgba(${br}, ${bg}, ${bb}, 0.12)`);
+  botRightRim.addColorStop(1, `rgba(${br}, ${bg}, ${bb}, 0.46)`);
+  ctx.strokeStyle = botRightRim;
+  ctx.lineWidth = edgeW;
+  rr(ctx, fx + rimInset * 0.85, fy + rimInset * 0.85, fw - rimInset * 1.7, fh - rimInset * 1.7, innerR);
+  ctx.stroke();
 
-  const botBev = ctx.createLinearGradient(0, y + h - chamfer, 0, y + h);
-  botBev.addColorStop(0, `rgba(${br}, ${bg}, ${bb}, 0)`);
-  botBev.addColorStop(1, `rgba(${br}, ${bg}, ${bb}, 0.72)`);
-  ctx.fillStyle = botBev;
-  ctx.fillRect(x, y + h - chamfer, w, chamfer);
+  // 3c. Creamy frosted subsurface pillow core in the center-top of the cube (square-ish soft plateau, not a circle!).
+  const corePad = Math.max(1.4, minDim * 0.17);
+  const coreGrad = ctx.createLinearGradient(fx + corePad, fy + corePad, fx + fw - corePad, fy + fh - corePad);
+  coreGrad.addColorStop(0, `rgba(255, 255, 255, ${(vs.topHighlightAlpha * 0.34).toFixed(2)})`);
+  coreGrad.addColorStop(0.55, 'rgba(255, 255, 255, 0.04)');
+  coreGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = coreGrad;
+  rr(ctx, fx + corePad, fy + corePad, fw - corePad * 2, fh - corePad * 2, Math.max(0.8, radius * 0.6));
+  ctx.fill();
 
-  const rightBev = ctx.createLinearGradient(x + w - chamfer * 0.95, 0, x + w, 0);
-  rightBev.addColorStop(0, `rgba(${br}, ${bg}, ${bb}, 0)`);
-  rightBev.addColorStop(1, `rgba(${br}, ${bg}, ${bb}, 0.62)`);
-  ctx.fillStyle = rightBev;
-  ctx.fillRect(x + w - chamfer * 0.95, y, chamfer * 0.95, h);
-
-  // Subtle top-left convex plateau glow.
+  // 3d. Subtle tiny glossy jelly bead glint in the lower-right caustic corner (clean from afar, squishy up close!).
   if (minDim >= 6) {
-    const gx = x + w * 0.28;
-    const gy = y + h * 0.25;
-    const glow = ctx.createRadialGradient(gx, gy, 0, gx, gy, minDim * 0.38);
-    glow.addColorStop(0, 'rgba(255, 255, 255, 0.26)');
-    glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(x, y, w, h);
+    const beadX = fx + fw * 0.78;
+    const beadY = fy + fh * 0.77;
+    const beadR = Math.max(0.95, minDim * 0.105);
+    const bead = ctx.createRadialGradient(beadX, beadY, 0, beadX, beadY, beadR);
+    bead.addColorStop(0, `rgba(255, 255, 255, ${(vs.beadAlpha * 0.68).toFixed(2)})`);
+    bead.addColorStop(0.55, `rgba(255, 255, 255, ${(vs.beadAlpha * 0.22).toFixed(2)})`);
+    bead.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = bead;
+    ctx.beginPath();
+    ctx.arc(beadX, beadY, beadR, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  // Crisp front-ridge specular glint where the top face folds down into an exposed 3D vertical wall.
-  if (extrude >= 1.5 && minDim >= 6) {
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
-    ctx.lineWidth = Math.max(0.6, minDim * 0.045);
-    ctx.beginPath();
-    ctx.moveTo(x + radius * 0.85, y + h - 0.65);
-    ctx.lineTo(x + w - radius * 0.85, y + h - 0.65);
-    ctx.stroke();
-  }
   ctx.restore();
 
-  // 4. Clean color-matched hairline contour so same-color adjacent cubes pop without muddy dark outlines.
-  ctx.strokeStyle = `rgba(${br}, ${bg}, ${bb}, 0.36)`;
+  // 4. Whisper-soft color-matched cushion crease where adjacent cubes press gently together.
+  ctx.strokeStyle = `rgba(${br}, ${bg}, ${bb}, 0.24)`;
   ctx.lineWidth = Math.max(0.4, minDim * 0.032);
-  rr(ctx, x + 0.2, y + 0.2, w - 0.4, h - 0.4, radius);
+  rr(ctx, fx + 0.2, fy + 0.2, fw - 0.4, fh - 0.4, radius);
   ctx.stroke();
   ctx.restore();
 }
@@ -733,25 +758,26 @@ function drawTileLayer(
 ) {
   const ctx = layer.getContext('2d')!;
   const size = board.length;
-  const cell = GRID_PX / size;
+  const { cell, left, top } = boardMetrics(size);
   const gap = tileGap(cell);
   const face = cell - gap * 2;
   const extrude = tileExtrude(cell);
-  const seamExtrude = Math.min(extrude, gap * 2.2);
+  const seamExtrude = 0;
   const lift = tileLift(cell);
   const radius = chicletRadius(face, face);
   syncCanvasDpr(layer, dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
 
-  // 1. Soft grounded 3D tabletop drop shadow cast beneath each cube's extruded base footprint.
+  // 1. Soft grounded ambient shadow cast gently beneath each cube's cushion footprint.
   const shadowRects: Array<{ x: number; y: number; w: number; h: number; r: number }> = [];
   board.forEach((row, r) =>
     row.forEach((tile, c) => {
       if (tile.state === 'EMPTY') return;
+      const bottomExposed = r === size - 1 || board[r + 1][c].state === 'EMPTY';
       shadowRects.push({
-        x: GRID_LEFT + c * cell + gap,
-        y: GRID_TOP + r * cell + gap - lift + extrude,
+        x: left + c * cell + gap,
+        y: top + r * cell + gap - lift + (bottomExposed ? extrude : 0.4),
         w: face,
         h: face,
         r: radius,
@@ -761,18 +787,37 @@ function drawTileLayer(
   fillSoftShadow(
     ctx,
     shadowRects,
-    Math.min(1.5, cell * 0.075),
-    Math.min(2.8, cell * 0.14),
-    Math.min(2.2, cell * 0.13),
+    Math.min(1.0, cell * 0.055),
+    Math.min(2.2, cell * 0.12),
+    Math.min(1.9, cell * 0.11),
   );
   const hiddenShade = shades('#c29560');
   const waxShade = shades('#ad6b30');
-  // 2. Render 3D voxel cubes in strict top-to-bottom painter's order so exposed cliffs show tall 3D front walls!
+  // 1b. Seal tiny 4-way corner pinpricks where 2x2 solid cubes press together so zero tabletop peeks through,
+  //     while keeping outer silhouette edges 100% plump & rounded.
+  const sealR = Math.max(1.5, radius * 0.95);
+  for (let r = 0; r < size - 1; r += 1) {
+    for (let c = 0; c < size - 1; c += 1) {
+      const t00 = board[r][c];
+      if (
+        t00.state === 'EMPTY' ||
+        board[r][c + 1].state === 'EMPTY' ||
+        board[r + 1][c].state === 'EMPTY' ||
+        board[r + 1][c + 1].state === 'EMPTY'
+      ) {
+        continue;
+      }
+      const hex = t00.isSealed ? '#ad6b30' : t00.isHidden ? '#c29560' : palette[t00.colorId];
+      ctx.fillStyle = voxelShades(hex).bevelDark;
+      ctx.fillRect(left + (c + 1) * cell - sealR, top + (r + 1) * cell - lift - sealR, sealR * 2, sealR * 2);
+    }
+  }
+  // 2. Render squishy NeeDoh cubes in strict top-to-bottom order so exposed bottom cliffs show compact rounded lips!
   board.forEach((row, r) =>
     row.forEach((tile, c) => {
       if (tile.state === 'EMPTY') return;
-      const x = GRID_LEFT + c * cell + gap;
-      const y = GRID_TOP + r * cell + gap - lift;
+      const x = left + c * cell + gap;
+      const y = top + r * cell + gap - lift;
       const bottomExposed = r === size - 1 || board[r + 1][c].state === 'EMPTY';
       const tileExt = bottomExposed ? extrude : seamExtrude;
       if (tile.isSealed) {
@@ -1404,8 +1449,9 @@ function samplePerimeterTrackFlight(
   hive: HiveAnchor,
 ): PerimeterFlightSample {
   const path = collector.path;
-  const cubeX = GRID_LEFT + (collector.target.x + 0.5) * cell;
-  const cubeTopY = GRID_TOP + (collector.target.y + 0.41) * cell;
+  const { left, top } = boardMetrics(size);
+  const cubeX = left + (collector.target.x + 0.5) * cell;
+  const cubeTopY = top + (collector.target.y + 0.41) * cell;
 
   if (path.length < 2) {
     const pt = path[0] ? boardPointToCanvas(path[0].x, path[0].y, size) : { x: hive.x, y: hive.entranceY };
@@ -2308,7 +2354,7 @@ export function GameBoard({
       const level = activeLevel(current.game);
       const board = current.game.board;
       const size = board.length;
-      const cell = GRID_PX / size;
+      const { cell, left, top } = boardMetrics(size);
       const renderOffset = paused ? 0 : accum * collectorSpeedForState(current.game);
       const hiveAnchors = computeHiveAnchors(levelHomePoints(level), size);
 
@@ -2343,8 +2389,8 @@ export function GameBoard({
               if (tile.state === 'EMPTY' && drawnBoard![r][c].state !== 'EMPTY') {
                 newlyCleared += 1;
                 spawnPollenBurst(
-                  GRID_LEFT + (c + 0.5) * cell,
-                  GRID_TOP + (r + 0.44) * cell,
+                  left + (c + 0.5) * cell,
+                  top + (r + 0.44) * cell,
                   level.palette[tile.colorId],
                   pickupParticles,
                   44,
@@ -2417,8 +2463,8 @@ export function GameBoard({
             : `rgba(255, 250, 218, ${pulse.toFixed(2)})`;
           rr(
             beeCtx,
-            GRID_LEFT + c * cell + pulseInset,
-            GRID_TOP + r * cell + pulseInset - pulseLift,
+            left + c * cell + pulseInset,
+            top + r * cell + pulseInset - pulseLift,
             cell - pulseInset * 2,
             cell - pulseInset * 2,
             pulseRadius,

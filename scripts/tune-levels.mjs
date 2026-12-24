@@ -13,7 +13,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 
 const SRC_TUNING = 'src/campaign-tuning.json';
 const OUT = process.argv.find((arg) => arg.startsWith('--out='))?.slice(6) || SRC_TUNING;
-const RUNS = 60;
+const RUNS = 30;
 const TUTORIAL = 2;
 
 // Loss-rate bands [min, max] in percent, per design tier. Keep in sync with scripts/verify-levels.mjs.
@@ -30,16 +30,18 @@ const BANDS = {
 const GRID = {
   Tutorial: { layerSpan: [1], scramble: [0, 1], scrambleRate: [0, 0.2], traps: [0, 1], minBlock: [14, 18], maxBlock: [40, 48] },
   Easy: { layerSpan: [1, 2, 3], scramble: [1, 3, 5], scrambleRate: [0.25, 0.5, 0.75], traps: [1, 4, 8, 12], minBlock: [7, 11, 16], maxBlock: [24, 36, 46] },
-  Normal: { layerSpan: [1, 2, 3], scramble: [3, 5, 7], scrambleRate: [0.4, 0.65, 0.85], traps: [3, 8, 14, 20], minBlock: [6, 9, 13], maxBlock: [20, 30, 42] },
-  Hard: { layerSpan: [1, 2, 3, 4], scramble: [3, 5, 7, 9], scrambleRate: [0.45, 0.68, 0.88], traps: [4, 10, 16, 22], minBlock: [6, 9, 12], maxBlock: [24, 34, 44] },
-  'Super Hard': { layerSpan: [2, 3, 4], scramble: [5, 8, 10, 12], scrambleRate: [0.6, 0.8, 0.95], traps: [10, 18, 26, 34], minBlock: [6, 8, 11], maxBlock: [22, 30, 40] },
+  Normal: { layerSpan: [1, 2, 3, 4], scramble: [3, 5, 7], scrambleRate: [0.4, 0.65, 0.85], traps: [3, 8, 14, 24], minBlock: [6, 9, 13], maxBlock: [24, 36, 52] },
+  Hard: { layerSpan: [1, 2, 3, 4, 6], scramble: [3, 5, 7, 9], scrambleRate: [0.45, 0.68, 0.88], traps: [4, 10, 18, 28], minBlock: [6, 9, 12], maxBlock: [26, 38, 54] },
+  'Super Hard': { layerSpan: [2, 3, 4, 6], scramble: [5, 8, 10, 12], scrambleRate: [0.6, 0.8, 0.95], traps: [10, 18, 28, 38], minBlock: [6, 8, 11], maxBlock: [24, 34, 50] },
 };
 
 function gridForSize(designTier, size) {
   const base = GRID[designTier];
   if (designTier === 'Tutorial' || size <= 24) return base;
-  const mult = size >= 36 ? 2.1 : size >= 30 ? 1.55 : 1.25;
-  const trapMult = size >= 36 ? 1.5 : size >= 30 ? 1.3 : 1.15;
+  // Scale crate blocks gently on 30x30..36x36 showcases (~14-58 tiles per crate) so large boards
+  // keep ~35-55 juicy crates and genuine Hard/Super Hard slot tension instead of 15 giant blocks.
+  const mult = size >= 34 ? 1.35 : size >= 30 ? 1.25 : 1.15;
+  const trapMult = size >= 34 ? 1.45 : size >= 30 ? 1.25 : 1.15;
   return {
     ...base,
     traps: [...new Set(base.traps.map((v) => Math.max(1, Math.round(v * trapMult))))],
@@ -48,8 +50,9 @@ function gridForSize(designTier, size) {
   };
 }
 const deep = process.argv.includes('--deep');
-const MAX_CONFIGS = deep ? 96 : 48;
-const SEEDS_PER_CONFIG = deep ? 4 : 2;
+const MAX_CONFIGS = deep ? 128 : 64;
+const SEEDS_PER_CONFIG = deep ? 3 : 2;
+const LEVEL_BUDGET_MS = deep ? 45000 : 25000;
 
 const filters = (process.argv.slice(2).find((arg) => !arg.startsWith('--')) ?? '').split(',').filter(Boolean);
 const wanted = (key) => filters.length === 0 || filters.some((prefix) => key === prefix || key.startsWith(`${prefix}-`));
@@ -114,13 +117,26 @@ const classify = (careful) =>
 
 let fakeId = 100000;
 const started = Date.now();
+const saveProgress = async () => {
+  const sorted = Object.fromEntries(Object.entries(result).sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true })));
+  await writeFile(OUT, `${JSON.stringify(sorted, null, 2)}\n`);
+};
 for (const base of levels) {
+  const levelStart = Date.now();
   const designTier = base.id <= TUTORIAL ? 'Tutorial' : base.difficulty.tier;
   const bands = BANDS[designTier];
   let best = null;
   let fallback = null;
-  for (const config of combos(gridForSize(designTier, base.board.length))) {
+  const cfgList = combos(gridForSize(designTier, base.board.length));
+  const tried = new Set();
+  const evaluateIdx = (idx) => {
+    if (idx < 0 || idx >= cfgList.length || tried.has(idx)) return null;
+    tried.add(idx);
+    const config = cfgList[idx];
+    let bestDir = 0; // +1 = too easy (need stronger), -1 = too hard (need milder)
+    let anySolved = false;
     for (let attempt = 0; attempt < SEEDS_PER_CONFIG; attempt += 1) {
+      if (best && Date.now() - levelStart > LEVEL_BUDGET_MS) break;
       const seed = (base.difficulty.seed + attempt * 7777 + fakeId * 13 + (deep ? 50021 : 0)) % 100000;
       fakeId += 1;
       const knobs = { ...config, maxBlock: config.maxBlock || base.difficulty.maxBlock };
@@ -131,36 +147,75 @@ for (const base of levels) {
       } catch {
         continue;
       }
-      const plan = engine.solveQueue(level, columns, 6000);
+      const plan = engine.solveQueue(level, columns, 3500);
       if (!plan) continue;
+      anySolved = true;
       const random = lossRate(level, columns, 0, 31);
-      // Cheap reject: far too easy for random tappers means careful players will also cruise.
       if (random + 25 < bands.random[0]) {
         if (!fallback || random > fallback.random) fallback = { level, columns, knobs, variant: 0, seed, random };
+        bestDir = 1;
         continue;
       }
       const careful = lossRate(level, columns, 0.9, 17);
       const penalty = bandDistance(careful, inner(bands.careful)) + bandDistance(random, inner(bands.random)) * 1.5;
+      const actualPenalty = bandDistance(careful, bands.careful) + bandDistance(random, bands.random) * 1.5;
+      bestDir =
+        careful > bands.careful[1]
+          ? -1
+          : careful < bands.careful[0] || random < bands.random[0]
+            ? 1
+            : 0;
       if (penalty < (best?.penalty ?? Infinity)) {
-        // Only pay for full real-engine replay verification when a candidate actually improves best!
         if (engine.replaySettledPicks(level, columns, plan)) {
-          best = { config: { ...knobs, variant: 0 }, seed, random, careful, penalty };
+          best = { config: { ...knobs, variant: 0 }, seed, random, careful, penalty, actualPenalty };
         } else {
-          const alt = engine.findVerifiedCampaignQueue(level, 6);
+          const alt = engine.findVerifiedCampaignQueue(level, 3);
           if (alt) {
             const altRandom = lossRate(level, alt.columns, 0, 31);
             const altCareful = lossRate(level, alt.columns, 0.9, 17);
             const altPenalty =
               bandDistance(altCareful, inner(bands.careful)) + bandDistance(altRandom, inner(bands.random)) * 1.5;
+            const altActual = bandDistance(altCareful, bands.careful) + bandDistance(altRandom, bands.random) * 1.5;
             if (altPenalty < (best?.penalty ?? Infinity)) {
-              best = { config: { ...knobs, variant: alt.variant }, seed, random: altRandom, careful: altCareful, penalty: altPenalty };
+              best = { config: { ...knobs, variant: alt.variant }, seed, random: altRandom, careful: altCareful, penalty: altPenalty, actualPenalty: altActual };
             }
           }
         }
       }
-      if (best?.penalty === 0) break;
+      if (best && (best.penalty === 0 || (!deep && best.actualPenalty === 0))) break;
     }
-    if (best?.penalty === 0) break;
+    return { anySolved, dir: anySolved ? bestDir : -1 };
+  };
+
+  // Phase 1: Binary bracket across strength-sorted configs (hits bullseye in ~4-7 steps even on 32x32 Super Hard!).
+  let lo = 0;
+  let hi = cfgList.length - 1;
+  while (lo <= hi) {
+    if (best && (best.penalty === 0 || (!deep && best.actualPenalty === 0))) break;
+    if (best && Date.now() - levelStart > LEVEL_BUDGET_MS) break;
+    if (!best && Date.now() - levelStart > LEVEL_BUDGET_MS * 2) break;
+    const mid = Math.floor((lo + hi) / 2);
+    const probe = evaluateIdx(mid);
+    if (!probe || probe.dir === 0) break;
+    if (probe.dir > 0) lo = mid + 1;
+    else hi = mid - 1;
+  }
+
+  // Phase 2: Local neighborhood + extreme probes if not yet cleanly in-band.
+  if (!best || (deep ? best.penalty > 0 : best.actualPenalty > 0)) {
+    const center = Math.max(0, Math.min(cfgList.length - 1, lo));
+    const extras = [
+      center - 2, center - 1, center, center + 1, center + 2, center - 4, center + 4,
+      cfgList.length - 1, cfgList.length - 2, cfgList.length - 4,
+      0, 2, 4,
+      Math.floor(cfgList.length * 0.25), Math.floor(cfgList.length * 0.75), Math.floor(cfgList.length * 0.9),
+    ];
+    for (const idx of extras) {
+      if (best && (best.penalty === 0 || (!deep && best.actualPenalty === 0))) break;
+      if (best && Date.now() - levelStart > LEVEL_BUDGET_MS) break;
+      if (!best && Date.now() - levelStart > LEVEL_BUDGET_MS * 2) break;
+      evaluateIdx(idx);
+    }
   }
   // Every config was far too easy: keep the hardest one we saw, verified in the real engine.
   if (!best && fallback) {
@@ -224,6 +279,7 @@ for (const base of levels) {
     }
   }
   result[base.key] = { seed: best.seed, tier, ...best.config };
+  await saveProgress();
   const mark = best.penalty === 0 ? '' : `  (closest fit: ${designTier} bands missed by ${best.penalty.toFixed(0)})`;
   const relabel = designTier !== 'Tutorial' && tier !== designTier ? `  [labelled ${tier}]` : '';
   console.log(
@@ -232,7 +288,6 @@ for (const base of levels) {
 }
 
 if (!process.exitCode) {
-  const sorted = Object.fromEntries(Object.entries(result).sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true })));
-  await writeFile(OUT, `${JSON.stringify(sorted, null, 2)}\n`);
-  console.log(`\nWrote ${Object.keys(sorted).length} tuned levels to ${OUT} in ${Math.round((Date.now() - started) / 1000)}s`);
+  await saveProgress();
+  console.log(`\nWrote ${Object.keys(result).length} tuned levels to ${OUT} in ${Math.round((Date.now() - started) / 1000)}s`);
 }

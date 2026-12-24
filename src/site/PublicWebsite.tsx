@@ -1,38 +1,34 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type MouseEvent } from 'react';
 import {
+  ArrowRight,
   Award,
   Camera,
   CheckCircle2,
   Compass,
   Droplets,
-  HeartHandshake,
   Mail,
   MapPin,
-  Menu,
   ShieldCheck,
   Sparkles,
-  Store,
-  X,
 } from 'lucide-react';
-import americanGothicArt from '../art/american-gothic.json';
-import fieldOfDreamsArt from '../art/field-of-dreams.json';
-import lakeOkobojiArt from '../art/lake-okoboji.json';
-import stateFairArt from '../art/state-fair.json';
-import { APP_NAME, MIDWEST_STATES, PACKAGE_ID } from '../brand';
+import showcaseArt from './showcase-art.json';
+import { MIDWEST_STATES } from '../brand';
 import iowaMap from '../iowa-map.json';
-import { Logo } from '../Logo';
+import { GameplayPreview } from './GameplayPreview';
+import { CONTACT_EMAIL, focusWaitlist, SiteFooter, SiteHeader, WAITLIST_SECTION_ID } from './SiteChrome';
 import {
-  BeehiveMosaicPreview,
-  HoneyJarBadge,
+  PicnicMosaicPreview,
   PopCanBadge,
+  RaccoonMeadowScene,
   ShowdownCrestBadge,
-  SunnyMeadowScene,
+  SweetCornBadge,
   type ArtData,
 } from './SiteIllustrations';
+import { WaitlistForm } from './WaitlistForm';
 
-const SUNNY_QUIPS = [
-  'Ope! Ready to buzz, neighbor?',
-  'Clover honey’s sweet after a summer rain!',
+const RACCOON_QUIPS = [
+  'Ope! Ready for a picnic road trip, neighbor?',
+  'Iowa sweet corn’s best right off the roadside stand!',
   'Save room for gas-station breakfast pizza!',
   'Found any spring morels in the timber?',
   'Pork tenderloin bigger than the plate!',
@@ -64,7 +60,7 @@ const SHOWCASE_LANDMARKS: readonly ShowcaseLandmark[] = [
     history:
       'Carved out of the Lansing family cornfield outside Dyersville in 1989, this beloved diamond still invites travelers from around the world to step out of the tall corn and play catch.',
     credit: 'Photo: NOAA Photo Library (Public domain), via Wikimedia Commons',
-    art: fieldOfDreamsArt,
+    art: showcaseArt['field-of-dreams'],
   },
   {
     id: 'lake-okoboji',
@@ -76,7 +72,7 @@ const SHOWCASE_LANDMARKS: readonly ShowcaseLandmark[] = [
     history:
       'Carved by glaciers 14,000 years ago, spring-fed West Lake Okoboji sparkles beside historic Arnolds Park Amusement Park — welcoming summer lakegoers since 1889.',
     credit: 'Photo: MisterE727 (CC0), via Wikimedia Commons',
-    art: lakeOkobojiArt,
+    art: showcaseArt['lake-okoboji'],
   },
   {
     id: 'american-gothic',
@@ -88,7 +84,7 @@ const SHOWCASE_LANDMARKS: readonly ShowcaseLandmark[] = [
     history:
       'Built in 1881 with a distinctive carpenter-Gothic upper window, this small-town Eldon cottage caught Grant Wood’s eye in 1930 and inspired one of the world’s most iconic paintings.',
     credit: 'Photo: Eric Friedebach (CC BY 2.0), via Wikimedia Commons',
-    art: americanGothicArt,
+    art: showcaseArt['american-gothic'],
   },
   {
     id: 'state-fair',
@@ -100,7 +96,7 @@ const SHOWCASE_LANDMARKS: readonly ShowcaseLandmark[] = [
     history:
       'Every August since 1854, neighbors from every corner of the state gather on the Des Moines fairgrounds for the 600-pound Butter Cow, blue-ribbon exhibits, and warm nights under Midway lights.',
     credit: 'Photo: Phil Roeder (CC BY 2.0), via Wikimedia Commons',
-    art: stateFairArt,
+    art: showcaseArt['state-fair'],
   },
 ];
 
@@ -198,7 +194,6 @@ const ALL_IOWA_COUNTIES = (iowaMap as { width: number; height: number; counties:
 type ShowcaseMode = 'split' | 'mosaic' | 'postcard';
 
 export function PublicWebsite() {
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [quipIndex, setQuipIndex] = useState(0);
   const [selectedLandmarkId, setSelectedLandmarkId] = useState<string>(SHOWCASE_LANDMARKS[0].id);
   const [showcaseMode, setShowcaseMode] = useState<ShowcaseMode>('split');
@@ -227,71 +222,17 @@ export function PublicWebsite() {
   const activeChapterInfo = CHAPTER_ONE_COUNTIES[selectedCounty] ?? null;
 
   const cycleQuip = () => {
-    setQuipIndex((idx) => (idx + 1) % SUNNY_QUIPS.length);
+    setQuipIndex((idx) => (idx + 1) % RACCOON_QUIPS.length);
+  };
+
+  const onHeroWaitlistClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (focusWaitlist()) event.preventDefault();
   };
 
   return (
     <div className="site-page">
       <div className="site-airmail-ribbon" aria-hidden="true" />
-
-      {/* Top Navigation */}
-      <header className="site-header">
-        <div className="site-container site-header-inner">
-          <a href="#top" className="site-brand-link" aria-label={`${APP_NAME} Home`}>
-            <Logo className="site-logo" />
-          </a>
-
-          <nav className="site-desktop-nav" aria-label="Primary navigation">
-            <a href="#mission">Our Mission</a>
-            <a href="#how-it-plays">How It Plays</a>
-            <a href="#road-trip">99-County Map</a>
-            <a href="#neighbor-postcards">Neighbor Photos</a>
-            <a href="#fair-play">Fair Play &amp; Prizes</a>
-            <a href="#community">Clean Water &amp; Main Street</a>
-          </nav>
-
-          <div className="site-header-actions">
-            <a href="#get-the-game" className="site-btn site-btn-primary site-btn-sm">
-              Launch Roadmap
-            </a>
-            <button
-              type="button"
-              className="site-menu-toggle"
-              aria-label="Toggle navigation menu"
-              aria-expanded={mobileNavOpen}
-              onClick={() => setMobileNavOpen((open) => !open)}
-            >
-              {mobileNavOpen ? <X size={22} /> : <Menu size={22} />}
-            </button>
-          </div>
-        </div>
-
-        {mobileNavOpen && (
-          <nav className="site-mobile-nav" aria-label="Mobile navigation">
-            <a href="#mission" onClick={() => setMobileNavOpen(false)}>
-              Our Mission
-            </a>
-            <a href="#how-it-plays" onClick={() => setMobileNavOpen(false)}>
-              How It Plays
-            </a>
-            <a href="#road-trip" onClick={() => setMobileNavOpen(false)}>
-              99-County Map
-            </a>
-            <a href="#neighbor-postcards" onClick={() => setMobileNavOpen(false)}>
-              Neighbor Photos
-            </a>
-            <a href="#fair-play" onClick={() => setMobileNavOpen(false)}>
-              Fair Play &amp; Prizes
-            </a>
-            <a href="#community" onClick={() => setMobileNavOpen(false)}>
-              Clean Water &amp; Main Street
-            </a>
-            <a href="#get-the-game" className="site-btn site-btn-primary" onClick={() => setMobileNavOpen(false)}>
-              Android &amp; iOS Launch Info
-            </a>
-          </nav>
-        )}
-      </header>
+      <SiteHeader variant="home" />
 
       <main id="top">
         {/* Hero */}
@@ -299,52 +240,56 @@ export function PublicWebsite() {
           <div className="site-container site-hero-grid">
             <div className="site-hero-copy">
               <div className="site-eyebrow-pill">
-                <Sparkles size={15} />
+                <Sparkles size={15} aria-hidden="true" />
                 <span>CHAPTER 1 · IOWA EDITION · 10 COUNTIES · 100 LEVELS</span>
               </div>
 
-              <h1>A cozy prairie honeybee puzzle road trip across real Midwest towns.</h1>
+              <h1>A cozy Midwest raccoon puzzle road trip across real small towns.</h1>
 
               <p className="site-hero-lead">
                 <strong>Postcards from the Midwest</strong> turns real county landmarks, small-town history, and
-                neighbor-submitted photography into colorful, 100% solvable 3D mosaic puzzles. Send{' '}
-                <strong>Sunny</strong> and her color-matched honeybees buzzing around the clover track, collect
-                authentic local stories, and compete on strictly fair, purchase-neutral community boards.
+                neighbor-submitted photos into colorful, 100% solvable 3D mosaic puzzles. Send color-matched{' '}
+                <strong>Midwest raccoons</strong> trotting out of their picnic basket around the clover track, collect
+                authentic local stories, and climb strictly fair, skill-only community leaderboards.
               </p>
 
               <div className="site-hero-ctas">
-                <a href="#how-it-plays" className="site-btn site-btn-primary">
-                  Try the Postcard Reveal
+                <a
+                  href={`#${WAITLIST_SECTION_ID}`}
+                  className="site-btn site-btn-primary"
+                  onClick={onHeroWaitlistClick}
+                >
+                  Join Early Access
                 </a>
-                <a href="#road-trip" className="site-btn site-btn-secondary">
-                  Explore the 99-County Map
+                <a href="#how-it-plays" className="site-btn site-btn-secondary">
+                  See How It Plays
                 </a>
               </div>
 
               <ul className="site-trust-list" aria-label="Core fair-play promises">
                 <li>
-                  <CheckCircle2 size={18} />
+                  <CheckCircle2 size={18} aria-hidden="true" />
                   <span>
-                    <strong>100% Fair by Math</strong> — Reverse-peeled boards verified winnable before your first tap
+                    <strong>100% Solvable</strong> — Every puzzle is tested solvable — no impossible luck walls.
                   </span>
                 </li>
                 <li>
-                  <ShieldCheck size={18} />
+                  <ShieldCheck size={18} aria-hidden="true" />
                   <span>
-                    <strong>Zero-Friction Privacy</strong> — Play right away with no email login or GPS location prompt
+                    <strong>Play Right Away</strong> — Start playing in seconds — no account or GPS required.
                   </span>
                 </li>
                 <li>
-                  <Award size={18} />
+                  <Award size={18} aria-hidden="true" />
                   <span>
-                    <strong>Never Pay-to-Win</strong> — Real money and ads never buy leaderboard Pop Cans
+                    <strong>Never Pay-to-Win</strong> — Real money and ads never buy leaderboard Pop Cans.
                   </span>
                 </li>
               </ul>
             </div>
 
             <div className="site-hero-visual">
-              <SunnyMeadowScene quip={SUNNY_QUIPS[quipIndex]} onClickBee={cycleQuip} />
+              <GameplayPreview variant="hero" />
             </div>
           </div>
         </section>
@@ -356,16 +301,16 @@ export function PublicWebsite() {
               <span className="site-kicker">WHAT WE ARE TRYING TO DO</span>
               <h2>Built like a handwritten postcard — not a slot machine.</h2>
               <p>
-                Too many mobile puzzle games bury players under impossible luck walls and forgettable
-                clip-art. We started <strong>Postcards from the Midwest</strong> to prove a mobile game can feel warm,
-                local, neighborly, and genuinely fair.
+                Too many mobile puzzle games bury players under impossible luck walls and forgettable clip-art. We
+                started <strong>Postcards from the Midwest</strong> to prove a mobile game can feel warm, local,
+                neighborly, and genuinely fair.
               </p>
             </div>
 
             <div className="site-pillars-grid">
               <article className="site-card">
                 <div className="site-card-icon icon-amber">
-                  <Compass size={22} />
+                  <Compass size={22} aria-hidden="true" />
                 </div>
                 <h3>Spotlight Real Small-Town Places</h3>
                 <p>
@@ -377,41 +322,96 @@ export function PublicWebsite() {
 
               <article className="site-card">
                 <div className="site-card-icon icon-green">
-                  <ShieldCheck size={22} />
+                  <ShieldCheck size={22} aria-hidden="true" />
                 </div>
                 <h3>Fair Puzzles &amp; Personal Bests</h3>
                 <p>
-                  Every puzzle is mathematically verified solvable by an automated solver before shipping. An elapsed-time
-                  stopwatch tracks your clear time so you can challenge your personal best, with clean-run times used in
-                  competitive tiebreakers. Leaderboard points cannot be bought at any price.
+                  Every puzzle is tested solvable before it ever reaches your phone. A built-in timer lets you chase
+                  your own personal best, with clean runs breaking ties on the leaderboard. Points can never be bought
+                  at any price.
                 </p>
               </article>
 
               <article className="site-card">
                 <div className="site-card-icon icon-red">
-                  <Camera size={22} />
+                  <Camera size={22} aria-hidden="true" />
                 </div>
                 <h3>Give Every County a Voice</h3>
                 <p>
                   Players from all 99 Iowa counties — and soon all 12 Midwest states — can submit photos from their own
-                  hometowns to become credited roadside postcards and featured Sunday Neighbor Daily Puzzles.
+                  hometowns to become credited roadside postcards and featured Weekly Neighbor Puzzles.
                 </p>
               </article>
             </div>
           </div>
         </section>
 
-        {/* Interactive Gameplay & Mosaic-to-Postcard Showcase */}
+        {/* How It Plays: Looping Gameplay Preview + Interactive Mosaic-to-Postcard Showcase */}
         <section id="how-it-plays" className="site-section">
           <div className="site-container">
             <div className="site-section-head">
               <span className="site-kicker">HOW IT PLAYS</span>
-              <h2>Buzz out of the hive, harvest the mosaic, and unlock the real postcard.</h2>
+              <h2>Trot out of the picnic basket, clear the mosaic, and unlock the real postcard.</h2>
               <p>
-                Tap numbered color crates below the wooden beehive to send color-matched prairie honeybees cruising
-                along the clover-lined track. As outer blocks clear, inner layers open up — revealing a real Midwest
+                Tap numbered color crates below the woven picnic basket to send color-matched Midwest raccoons trotting
+                along the clover-lined track. As outer 3D cubes clear, inner layers open up — revealing a real Midwest
                 landmark when the final cube lands home.
               </p>
+            </div>
+
+            {/* Interactive clay raccoon postcard + plain-English loop steps */}
+            <div className="site-gameplay-panel">
+              <div className="site-gameplay-postcard-col">
+                <RaccoonMeadowScene quip={RACCOON_QUIPS[quipIndex]} onClickRaccoon={cycleQuip} />
+              </div>
+
+              <div className="site-gameplay-copy-col">
+                <span className="site-sub-kicker">MEET THE PICNIC CREW</span>
+                <h3>Tap a crate, watch the raccoons roll, peel back the picture.</h3>
+                <p className="site-gameplay-lead">
+                  Each board is a tiny three-minute road-trip break: quick to learn on your very first tap, thoughtful
+                  enough to keep your mind happy over morning coffee.
+                </p>
+
+                <div className="site-loop-notes">
+                  <div className="site-loop-step">
+                    <span className="site-step-num">1</span>
+                    <div>
+                      <strong>Color-Matched Raccoon Runs</strong>
+                      <p>
+                        Each raccoon climbs out of the woven picnic basket, follows the sunny perimeter lane, grabs an
+                        accessible outer 3D cube matching its vest, and carries it home.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="site-loop-step">
+                    <span className="site-step-num">2</span>
+                    <div>
+                      <strong>Golden Iowa Sweet Corn</strong>
+                      <p>
+                        Raccoons road-trip on golden ears of Iowa Sweet Corn that refill naturally over time — keeping
+                        road-trip stakes cozy without wiping your county progress.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="site-loop-step">
+                    <span className="site-step-num">3</span>
+                    <div>
+                      <strong>1v1 Iowa Showdown Mode</strong>
+                      <p>
+                        Want a friendly head-to-head race? Fair 1v1 races on the exact same board — pure skill, no
+                        boosters — climbing from Clover to Blue Ribbon League.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Interactive Mosaic-to-Postcard Peel */}
+            <div className="site-showcase-head">
+              <h3>Slide to peel a mosaic into its real postcard</h3>
+              <p>Pick any Iowa stop below and drag the slider to see how each puzzle reveals the real landmark.</p>
             </div>
 
             <div className="site-showcase-shell">
@@ -435,39 +435,6 @@ export function PublicWebsite() {
                       </button>
                     );
                   })}
-                </div>
-
-                <div className="site-loop-notes">
-                  <div className="site-loop-step">
-                    <span className="site-step-num">1</span>
-                    <div>
-                      <strong>Color-Matched Honeybee Flights</strong>
-                      <p>
-                        Each bee launches from the painted wooden hive, follows the sunny perimeter lane, and collects
-                        accessible outer cubes matching its color.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="site-loop-step">
-                    <span className="site-step-num">2</span>
-                    <div>
-                      <strong>Wildflower Honey Jars</strong>
-                      <p>
-                        Bees fly on golden prairie Honey Jars that refill naturally over time — keeping road-trip stakes
-                        cozy without wiping your county progress.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="site-loop-step">
-                    <span className="site-step-num">3</span>
-                    <div>
-                      <strong>1v1 Iowa Showdown Mode</strong>
-                      <p>
-                        Want a pure-skill race? Enter asynchronous head-to-head duels on identical boards with{' '}
-                        <b>0 boosters, 0 rescues, and a locked 1× clock</b> from Clover to Blue Ribbon League.
-                      </p>
-                    </div>
-                  </div>
                 </div>
               </div>
 
@@ -502,7 +469,7 @@ export function PublicWebsite() {
                 <div className="site-reveal-frame">
                   {showcaseMode === 'mosaic' && (
                     <div className="site-mosaic-only">
-                      <BeehiveMosaicPreview art={activeLandmark.art} label={activeLandmark.title} />
+                      <PicnicMosaicPreview art={activeLandmark.art} label={activeLandmark.title} />
                     </div>
                   )}
 
@@ -524,7 +491,7 @@ export function PublicWebsite() {
                         style={{ clipPath: `inset(0 ${100 - splitPercent}% 0 0)` }}
                       >
                         <div className="site-split-mosaic-inner">
-                          <BeehiveMosaicPreview art={activeLandmark.art} label={activeLandmark.title} />
+                          <PicnicMosaicPreview art={activeLandmark.art} label={activeLandmark.title} />
                         </div>
                       </div>
                       <div className="site-split-divider" style={{ left: `${splitPercent}%` }} aria-hidden="true">
@@ -551,7 +518,7 @@ export function PublicWebsite() {
                   <div className="site-postcard-caption-top">
                     <div>
                       <span className="site-county-chip">
-                        <MapPin size={13} /> {activeLandmark.town} · {activeLandmark.county}
+                        <MapPin size={13} aria-hidden="true" /> {activeLandmark.town} · {activeLandmark.county}
                       </span>
                       <h3>{activeLandmark.title}</h3>
                     </div>
@@ -612,7 +579,7 @@ export function PublicWebsite() {
                     );
                   })}
 
-                  {/* Dotted Chapter 1 honeybee flight route */}
+                  {/* Dotted Chapter 1 road-trip route */}
                   <path
                     d={routePathD}
                     fill="none"
@@ -696,7 +663,7 @@ export function PublicWebsite() {
                     <div className="site-inspector-highlight">
                       <strong>How {selectedCounty} County Appears In-Game</strong>
                       <span>
-                        Approved neighbor photos appear in between-level Roadside Snapshots and featured Sunday Daily
+                        Approved neighbor photos appear in between-level Roadside Snapshots and featured Weekly Neighbor
                         Puzzles — credited to your first name &amp; town.
                       </span>
                     </div>
@@ -748,29 +715,29 @@ export function PublicWebsite() {
 
               <div className="site-feature-stack">
                 <div className="site-feature-row">
-                  <ShieldCheck size={20} />
+                  <ShieldCheck size={20} aria-hidden="true" />
                   <div>
-                    <strong>EXIF &amp; GPS Stripped On-Device Before Upload</strong>
+                    <strong>Location Info Scrubbed Before Upload</strong>
                     <p>
-                      Before a photo ever leaves your phone, the app resizes it locally and strips camera EXIF and GPS
-                      metadata so personal location coordinates are never transmitted or stored.
+                      Before a photo ever leaves your phone, the app resizes it and clears hidden camera location tags
+                      so your exact spot is never sent or stored.
                     </p>
                   </div>
                 </div>
 
                 <div className="site-feature-row">
-                  <Camera size={20} />
+                  <Camera size={20} aria-hidden="true" />
                   <div>
-                    <strong>Roadside Snapshots &amp; Sunday Neighbor Puzzles</strong>
+                    <strong>Roadside Snapshots &amp; Weekly Neighbor Puzzles</strong>
                     <p>
                       Approved submissions are celebrated as credited Roadside Postcards between levels (prioritizing
-                      the county you’re currently touring) and adapted into featured Sunday Daily Puzzles.
+                      the county you’re currently touring) and adapted into featured Weekly Neighbor Puzzles.
                     </p>
                   </div>
                 </div>
 
                 <div className="site-feature-row">
-                  <Mail size={20} />
+                  <Mail size={20} aria-hidden="true" />
                   <div>
                     <strong>You Keep Ownership &amp; Full Control</strong>
                     <p>
@@ -801,36 +768,38 @@ export function PublicWebsite() {
           </div>
         </section>
 
-        {/* Fair Play, Prizes, Clean Water & Main Street */}
+        {/* Fair Play & Clean Water (Player-Focused) */}
         <section id="fair-play" className="site-section site-section-alt">
           <div className="site-container">
             <div className="site-section-head">
-              <span className="site-kicker">PURCHASE-NEUTRAL FAIRNESS &amp; COMMUNITY IMPACT</span>
-              <h2>Skill earns bragging rights. Community support helps Iowa thrive.</h2>
+              <span className="site-kicker">FAIR PLAY &amp; COMMUNITY</span>
+              <h2>Skill earns bragging rights. Optional support helps Iowa clean water.</h2>
               <p>
-                We separated competition completely from monetization so every neighbor stands on equal footing —
-                whether you spend zero dollars forever or choose to support clean water.
+                We keep competition completely separate from spending so every neighbor stands on equal footing —
+                whether you play free forever or choose to support clean water.
               </p>
             </div>
 
-            <div id="community" className="site-impact-grid">
+            <div id="community" className="site-impact-grid site-impact-grid-two">
               <article className="site-impact-card">
                 <div className="site-impact-head">
-                  <PopCanBadge size={28} />
-                  <span className="site-tag">NO PURCHASE NECESSARY · 18+</span>
+                  <div className="site-icon-badge icon-amber">
+                    <PopCanBadge size={22} />
+                  </div>
+                  <span className="site-tag">SKILL-ONLY BRAGGING RIGHTS</span>
                 </div>
-                <h3>Skill-Only Pop Can Standings</h3>
+                <h3>Fair Pop Can Standings</h3>
                 <p>
-                  <strong>Pop Cans</strong> are earned strictly by clearing puzzles — campaign levels, clean 3-star
-                  bonuses, Daily Puzzles, and Iowa Showdown streaks — with a fair Central Time daily cap and server-side
-                  deterministic replay checks.
+                  <strong>Pop Cans</strong> are earned strictly by solving puzzles — campaign stops, clean 3-star
+                  clears, Weekly Neighbor Puzzles, and Iowa Showdown streaks — with a fair daily cap so friendly county
+                  bragging rights stay honest and fun.
                 </p>
                 <ul className="site-check-bullets">
-                  <li>Watching ads, inviting friends, or buying a pass awards 0 Pop Cans</li>
-                  <li>$50 Weekly, $100 Monthly &amp; $1,000 Yearly Iowa 18+ Prize Boards</li>
+                  <li>Watching ads, inviting friends, or subscribing awards 0 Pop Cans</li>
+                  <li>Represent your home county and climb weekly, monthly, and yearly boards</li>
                   <li>
-                    Full eligibility, tiebreakers &amp; cooldowns published in our{' '}
-                    <a href="/terms.html">Official Contest Rules</a>
+                    Eligible Iowa 18+ players can also join our free-to-enter community prize boards (no purchase
+                    necessary — see <a href="/terms.html">Official Contest Rules</a>)
                   </li>
                 </ul>
               </article>
@@ -838,14 +807,15 @@ export function PublicWebsite() {
               <article className="site-impact-card">
                 <div className="site-impact-head">
                   <div className="site-icon-badge icon-blue">
-                    <Droplets size={22} />
+                    <Droplets size={22} aria-hidden="true" />
                   </div>
                   <span className="site-tag">15% FOR IOWA CLEAN WATER</span>
                 </div>
                 <h3>Iowa Clean Water Pass</h3>
                 <p>
-                  Prefer uninterrupted, ad-free play? Our optional supporter pass removes forced banner and post-level
-                  interstitial ads and adds a cosmetic water-drop supporter badge beside your handle.
+                  Prefer quiet, uninterrupted play? Our optional supporter pass removes forced banner and post-level
+                  ads, dresses your raccoons in a sky-blue road-trip vest, and adds a water-drop badge beside your
+                  handle.
                 </p>
                 <ul className="site-check-bullets">
                   <li>Zero gameplay advantage — no extra Pop Cans, coins, boosters, or speed</li>
@@ -853,55 +823,41 @@ export function PublicWebsite() {
                   <li>Cancel anytime in Google Play or Apple App Store settings</li>
                 </ul>
               </article>
-
-              <article className="site-impact-card">
-                <div className="site-impact-head">
-                  <div className="site-icon-badge icon-amber">
-                    <Store size={22} />
-                  </div>
-                  <span className="site-tag">LOCAL MAIN STREET PARTNERS</span>
-                </div>
-                <h3>Neighbor Perks &amp; Local Sponsors</h3>
-                <p>
-                  Instead of noisy generic ad clutter, we built native ways to spotlight real Midwest coffee roasters,
-                  bakeries, creameries, orchards, and hometown shops as we grow.
-                </p>
-                <ul className="site-check-bullets">
-                  <li>Free-to-earn in-store Neighbor Perks unlocked simply by playing puzzles</li>
-                  <li>Category exclusivity &amp; transparent Proof-of-Performance reporting</li>
-                  <li>
-                    Own a local Midwest business? Say hello at{' '}
-                    <a href="mailto:midwestpostcards@gmail.com">midwestpostcards@gmail.com</a>
-                  </li>
-                </ul>
-              </article>
             </div>
+
+            <p className="site-partners-footnote">
+              Own a Midwest coffee roaster, bakery, orchard, or hometown shop?{' '}
+              <a href="/partners">
+                Learn about Local Business Partners <ArrowRight size={14} aria-hidden="true" />
+              </a>
+            </p>
           </div>
         </section>
 
-        {/* Launch Callout */}
-        <section id="get-the-game" className="site-section">
+        {/* Early Access Waitlist Callout */}
+        <section id={WAITLIST_SECTION_ID} className="site-section">
           <div className="site-container">
             <div className="site-launch-banner">
               <div className="site-launch-copy">
-                <span className="site-kicker">GET READY TO BUZZ</span>
-                <h2>Coming soon to Google Play &amp; iOS.</h2>
+                <span className="site-kicker">PACK THE PICNIC BASKET</span>
+                <h2>Get one note the day Iowa Edition launches.</h2>
                 <p>
-                  <strong>Postcards from the Midwest: Iowa Edition (Chapter 1)</strong> is in final launch preparation
-                  for Android and iOS. Have a hometown landmark we shouldn’t miss, want to join early testing, or
-                  interested in partnering as a local Midwest business? We’d love to hear from you.
+                  <strong>Postcards from the Midwest: Iowa Edition (Chapter 1)</strong> is wrapping up final testing for
+                  iPhone and Android. Leave your email and we’ll send a single launch note when the doors open.
                 </p>
+
+                <WaitlistForm />
 
                 <div className="site-store-badges">
                   <div className="site-store-pill">
-                    <HoneyJarBadge count="IA" size={26} />
+                    <SweetCornBadge count="IA" size={24} />
                     <div>
-                      <small>Android Release · Preparing Launch</small>
+                      <small>Android · Final Prep</small>
                       <strong>Google Play Store</strong>
                     </div>
                   </div>
                   <div className="site-store-pill">
-                    <ShowdownCrestBadge size={26} />
+                    <ShowdownCrestBadge size={24} />
                     <div>
                       <small>iPhone &amp; iPad · In Testing</small>
                       <strong>Apple App Store</strong>
@@ -911,81 +867,29 @@ export function PublicWebsite() {
               </div>
 
               <div className="site-contact-box">
-                <h3>Write to Us</h3>
-                <p>Every note goes straight to our team — no bots, no ticket black holes.</p>
-                <a className="site-contact-link" href="mailto:midwestpostcards@gmail.com">
-                  <Mail size={18} />
+                <h3>Have a hometown landmark in mind?</h3>
+                <p>
+                  Every note goes straight to our small team — no bots, no ticket black holes. Tell us about a favorite
+                  small-town spot or ask a player question anytime.
+                </p>
+                <a className="site-contact-link" href={`mailto:${CONTACT_EMAIL}`}>
+                  <Mail size={18} aria-hidden="true" />
                   <div>
                     <strong>Player Support &amp; Feedback</strong>
-                    <span>midwestpostcards@gmail.com</span>
+                    <span>{CONTACT_EMAIL}</span>
                   </div>
                 </a>
-                <a className="site-contact-link" href="mailto:midwestpostcards@gmail.com">
-                  <HeartHandshake size={18} />
-                  <div>
-                    <strong>Local Main Street Partnerships</strong>
-                    <span>midwestpostcards@gmail.com</span>
-                  </div>
-                </a>
+                <p className="site-contact-partner-note">
+                  Represent a local shop or hometown brand? Visit our{' '}
+                  <a href="/partners">Local Business Partners</a> page.
+                </p>
               </div>
             </div>
           </div>
         </section>
       </main>
 
-      {/* Official Publisher & Legal Footer */}
-      <footer className="site-footer">
-        <div className="site-container">
-          <div className="site-footer-top">
-            <div className="site-footer-brand">
-              <Logo className="site-footer-logo" />
-              <p>
-                <strong>{APP_NAME}</strong> is an independent cozy puzzle road-trip game celebrating real small-town
-                landmarks, neighbor photography, and fair community play across the American Heartland.
-              </p>
-              <p className="site-footer-appid">
-                Official Domain: <code>postcardsfromthemidwest.com</code> · App ID: <code>{PACKAGE_ID}</code>
-              </p>
-            </div>
-
-            <div className="site-footer-links">
-              <div>
-                <h4>Explore</h4>
-                <a href="#mission">Our Mission</a>
-                <a href="#how-it-plays">How It Plays</a>
-                <a href="#road-trip">99-County Map</a>
-                <a href="#neighbor-postcards">Neighbors’ Postcards</a>
-              </div>
-
-              <div>
-                <h4>Official &amp; Legal</h4>
-                <a href="/privacy.html">Privacy Policy</a>
-                <a href="/terms.html">Terms &amp; Official Rules</a>
-                <a href="/delete-data.html">Account &amp; Data Deletion</a>
-                <a href="/app-ads.txt">app-ads.txt</a>
-              </div>
-
-              <div>
-                <h4>Contact</h4>
-                <a href="mailto:midwestpostcards@gmail.com">midwestpostcards@gmail.com</a>
-              </div>
-            </div>
-          </div>
-
-          <div className="site-footer-bottom">
-            <p>
-              © {new Date().getFullYear()} {APP_NAME}. All rights reserved. Google Play is a trademark of Google LLC.
-              Apple and App Store are trademarks of Apple Inc. Google LLC and Apple Inc. are not sponsors of or
-              affiliated with in-app Prize Board giveaways.
-            </p>
-            <p className="site-footer-credits">
-              Landmark photography credits: Iowa State Fair by Phil Roeder (CC BY 2.0); American Gothic House in Eldon
-              by Eric Friedebach (CC BY 2.0); Field of Dreams by the NOAA Photo Library (Public domain); Arnolds Park /
-              West Lake Okoboji by MisterE727 (CC0). Via Wikimedia Commons.
-            </p>
-          </div>
-        </div>
-      </footer>
+      <SiteFooter variant="home" />
     </div>
   );
 }

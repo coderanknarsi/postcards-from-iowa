@@ -33,6 +33,10 @@ export interface FeaturedPuzzle {
   submissionId?: string;
   /** Number of neighbor thanks hearts received on this postcard. */
   thanksCount?: number;
+  /** Optional month/season when the photo was taken, e.g. 'Fall 2026'. */
+  capturedSeason?: string;
+  /** Opaque public author key for 'More postcards by [Name]' (never raw user_id or email). */
+  authorKey?: string;
   /** Optional sponsor attribution when scheduled as a Sponsored Weekly Puzzle. */
   sponsorId?: string;
   sponsorshipId?: string;
@@ -86,6 +90,8 @@ interface FeaturedRow {
   photo_path: string;
   submission_id: string | null;
   thanks_count?: number | null;
+  captured_season?: string | null;
+  author_key?: string | null;
   sponsor_id?: string | null;
   sponsorship_id?: string | null;
   sponsor_name?: string | null;
@@ -110,6 +116,8 @@ class SupabaseFeaturedSource implements FeaturedSource {
       photo: supabase.storage.from('featured').getPublicUrl(row.photo_path).data.publicUrl,
       submissionId: row.submission_id ?? undefined,
       thanksCount: typeof row.thanks_count === 'number' ? row.thanks_count : 0,
+      capturedSeason: (row.captured_season ?? '').trim() || undefined,
+      authorKey: (row.author_key ?? '').trim() || undefined,
       sponsorId: row.sponsor_id ?? undefined,
       sponsorshipId: row.sponsorship_id ?? undefined,
       sponsorName: row.sponsor_name ?? undefined,
@@ -121,11 +129,34 @@ class SupabaseFeaturedSource implements FeaturedSource {
 
   async list(today: string) {
     const supabase = await getSupabase();
-    const { data, error } = await withTimeout(
-      supabase.from('featured_puzzles').select('*').lte('day', today).order('day', { ascending: false }).limit(120),
+    const publicColumns =
+      'day, title, town, county, story, credit, art, settings, seed, photo_path, submission_id, thanks_count, captured_season, author_key, sponsor_id, sponsorship_id, sponsor_name, sponsor_tagline, sponsor_url, sponsor_logo_url';
+    const coreColumns = 'day, title, town, county, story, credit, art, settings, seed, photo_path, submission_id';
+    const firstRes = await withTimeout(
+      supabase
+        .from('featured_puzzles')
+        .select(publicColumns)
+        .lte('day', today)
+        .order('day', { ascending: false })
+        .limit(120),
     );
-    if (error) throw new Error(error.message);
-    return Promise.all(((data ?? []) as FeaturedRow[]).map((row) => this.toPuzzle(row)));
+    let rows: FeaturedRow[] = [];
+    if (firstRes.error && /column|schema cache/i.test(firstRes.error.message)) {
+      const fallbackRes = await withTimeout(
+        supabase
+          .from('featured_puzzles')
+          .select(coreColumns)
+          .lte('day', today)
+          .order('day', { ascending: false })
+          .limit(120),
+      );
+      if (fallbackRes.error) throw new Error(fallbackRes.error.message);
+      rows = (fallbackRes.data ?? []) as unknown as FeaturedRow[];
+    } else {
+      if (firstRes.error) throw new Error(firstRes.error.message);
+      rows = (firstRes.data ?? []) as unknown as FeaturedRow[];
+    }
+    return Promise.all(rows.map((row) => this.toPuzzle(row)));
   }
 }
 
@@ -245,6 +276,20 @@ export function featuredForWeek(items: FeaturedPuzzle[], weekKey: string): Featu
   const exact = items.find((item) => item.day === start);
   if (exact) return exact;
   return items.find((item) => item.day >= start && item.day <= end) ?? null;
+}
+
+/** Past admin-featured neighbor spotlights strictly before the active week, newest first. */
+export function pastFeaturedNeighbors(items: FeaturedPuzzle[], activeWeekKey: string): FeaturedPuzzle[] {
+  const activeStart = weekKeyForDate(activeWeekKey);
+  return items
+    .filter(
+      (item) =>
+        !item.sponsorId &&
+        !item.sponsorName &&
+        Boolean(item.photo) &&
+        weekKeyForDate(item.day) < activeStart,
+    )
+    .sort((a, b) => b.day.localeCompare(a.day));
 }
 
 /** Next Sunday on or after `from` (YYYY-MM-DD) that has no puzzle yet. */
