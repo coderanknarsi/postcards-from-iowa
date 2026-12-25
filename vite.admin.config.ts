@@ -54,7 +54,13 @@ function copyCampaignPostcardsPlugin(): Plugin {
  */
 function partnersRouteRewritePlugin(): Plugin {
   const rewrite = (req: { url?: string }, _res: unknown, next: () => void) => {
-    if (req.url === '/partners' || req.url === '/partners/' || req.url?.startsWith('/partners?')) {
+    if (
+      req.url === '/partners/contact' ||
+      req.url === '/partners/contact/' ||
+      req.url?.startsWith('/partners/contact?')
+    ) {
+      req.url = req.url.replace(/^\/partners\/contact\/?/, '/partners-contact.html');
+    } else if (req.url === '/partners' || req.url === '/partners/' || req.url?.startsWith('/partners?')) {
       req.url = req.url.replace(/^\/partners\/?/, '/partners.html');
     } else if (req.url === '/play' || req.url === '/play/' || req.url?.startsWith('/play?')) {
       req.url = req.url.replace(/^\/play\/?/, '/play/index.html');
@@ -95,6 +101,7 @@ export default defineConfig({
       input: {
         main: 'admin/index.html',
         partners: 'admin/partners.html',
+        partnersContact: 'admin/partners-contact.html',
         ops: 'admin/ops.html',
       },
     },

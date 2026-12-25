@@ -5,14 +5,30 @@ import { APP_NAME } from './brand';
  * Title logo: "Postcards" in chunky Fredoka with a cream outline and brown shadow, over a red postage-stamp
  * ribbon reading "from the MIDWEST". scripts/build-brand.mjs draws the same design for the store art.
  */
-export function Logo({ className }: { className?: string }) {
+export function Logo({ className, decorative = false }: { className?: string; decorative?: boolean }) {
   const id = useId().replace(/:/g, '');
   const perforated = `perf-${id}`;
   const gold = `gold-${id}`;
-  const wordId = `word-${id}`;
-  const word = { x: 120, y: 56, textAnchor: 'middle' as const, fontSize: 50, fontWeight: 700, textLength: 216, lengthAdjust: 'spacingAndGlyphs' as const };
+  const outlineFilter = `outline-${id}`;
+  const word = {
+    x: 120,
+    y: 56,
+    textAnchor: 'middle' as const,
+    fontSize: 50,
+    fontWeight: 700,
+    textLength: 216,
+    lengthAdjust: 'spacingAndGlyphs' as const,
+  };
   return (
-    <svg className={className} viewBox="0 0 240 124" role="img" aria-label={APP_NAME} fontFamily="Fredoka, system-ui, sans-serif">
+    <svg
+      className={className}
+      viewBox="0 0 240 124"
+      role={decorative ? undefined : 'img'}
+      aria-label={decorative ? undefined : APP_NAME}
+      aria-hidden={decorative ? 'true' : undefined}
+      focusable="false"
+      fontFamily="Fredoka, system-ui, sans-serif"
+    >
       <defs>
         <linearGradient id={gold} x1="0" x2="0" y1="0" y2="1">
           <stop offset="0" stopColor="#fff3a6" />
@@ -29,13 +45,52 @@ export function Logo({ className }: { className?: string }) {
             </g>
           ))}
         </mask>
-        {/* The word is defined once; the shadow, outline and gold layers below are <use> clones, so screen readers
-            and crawlers only ever see "Postcards" one time (the SVG itself is labelled with the full app name). */}
-        <text id={wordId} aria-hidden="true" {...word}>
-          Postcards
-        </text>
+        {/* Single-text cream outline + brown offset shadow filter so "Postcards" only exists once in DOM & SVG. */}
+        <filter
+          id={outlineFilter}
+          filterUnits="userSpaceOnUse"
+          primitiveUnits="userSpaceOnUse"
+          x="0"
+          y="0"
+          width="240"
+          height="124"
+          colorInterpolationFilters="sRGB"
+        >
+          <feMorphology in="SourceAlpha" operator="dilate" radius="2.4" result="expanded" />
+          <feGaussianBlur in="expanded" stdDeviation="1.5" result="roundedBlur" />
+          <feColorMatrix
+            in="roundedBlur"
+            type="matrix"
+            values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 24 -4.6"
+            result="halo"
+          />
+          <feOffset in="halo" dx="0" dy="5" result="shadowMask" />
+          <feFlood floodColor="#7a3510" result="shadowColor" />
+          <feComposite in="shadowColor" in2="shadowMask" operator="in" result="brownShadow" />
+          <feFlood floodColor="#fffaf0" result="creamColor" />
+          <feComposite in="creamColor" in2="halo" operator="in" result="creamOutline" />
+          <feMerge>
+            <feMergeNode in="brownShadow" />
+            <feMergeNode in="creamOutline" />
+            <feMergeNode in="SourceGraphic" />
+          </feMerge>
+        </filter>
       </defs>
 
+      <g filter={`url(#${outlineFilter})`} aria-hidden="true">
+        <text
+          {...word}
+          aria-hidden="true"
+          fill={`url(#${gold})`}
+          stroke="#b65215"
+          strokeWidth="2.5"
+          strokeLinejoin="round"
+          paintOrder="stroke"
+        >
+          Postcards
+        </text>
+      </g>
+      {' '}
       <g transform="rotate(-3 120 92)" aria-hidden="true">
         <g mask={`url(#${perforated})`}>
           <rect x="28" y="72" width="184" height="40" rx="3" fill="#a72a22" transform="translate(0 4)" />
@@ -46,12 +101,6 @@ export function Logo({ className }: { className?: string }) {
           <tspan fontSize="12.5" fontWeight={600}>from the </tspan>
           <tspan fontSize="19.5" letterSpacing="1.1">MIDWEST</tspan>
         </text>
-      </g>
-
-      <g aria-hidden="true">
-        <use href={`#${wordId}`} aria-hidden="true" fill="#7a3510" stroke="#7a3510" strokeWidth="11" strokeLinejoin="round" transform="translate(0 5)" />
-        <use href={`#${wordId}`} aria-hidden="true" fill="#fffaf0" stroke="#fffaf0" strokeWidth="11" strokeLinejoin="round" />
-        <use href={`#${wordId}`} aria-hidden="true" fill={`url(#${gold})`} stroke="#b65215" strokeWidth="2.5" strokeLinejoin="round" paintOrder="stroke" />
       </g>
     </svg>
   );

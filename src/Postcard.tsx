@@ -799,7 +799,7 @@ export function NeighborPostcardCard({
                     )}
                     <a
                       className="postcard-report-link"
-                      href={`mailto:hello@postcardsfromthemidwest.com?subject=${encodeURIComponent(
+                      href={`mailto:midwestpostcards@gmail.com?subject=${encodeURIComponent(
                         `Report Postcard: ${photo.title} (${photo.county})`,
                       )}&body=${encodeURIComponent(
                         `Postcard ID: ${photo.id}\nCounty: ${photo.county}\nTitle: ${photo.title}\nCredit: ${photo.credit}\n\nReason for report:\n`,

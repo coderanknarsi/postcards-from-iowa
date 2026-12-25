@@ -552,11 +552,7 @@ export class SponsorSessionTracker {
 export function sponsorInquiryHref(): string {
   const configured = (import.meta.env?.VITE_SPONSOR_CONTACT_URL as string | undefined)?.trim();
   if (configured && /^https:\/\//i.test(configured)) return configured;
-  const subject = encodeURIComponent(`Sponsoring ${APP_NAME}`);
-  const body = encodeURIComponent(
-    `Hi ${APP_NAME} team,\n\nOur local business is interested in sponsoring a Monthly Prize, Fuel Stop, or County Postcard!\n\nBusiness name:\nTown / county & state:\nPackage of interest:\n`,
-  );
-  return `mailto:sponsors@postcardsfromthemidwest.com?subject=${subject}&body=${body}`;
+  return 'https://postcardsfromthemidwest.com/partners/contact';
 }
 
 /* ---------- CSV Formatter for Monthly Sponsor Proof-of-Performance Report ---------- */

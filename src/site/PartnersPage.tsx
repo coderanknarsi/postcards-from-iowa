@@ -1,4 +1,4 @@
-import { ArrowLeft, Award, BarChart3, Gift, HeartHandshake, Mail, ShieldCheck, Store } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Award, BarChart3, Gift, HeartHandshake, Mail, ShieldCheck, Store } from 'lucide-react';
 import { CONTACT_EMAIL, SiteFooter, SiteHeader } from './SiteChrome';
 
 const PARTNER_MAILTO = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(
@@ -29,8 +29,8 @@ export function PartnersPage() {
               </p>
 
               <div className="site-hero-ctas">
-                <a href={PARTNER_MAILTO} className="site-btn site-btn-primary">
-                  <Mail size={18} aria-hidden="true" /> Start a Conversation
+                <a href="/partners/contact" className="site-btn site-btn-primary">
+                  <Mail size={18} aria-hidden="true" /> Contact Partnerships
                 </a>
                 <a href="/#how-it-plays" className="site-btn site-btn-secondary">
                   See the Game Experience
@@ -116,10 +116,13 @@ export function PartnersPage() {
                 <p>
                   Tell us about your shop, hometown, and what season fits best. Every note goes directly to our founder.
                 </p>
+                <a href="/partners/contact" className="site-btn site-btn-primary site-btn-sm site-contact-cta-btn">
+                  Open Partner Contact Form <ArrowRight size={16} aria-hidden="true" />
+                </a>
                 <a className="site-contact-link" href={PARTNER_MAILTO}>
                   <HeartHandshake size={18} aria-hidden="true" />
                   <div>
-                    <strong>Email Partnerships</strong>
+                    <strong>Or Email Directly</strong>
                     <span>{CONTACT_EMAIL}</span>
                   </div>
                 </a>

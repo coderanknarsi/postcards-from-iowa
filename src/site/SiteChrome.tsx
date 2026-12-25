@@ -3,8 +3,8 @@ import { Mail, Menu, X } from 'lucide-react';
 import { APP_NAME, PACKAGE_ID } from '../brand';
 import { Logo } from '../Logo';
 
-/** Public contact inbox shown across the website (legal pages keep their own published contact). */
-export const CONTACT_EMAIL = 'hello@postcardsfromthemidwest.com';
+/** Public contact inbox shown across the website. */
+export const CONTACT_EMAIL = 'midwestpostcards@gmail.com';
 
 export const WAITLIST_SECTION_ID = 'early-access';
 export const WAITLIST_INPUT_ID = 'waitlist-email';
@@ -56,8 +56,8 @@ export function SiteHeader({ variant = 'home' }: { variant?: ChromeVariant }) {
   return (
     <header className="site-header">
       <div className="site-container site-header-inner">
-        <a href={variant === 'home' ? '#top' : '/'} className="site-brand-link" aria-label={`${APP_NAME} home`}>
-          <Logo className="site-logo" />
+        <a href={variant === 'home' ? '#top' : '/'} className="site-brand-link" aria-label={APP_NAME}>
+          <Logo className="site-logo" decorative />
         </a>
 
         <nav className="site-desktop-nav" aria-label="Primary navigation">

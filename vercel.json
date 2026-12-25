@@ -51,7 +51,7 @@
       ]
     },
     {
-      "source": "/(index\\.html|play|play/|play/index\\.html|play/.*|partners|partners/|partners\\.html|privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt|robots\\.txt|sitemap\\.xml|site/.*|media/.*)",
+      "source": "/(index\\.html|play|play/|play/index\\.html|play/.*|partners|partners/|partners\\.html|partners/contact|partners/contact/|partners-contact\\.html|privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt|robots\\.txt|sitemap\\.xml|site/.*|media/.*)",
       "headers": [
         { "key": "X-Robots-Tag", "value": "all" }
       ]
@@ -84,7 +84,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!assets/|site/|media/|postcards/|favicon\\.svg|privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt|robots\\.txt|sitemap\\.xml).*)",
+      "source": "/((?!api/|assets/|site/|media/|postcards/|favicon\\.svg|privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt|robots\\.txt|sitemap\\.xml).*)",
       "has": [
         { "type": "host", "value": "postcards-from-iowa-admin.vercel.app" }
       ],
@@ -103,6 +103,14 @@
       "destination": "/ops.html"
     },
     {
+      "source": "/partners/contact",
+      "destination": "/partners-contact.html"
+    },
+    {
+      "source": "/partners/contact/",
+      "destination": "/partners-contact.html"
+    },
+    {
       "source": "/partners",
       "destination": "/partners.html"
     },
@@ -119,7 +127,7 @@
       "destination": "/play/index.html"
     },
     {
-      "source": "/((?!assets/|site/|media/|postcards/|play/|favicon\\.svg|ops\\.html|partners\\.html|privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt|robots\\.txt|sitemap\\.xml).*)",
+      "source": "/((?!api/|assets/|site/|media/|postcards/|play/|favicon\\.svg|ops\\.html|partners\\.html|partners-contact\\.html|privacy\\.html|terms\\.html|delete-data\\.html|app-ads\\.txt|robots\\.txt|sitemap\\.xml).*)",
       "destination": "/index.html"
     }
   ]

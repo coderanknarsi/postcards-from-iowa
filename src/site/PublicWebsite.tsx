@@ -1,11 +1,11 @@
 import { useMemo, useState, type MouseEvent } from 'react';
 import {
   ArrowRight,
-  Award,
   Camera,
   CheckCircle2,
   Compass,
   Droplets,
+  Heart,
   Mail,
   MapPin,
   ShieldCheck,
@@ -241,16 +241,15 @@ export function PublicWebsite() {
             <div className="site-hero-copy">
               <div className="site-eyebrow-pill">
                 <Sparkles size={15} aria-hidden="true" />
-                <span>CHAPTER 1 · IOWA EDITION · 10 COUNTIES · 100 LEVELS</span>
+                <span>CHAPTER 1 · IOWA EDITION · OPENING 10 COUNTIES · ALL 99 OPEN FOR POSTCARDS</span>
               </div>
 
-              <h1>A cozy Midwest raccoon puzzle road trip across real small towns.</h1>
+              <h1>Play Iowa’s small towns. Put your hometown on the map.</h1>
 
               <p className="site-hero-lead">
-                <strong>Postcards from the Midwest</strong> turns real county landmarks, small-town history, and
-                neighbor-submitted photos into colorful, 100% solvable 3D mosaic puzzles. Send color-matched{' '}
-                <strong>Midwest raccoons</strong> trotting out of their picnic basket around the clover track, collect
-                authentic local stories, and climb strictly fair, skill-only community leaderboards.
+                Take a cozy puzzle road trip across Iowa, one county at a time. Solve 100% solvable 3D mosaic puzzles
+                inspired by real landmarks, uncover local history, and explore hometown postcards shared by neighbors
+                across all 99 counties — with standout photos featured as the Weekly Neighbor Puzzle.
               </p>
 
               <div className="site-hero-ctas">
@@ -266,23 +265,26 @@ export function PublicWebsite() {
                 </a>
               </div>
 
-              <ul className="site-trust-list" aria-label="Core fair-play promises">
+              <ul className="site-trust-list" aria-label="Core game highlights">
                 <li>
                   <CheckCircle2 size={18} aria-hidden="true" />
                   <span>
-                    <strong>100% Solvable</strong> — Every puzzle is tested solvable — no impossible luck walls.
+                    <strong>Every puzzle is solvable</strong> — Tested winnable before your first tap, with zero
+                    impossible luck walls.
+                  </span>
+                </li>
+                <li>
+                  <MapPin size={18} aria-hidden="true" />
+                  <span>
+                    <strong>Built with real Iowa neighbors</strong> — Explore hometown photos and flip-side stories
+                    across all 99 counties.
                   </span>
                 </li>
                 <li>
                   <ShieldCheck size={18} aria-hidden="true" />
                   <span>
-                    <strong>Play Right Away</strong> — Start playing in seconds — no account or GPS required.
-                  </span>
-                </li>
-                <li>
-                  <Award size={18} aria-hidden="true" />
-                  <span>
-                    <strong>Never Pay-to-Win</strong> — Real money and ads never buy leaderboard Pop Cans.
+                    <strong>Play right away, never pay-to-win</strong> — Start in seconds with no account or GPS
+                    required; Pop Cans can never be bought.
                   </span>
                 </li>
               </ul>
@@ -299,11 +301,11 @@ export function PublicWebsite() {
           <div className="site-container">
             <div className="site-section-head">
               <span className="site-kicker">WHAT WE ARE TRYING TO DO</span>
-              <h2>Built like a handwritten postcard — not a slot machine.</h2>
+              <h2>More than a puzzle game. A postcard from somewhere real.</h2>
               <p>
-                Too many mobile puzzle games bury players under impossible luck walls and forgettable clip-art. We
-                started <strong>Postcards from the Midwest</strong> to prove a mobile game can feel warm, local,
-                neighborly, and genuinely fair.
+                We believe a mobile game can be more than something you play to pass the time. It can help you discover
+                the places around you, celebrate the small towns you call home, and preserve the everyday Midwest
+                moments worth remembering.
               </p>
             </div>
 
@@ -312,11 +314,10 @@ export function PublicWebsite() {
                 <div className="site-card-icon icon-amber">
                   <Compass size={22} aria-hidden="true" />
                 </div>
-                <h3>Spotlight Real Small-Town Places</h3>
+                <h3>Discover the Places Behind the Postcards</h3>
                 <p>
-                  Every chapter tours real counties, county seats, state parks, river bluffs, historic depots, and
-                  hometown traditions — pairing hand-crafted mosaic art with true local history and credited
-                  photography.
+                  Travel through Iowa one county at a time. Solve puzzles inspired by historic town squares, state
+                  parks, river bluffs, county fairs, and the local landmarks that make each community unique.
                 </p>
               </article>
 
@@ -324,22 +325,26 @@ export function PublicWebsite() {
                 <div className="site-card-icon icon-green">
                   <ShieldCheck size={22} aria-hidden="true" />
                 </div>
-                <h3>Fair Puzzles &amp; Personal Bests</h3>
+                <h3>Puzzles Built Around Skill</h3>
                 <p>
-                  Every puzzle is tested solvable before it ever reaches your phone. A built-in timer lets you chase
-                  your own personal best, with clean runs breaking ties on the leaderboard. Points can never be bought
-                  at any price.
+                  Every board is tested solvable before it ever reaches your phone. Learn the patterns, beat your
+                  personal bests, and climb fair community standings — competitive Pop Cans can never be bought at any
+                  price.
                 </p>
               </article>
 
-              <article className="site-card">
-                <div className="site-card-icon icon-red">
-                  <Camera size={22} aria-hidden="true" />
+              <article className="site-card site-card-featured">
+                <div className="site-card-top">
+                  <div className="site-card-icon icon-red">
+                    <Camera size={22} aria-hidden="true" />
+                  </div>
+                  <span className="site-card-badge">99-County Scrapbook</span>
                 </div>
-                <h3>Give Every County a Voice</h3>
+                <h3>Your Hometown Belongs Here</h3>
                 <p>
-                  Players from all 99 Iowa counties — and soon all 12 Midwest states — can submit photos from their own
-                  hometowns to become credited roadside postcards and featured Weekly Neighbor Puzzles.
+                  Share a photo of your town, favorite local spot, or everyday memory. Approved submissions join our
+                  99-county Neighbors’ Postcards scrapbook, and standout shots become the playable Weekly Neighbor
+                  Puzzle.
                 </p>
               </article>
             </div>
@@ -663,8 +668,8 @@ export function PublicWebsite() {
                     <div className="site-inspector-highlight">
                       <strong>How {selectedCounty} County Appears In-Game</strong>
                       <span>
-                        Approved neighbor photos appear in between-level Roadside Snapshots and featured Weekly Neighbor
-                        Puzzles — credited to your first name &amp; town.
+                        Approved neighbor photos join {selectedCounty} County’s Neighbors’ Postcards gallery on the
+                        99-county map — and standout shots become the featured Weekly Neighbor Puzzle.
                       </span>
                     </div>
                     <p className="site-inspector-tip">
@@ -703,67 +708,84 @@ export function PublicWebsite() {
 
         {/* Neighbor Postcards & Privacy-First Photo Pipeline */}
         <section id="neighbor-postcards" className="site-section">
-          <div className="site-container site-two-col">
-            <div>
-              <span className="site-kicker">NEIGHBORS’ POSTCARDS</span>
-              <h2>Put your hometown landmark in the game — with privacy built in.</h2>
-              <p className="site-body-lg">
-                The soul of the Midwest lives in places guidebooks miss: brick Main Street clocktowers, painted barn
-                quilts, county fairgrounds, river overlooks, and historic depots. Inside the app, any player can send in
-                a photo from their own community.
-              </p>
+          <div className="site-container">
+            <div className="site-two-col">
+              <div>
+                <span className="site-kicker">NEIGHBORS’ POSTCARDS</span>
+                <h2>Your neighbors are putting Iowa on the map.</h2>
+                <p className="site-body-lg">
+                  The scrapbook isn’t just for famous landmarks — it’s for brick Main Street clocktowers, small-town
+                  diners, painted barn quilts, county fairgrounds, high school fields, and quiet gravel-road sunsets.
+                  Every Iowa county is open from day one, so players from quieter counties can be the first to put their
+                  hometown on the map.
+                </p>
 
-              <div className="site-feature-stack">
-                <div className="site-feature-row">
-                  <ShieldCheck size={20} aria-hidden="true" />
-                  <div>
-                    <strong>Location Info Scrubbed Before Upload</strong>
-                    <p>
-                      Before a photo ever leaves your phone, the app resizes it and clears hidden camera location tags
-                      so your exact spot is never sent or stored.
-                    </p>
+                <div className="site-feature-stack">
+                  <div className="site-feature-row">
+                    <Heart size={20} aria-hidden="true" />
+                    <div>
+                      <strong>Tap-to-Flip Postcards &amp; County Galleries</strong>
+                      <p>
+                        Every approved photo lives in its county’s gallery on the 99-county map, complete with the
+                        contributor’s optional 1-line hometown story, postmark, and ♥ Send Thanks counter.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="site-feature-row">
+                    <Camera size={20} aria-hidden="true" />
+                    <div>
+                      <strong>Weekly Neighbor Puzzles &amp; Permanent Archive</strong>
+                      <p>
+                        Each week, one standout neighbor submission becomes the featured playable puzzle for the whole
+                        community, then stays preserved in our Past Weekly Spotlights archive.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="site-feature-row">
+                    <ShieldCheck size={20} aria-hidden="true" />
+                    <div>
+                      <strong>Privacy Scrubbed &amp; Ready to Share</strong>
+                      <p>
+                        Your photo’s GPS coordinates and hidden location metadata are stripped on your phone before
+                        upload, you keep full ownership and control, and every approved photo generates a clean digital
+                        postcard you can share with friends and family.
+                      </p>
+                    </div>
                   </div>
                 </div>
+              </div>
 
-                <div className="site-feature-row">
-                  <Camera size={20} aria-hidden="true" />
-                  <div>
-                    <strong>Roadside Snapshots &amp; Weekly Neighbor Puzzles</strong>
-                    <p>
-                      Approved submissions are celebrated as credited Roadside Postcards between levels (prioritizing
-                      the county you’re currently touring) and adapted into featured Weekly Neighbor Puzzles.
-                    </p>
+              <div className="site-polaroid-stack" aria-hidden="true">
+                <div className="site-polaroid card-tilt-left">
+                  <img src="/site/postcards/american-gothic.jpg" alt="" />
+                  <div className="site-polaroid-meta">
+                    <strong>Greetings from Eldon</strong>
+                    <span>Wapello County · Neighbor Postcard</span>
                   </div>
                 </div>
-
-                <div className="site-feature-row">
-                  <Mail size={20} aria-hidden="true" />
-                  <div>
-                    <strong>You Keep Ownership &amp; Full Control</strong>
-                    <p>
-                      Every postcard displays your chosen credit name and hometown (like <em>“Sam · Des Moines”</em>),
-                      and you can request removal of a photo anytime with a single email.
-                    </p>
+                <div className="site-polaroid card-tilt-right">
+                  <img src="/site/postcards/lake-okoboji.jpg" alt="" />
+                  <div className="site-polaroid-meta">
+                    <strong>Summer on West Okoboji</strong>
+                    <span>Dickinson County · Weekly Neighbor Puzzle</span>
                   </div>
                 </div>
               </div>
             </div>
 
-            <div className="site-polaroid-stack" aria-hidden="true">
-              <div className="site-polaroid card-tilt-left">
-                <img src="/site/postcards/american-gothic.jpg" alt="" />
-                <div className="site-polaroid-meta">
-                  <strong>Greetings from Eldon</strong>
-                  <span>Wapello County · Neighbor Postcard</span>
-                </div>
-              </div>
-              <div className="site-polaroid card-tilt-right">
-                <img src="/site/postcards/lake-okoboji.jpg" alt="" />
-                <div className="site-polaroid-meta">
-                  <strong>Summer on West Okoboji</strong>
-                  <span>Dickinson County · Roadside Snapshot</span>
-                </div>
-              </div>
+            <div className="site-community-cta">
+              <p>
+                <strong>Have a hometown photo of your own?</strong> Join Early Access to help represent your county.
+              </p>
+              <a
+                href={`#${WAITLIST_SECTION_ID}`}
+                className="site-btn site-btn-primary site-btn-sm"
+                onClick={onHeroWaitlistClick}
+              >
+                Join Early Access <ArrowRight size={16} aria-hidden="true" />
+              </a>
             </div>
           </div>
         </section>

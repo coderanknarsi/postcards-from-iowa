@@ -97,8 +97,19 @@ function loadTsModule(entry, envOverrides = {}) {
   assert.match(partnersHtml, /https:\/\/postcardsfromthemidwest\.com\/partners/, 'Public partners.html must declare canonical /partners URL');
   assert.doesNotMatch(partnersHtml, /noindex/i, 'Public partners.html must be indexable on postcardsfromthemidwest.com');
 
-  // Trace module graph of public index.html and partners.html to ensure zero private admin leakage and zero legacy mascot references
-  const scriptMatches = [siteHtml, partnersHtml].map((html, idx) => {
+  const partnersContactHtmlPath = path.join(ROOT, 'dist-admin', 'partners-contact.html');
+  assert.ok(fs.existsSync(partnersContactHtmlPath), 'dist-admin/partners-contact.html must exist (run npm run build:admin first)');
+  const partnersContactHtml = fs.readFileSync(partnersContactHtmlPath, 'utf8');
+  assert.match(partnersContactHtml, /id="partners-contact-root"/, 'Public partners-contact.html must mount #partners-contact-root');
+  assert.match(
+    partnersContactHtml,
+    /https:\/\/postcardsfromthemidwest\.com\/partners\/contact/,
+    'Public partners-contact.html must declare canonical /partners/contact URL',
+  );
+  assert.doesNotMatch(partnersContactHtml, /noindex/i, 'Public partners-contact.html must be indexable on postcardsfromthemidwest.com');
+
+  // Trace module graph of public index.html, partners.html, and partners-contact.html to ensure zero private admin leakage and zero legacy mascot references
+  const scriptMatches = [siteHtml, partnersHtml, partnersContactHtml].map((html, idx) => {
     const m = html.match(/src="\/assets\/([^"]+\.js)"/);
     assert.ok(m, `Public HTML entry #${idx + 1} must reference a built /assets/*.js entry bundle`);
     return m[1];
