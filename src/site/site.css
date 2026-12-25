@@ -1806,6 +1806,429 @@ body.site-body {
   width: 100%;
 }
 
+/* Partners Page: Illustrative In-Game Placement Mockups */
+.site-mockups-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px;
+  align-items: stretch;
+}
+
+.site-mockup-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.site-mockup-meta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 0 4px;
+}
+
+.site-mockup-label {
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: #462309;
+}
+
+.site-example-pill {
+  display: inline-flex;
+  align-items: center;
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #7c4a1d;
+  background: #f5e6c8;
+  border: 1.5px solid #d4af7a;
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+
+/* Mockup 1: Sponsored Weekly Neighbor Puzzle Postcard */
+.site-mockup-postcard-border {
+  flex: 1;
+  padding: 8px;
+  border-radius: 26px;
+  background: repeating-linear-gradient(
+    -45deg,
+    #d94136 0px,
+    #d94136 14px,
+    #fffaf0 14px,
+    #fffaf0 24px,
+    #246aa5 24px,
+    #246aa5 38px,
+    #fffaf0 38px,
+    #fffaf0 48px
+  );
+  box-shadow: 0 18px 36px rgba(78, 38, 8, 0.16), 0 4px 0 #c79a63;
+  display: flex;
+}
+
+.site-mockup-postcard-inner {
+  flex: 1;
+  background: #fffdf8;
+  border: 2px solid #d8b584;
+  border-radius: 19px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.site-mockup-postcard-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.site-mockup-photo-frame {
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 2px solid #d9b683;
+  background: #e5d2b0;
+  aspect-ratio: 16 / 9;
+}
+
+.site-mockup-photo-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.site-mockup-county-chip {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(58, 34, 16, 0.86);
+  color: #fffaf0;
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  backdrop-filter: blur(4px);
+}
+
+.site-mockup-postcard-caption h3 {
+  font-size: 1.15rem;
+  margin-bottom: 2px;
+}
+
+.site-mockup-postcard-caption p {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--site-ink-soft);
+}
+
+.site-mockup-sponsor-lockup {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: linear-gradient(135deg, #fff6e2 0%, #f9e8c5 100%);
+  border: 1.5px dashed #b98242;
+  border-radius: 14px;
+  padding: 11px 14px;
+}
+
+.site-mockup-sponsor-mark {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: #462309;
+  color: #fde68a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 3px 0 rgba(70, 35, 9, 0.25);
+}
+
+.site-mockup-sponsor-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.site-mockup-sponsor-text strong {
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-size: 0.92rem;
+  color: #462309;
+  line-height: 1.25;
+}
+
+.site-mockup-sponsor-text span {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #7c4a1d;
+}
+
+/* Mockup 2: Neighbor Perk Roadside Stop Card */
+.site-mockup-perk-card {
+  flex: 1;
+  background: #fffdf8;
+  border: 3px solid var(--site-border-strong);
+  border-radius: 26px;
+  overflow: hidden;
+  box-shadow: 0 18px 36px rgba(78, 38, 8, 0.15), 0 4px 0 #c79a63;
+  display: flex;
+  flex-direction: column;
+}
+
+.site-mockup-perk-awning {
+  height: 14px;
+  background: repeating-linear-gradient(
+    90deg,
+    #d94136 0px,
+    #d94136 22px,
+    #fffaf0 22px,
+    #fffaf0 44px
+  );
+  border-bottom: 2px solid #c99b64;
+}
+
+.site-mockup-perk-scene {
+  position: relative;
+  border-bottom: 2px solid #dfbe90;
+  background: #f5cf93;
+  overflow: hidden;
+}
+
+.site-mockup-perk-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 480 / 156;
+}
+
+.site-mockup-perk-header {
+  padding: 16px 20px 12px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: linear-gradient(180deg, #fff5df 0%, #fffdf8 100%);
+}
+
+.site-mockup-shop-emblem {
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+  background: linear-gradient(160deg, #6b3817 0%, #42200a 100%);
+  color: #fde68a;
+  border: 2px solid #9d5e2d;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 5px 12px rgba(70, 35, 9, 0.22);
+}
+
+.site-mockup-shop-meta {
+  min-width: 0;
+}
+
+.site-mockup-stop-kicker {
+  display: inline-block;
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #9a5216;
+  margin-bottom: 2px;
+}
+
+.site-mockup-shop-meta h3 {
+  font-size: 1.2rem;
+  margin-bottom: 3px;
+}
+
+.site-mockup-shop-meta p {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  font-size: 0.84rem;
+  color: var(--site-ink-soft);
+}
+
+.site-mockup-shop-meta p svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.site-mockup-offer-ticket {
+  margin: 4px 20px 18px;
+  padding: 18px 18px 16px;
+  background: linear-gradient(135deg, #fff7e2 0%, #faebd0 100%);
+  border: 2px dashed #c78f48;
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.site-mockup-offer-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: #fef3c7;
+  border: 2px solid #d97706;
+  color: #78350f;
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-size: 0.98rem;
+  font-weight: 700;
+  padding: 6px 14px;
+  border-radius: 999px;
+}
+
+.site-mockup-offer-note {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.48;
+  color: var(--site-ink-soft);
+}
+
+.site-mockup-redeem-btn {
+  margin-top: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #5a2a08;
+  background: #fffaf0;
+  border: 2px solid #cfa36b;
+  border-radius: 999px;
+  padding: 8px 18px;
+  box-shadow: 0 3px 0 #d5ae7c;
+  cursor: default;
+  opacity: 0.92;
+}
+
+.site-mockup-perk-footer {
+  margin-top: auto;
+  padding: 12px 20px;
+  background: #f6ead4;
+  border-top: 1.5px solid var(--site-border);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #5d3d20;
+}
+
+.site-mockup-perk-footer svg {
+  color: var(--site-green);
+  flex-shrink: 0;
+}
+
+/* Partners Page: Two Simple Ways to Partner */
+.site-partner-tiers-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+.site-tier-card {
+  background: var(--site-card);
+  border: 2.5px solid var(--site-border);
+  border-radius: 24px;
+  padding: 28px 26px;
+  box-shadow: var(--site-shadow);
+  display: flex;
+  flex-direction: column;
+}
+
+.site-tier-card.is-sponsor {
+  background: linear-gradient(165deg, #fffdf7 0%, #fff2dc 100%);
+  border-color: #d96b52;
+  box-shadow: 0 16px 36px rgba(166, 41, 32, 0.13), 0 4px 0 #e3a778;
+}
+
+.site-tier-card h3 {
+  font-size: 1.45rem;
+  margin-bottom: 4px;
+}
+
+.site-tier-tagline {
+  margin: 0 0 18px;
+  font-size: 0.98rem;
+  font-style: italic;
+  color: #7c4a1d;
+  font-weight: 600;
+}
+
+.site-tier-badge-warm {
+  display: inline-flex;
+  align-items: center;
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #78350f;
+  background: #fef3c7;
+  border: 1.5px solid #f59e0b;
+  padding: 4px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.site-tier-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 11px;
+}
+
+.site-tier-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 0.95rem;
+  color: var(--site-ink-soft);
+}
+
+.site-tier-list svg {
+  color: var(--site-green);
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.site-tier-footnote {
+  max-width: 720px;
+  margin: 26px auto 0;
+  text-align: center;
+  font-size: 0.97rem;
+  font-weight: 600;
+  color: #5c3718;
+  background: rgba(255, 250, 240, 0.78);
+  border: 1.5px dashed var(--site-border-strong);
+  border-radius: 999px;
+  padding: 11px 22px;
+}
+
 /* Dedicated /partners/contact Page */
 .site-contact-page-grid {
   display: grid;
@@ -2231,6 +2654,8 @@ body.site-body {
   }
 
   .site-pillars-grid,
+  .site-mockups-grid,
+  .site-partner-tiers-grid,
   .site-impact-grid,
   .site-impact-grid-two {
     grid-template-columns: 1fr;
@@ -2385,6 +2810,25 @@ body.site-body {
   .site-partners-hero-card,
   .site-contact-form-card {
     padding: 22px 18px;
+  }
+
+  .site-mockup-perk-header {
+    padding: 16px 16px 12px;
+  }
+
+  .site-mockup-offer-ticket {
+    margin: 4px 16px 16px;
+    padding: 14px;
+  }
+
+  .site-tier-card {
+    padding: 22px 18px;
+  }
+
+  .site-tier-footnote {
+    border-radius: 16px;
+    padding: 12px 16px;
+    font-size: 0.9rem;
   }
 
   .site-form-row-two {
