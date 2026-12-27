@@ -4,6 +4,7 @@ import { CHAPTERS, LEVELS, parSeconds, type Chapter, type Level } from './game';
 import { BOOSTERS, type BoosterId } from './boosters';
 import { DEFAULT_STATE_CODE, LEGACY_STORAGE_PREFIX, MIDWEST_STATES, STORAGE_PREFIX } from './brand';
 import type { ReplayProof } from './replayProof';
+import { ACTIVE_RUN_STORAGE_KEY, clearActiveRunCheckpoint } from './runPersistence';
 import {
   applyDailyCap,
   campaignClearPopCans,
@@ -86,7 +87,14 @@ export async function hydrateNativeProgress(): Promise<void> {
 
 export interface Settings {
   sound: boolean;
+  particles: boolean;
   vibration: boolean;
+  /** Optional persisted 1x/2x speed toggle (omitted by default until set; clamps to 1 when speedBoostMs <= 0). */
+  speed?: 1 | 2;
+}
+
+export function effectiveSpeedSetting(progress: Pick<Progress, 'settings' | 'speedBoostMs'>): 1 | 2 {
+  return progress.settings.speed === 2 && progress.speedBoostMs > 0 ? 2 : 1;
 }
 
 export interface PeriodTally {
@@ -118,6 +126,8 @@ export interface PendingXpEvent {
   /** Board tile count used for server-side physical floor validation on Daily Puzzle clears. */
   tileCount?: number;
   streak?: number;
+  timingVersion?: 1 | 2;
+  boardVersion?: 1 | 2;
   proof?: ReplayProof | null;
 }
 
@@ -410,7 +420,7 @@ export function defaultProgress(now = Date.now()): Progress {
     unlockedLevel: 1,
     coins: STARTING_COINS,
     cleared: [],
-    settings: { sound: true, vibration: true },
+    settings: { sound: true, particles: true, vibration: true },
     speedBoostMs: FREE_SPEED_MS,
     seenFeatures: [SPEED_TIMER_MIGRATION_TAG],
     boosters: emptyBoosters(),
@@ -802,6 +812,89 @@ function firstUnclearedId(cleared: number[]): number {
   return LEVELS.find((level) => !cleared.includes(level.id))?.id ?? LEVELS[LEVELS.length - 1].id;
 }
 
+/**
+ * Safely reconciles inconsistent local progress caused by an interrupted victory commit.
+ * If `stars`, `bestTimes`, `bestScores`, or `claimedMilestones` (`first:<key>`, `star3:<key>`)
+ * are ahead of `cleared` or `unlockedLevel`, restores `cleared`, `stars`, `neighborPostcards`,
+ * and `unlockedLevel` without double-awarding `claimedMilestones` or deleting player data.
+ */
+export function reconcileProgress(progress: Progress): Progress {
+  const clearedSet = new Set<number>(progress.cleared.filter((id) => keyById.has(id)));
+  const nextStars: Record<string, 2 | 3> = { ...progress.stars };
+  let starsChanged = false;
+
+  const ensureCampaignKey = (key: string, forceThreeStars = false) => {
+    const id = idByKey.get(key);
+    if (id === undefined) return;
+    clearedSet.add(id);
+    if (forceThreeStars) {
+      if (nextStars[key] !== 3) {
+        nextStars[key] = 3;
+        starsChanged = true;
+      }
+    } else if (!nextStars[key]) {
+      nextStars[key] = 3;
+      starsChanged = true;
+    }
+  };
+
+  for (const id of clearedSet) {
+    const key = keyById.get(id);
+    if (key && !nextStars[key]) {
+      nextStars[key] = 3;
+      starsChanged = true;
+    }
+  }
+  for (const key of Object.keys(progress.stars)) {
+    ensureCampaignKey(key);
+  }
+  for (const key of Object.keys(progress.bestTimes)) {
+    if (Number.isFinite(progress.bestTimes[key]) && progress.bestTimes[key] > 0) {
+      ensureCampaignKey(key);
+    }
+  }
+  for (const key of Object.keys(progress.bestScores)) {
+    if (Number.isFinite(progress.bestScores[key]) && progress.bestScores[key] > 0) {
+      ensureCampaignKey(key);
+    }
+  }
+
+  const neighborSet = new Set<string>(progress.neighborPostcards);
+  let neighborsChanged = false;
+  for (const milestone of progress.claimedMilestones) {
+    if (milestone.startsWith('first:')) {
+      ensureCampaignKey(milestone.slice(6));
+    } else if (milestone.startsWith('star3:')) {
+      ensureCampaignKey(milestone.slice(6), true);
+    } else if (milestone.startsWith('neighbor:')) {
+      const day = milestone.slice(9);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(day) && !neighborSet.has(day)) {
+        neighborSet.add(day);
+        neighborsChanged = true;
+      }
+    }
+  }
+
+  const nextCleared = [...clearedSet].sort((a, b) => a - b);
+  const clearedChanged =
+    nextCleared.length !== progress.cleared.length ||
+    nextCleared.some((id, idx) => id !== progress.cleared[idx]);
+  const nextUnlocked = Math.max(progress.unlockedLevel, firstUnclearedId(nextCleared));
+  const unlockedChanged = nextUnlocked !== progress.unlockedLevel;
+
+  if (!clearedChanged && !starsChanged && !neighborsChanged && !unlockedChanged) {
+    return progress;
+  }
+
+  return {
+    ...progress,
+    cleared: clearedChanged ? nextCleared : progress.cleared,
+    stars: starsChanged ? nextStars : progress.stars,
+    neighborPostcards: neighborsChanged ? [...neighborSet].sort() : progress.neighborPostcards,
+    unlockedLevel: nextUnlocked,
+  };
+}
+
 export function loadProgress(now = Date.now()): Progress {
   const base = defaultProgress(now);
   let saved = read(STORAGE_KEY);
@@ -825,11 +918,38 @@ export function loadProgress(now = Date.now()): Progress {
         .map((key) => (typeof key === 'string' ? idByKey.get(key) : undefined))
         .filter((id): id is number => id !== undefined)
     : [];
+  const bestTimes = sanitizeNumberMap(saved.bestTimes);
+  const bestScores = sanitizeNumberMap(saved.bestScores);
+  const rawClaimedMilestones = Array.isArray(saved.claimedMilestones)
+    ? (saved.claimedMilestones as unknown[]).filter((item): item is string => typeof item === 'string')
+    : null;
   const stars = sanitizeStarsMap(saved.stars, clearedFromKeys);
   const clearedSet = new Set<number>(clearedFromKeys);
-  for (const key of Object.keys(stars)) {
+  const reconcileCampaignKey = (key: string, forceThreeStars = false) => {
     const id = idByKey.get(key);
-    if (id !== undefined) clearedSet.add(id);
+    if (id === undefined) return;
+    clearedSet.add(id);
+    if (forceThreeStars || !stars[key]) {
+      stars[key] = 3;
+    }
+  };
+  for (const key of Object.keys(stars)) {
+    reconcileCampaignKey(key);
+  }
+  for (const key of Object.keys(bestTimes)) {
+    reconcileCampaignKey(key);
+  }
+  for (const key of Object.keys(bestScores)) {
+    reconcileCampaignKey(key);
+  }
+  if (rawClaimedMilestones) {
+    for (const milestone of rawClaimedMilestones) {
+      if (milestone.startsWith('first:')) {
+        reconcileCampaignKey(milestone.slice(6));
+      } else if (milestone.startsWith('star3:')) {
+        reconcileCampaignKey(milestone.slice(6), true);
+      }
+    }
   }
   const cleared = [...clearedSet].sort((a, b) => a - b);
   const settings = (saved.settings ?? {}) as Partial<Settings>;
@@ -852,6 +972,13 @@ export function loadProgress(now = Date.now()): Progress {
   const speedBoostMs =
     !hasSpeedMigration && rawSpeedBoostMs === LEGACY_FREE_SPEED_MS ? FREE_SPEED_MS : rawSpeedBoostMs;
 
+  const savedSpeed =
+    settings.speed === 2 && speedBoostMs > 0
+      ? 2
+      : settings.speed === 1 || settings.speed === 2
+        ? 1
+        : undefined;
+
   // Refills that happened while the app was closed are applied by settleDiesel below.
   const loaded: Progress = {
     unlockedLevel: firstUnclearedId(cleared),
@@ -859,7 +986,9 @@ export function loadProgress(now = Date.now()): Progress {
     cleared,
     settings: {
       sound: settings.sound ?? base.settings.sound,
+      particles: settings.particles ?? base.settings.particles,
       vibration: settings.vibration ?? base.settings.vibration,
+      ...(savedSpeed !== undefined ? { speed: savedSpeed } : {}),
     },
     speedBoostMs,
     seenFeatures,
@@ -870,9 +999,9 @@ export function loadProgress(now = Date.now()): Progress {
       }),
     ) as BoosterCounts,
     stars,
-    bestTimes: sanitizeNumberMap(saved.bestTimes),
+    bestTimes,
     bestCleanDailyMs: sanitizeCleanDailyMsMap(saved.bestCleanDailyMs),
-    bestScores: sanitizeNumberMap(saved.bestScores),
+    bestScores,
     dailyStreak: Number.isInteger(saved.dailyStreak) ? Math.max(0, saved.dailyStreak as number) : 0,
     lastDailyDate: typeof saved.lastDailyDate === 'string' ? saved.lastDailyDate : null,
     lastPhotoSubmitDate: typeof saved.lastPhotoSubmitDate === 'string' ? saved.lastPhotoSubmitDate : null,
@@ -946,9 +1075,7 @@ export function loadProgress(now = Date.now()): Progress {
     xpWeek: sanitizePeriodTally(saved.xpWeek, chicagoWeekKey(now)),
     xpMonth: sanitizePeriodTally(saved.xpMonth, chicagoMonthKey(now)),
     xpYear: sanitizePeriodTally(saved.xpYear, chicagoYearKey(now)),
-    claimedMilestones: Array.isArray(saved.claimedMilestones)
-      ? (saved.claimedMilestones as unknown[]).filter((item): item is string => typeof item === 'string')
-      : backfill?.milestones ?? [],
+    claimedMilestones: rawClaimedMilestones ?? backfill?.milestones ?? [],
     pendingXpQueue: Array.isArray(saved.pendingXpQueue)
       ? (saved.pendingXpQueue as PendingXpEvent[]).filter((event) => event?.kind !== 'ad_reward').slice(-250)
       : [],
@@ -959,7 +1086,7 @@ export function loadProgress(now = Date.now()): Progress {
         : null,
     showdown: sanitizeShowdownState(saved.showdown, now),
   };
-  return settleXpPeriods(settleDiesel(loaded, now), now);
+  return settleXpPeriods(settleDiesel(reconcileProgress(loaded), now), now);
 }
 
 export function saveProgress(progress: Progress): void {
@@ -1028,8 +1155,10 @@ export function clearProgress(): void {
   } catch {
     // Ignore.
   }
+  clearActiveRunCheckpoint();
   if (isNativeApp()) {
     void Preferences.remove({ key: STORAGE_KEY }).catch(() => undefined);
+    void Preferences.remove({ key: ACTIVE_RUN_STORAGE_KEY }).catch(() => undefined);
     LEGACY_KEYS.forEach((key) => {
       void Preferences.remove({ key }).catch(() => undefined);
     });
@@ -1118,6 +1247,8 @@ interface InternalXpEventSpec {
   clearMs?: number;
   tileCount?: number;
   streak?: number;
+  timingVersion?: 1 | 2;
+  boardVersion?: 1 | 2;
   proof?: ReplayProof | null;
 }
 
@@ -1187,6 +1318,8 @@ function applyXpBatch(
         clearMs: spec.clearMs,
         tileCount: spec.tileCount,
         streak: spec.streak,
+        timingVersion: spec.timingVersion ?? spec.proof?.timingVersion,
+        boardVersion: spec.boardVersion ?? spec.proof?.boardVersion,
         proof: spec.proof ?? null,
       });
     }
@@ -1356,6 +1489,8 @@ export function recordWin(
         stars: earnedStars,
         usedBooster,
         clearSeconds,
+        timingVersion: opts.proof?.timingVersion,
+        boardVersion: opts.proof?.boardVersion,
         proof: opts.proof,
       });
     }
@@ -1369,6 +1504,8 @@ export function recordWin(
         stars: earnedStars,
         usedBooster,
         clearSeconds,
+        timingVersion: opts.proof?.timingVersion,
+        boardVersion: opts.proof?.boardVersion,
         proof: opts.proof,
       });
     }
@@ -1384,6 +1521,8 @@ export function recordWin(
         stars: 3,
         usedBooster: false,
         clearSeconds,
+        timingVersion: opts.proof?.timingVersion,
+        boardVersion: opts.proof?.boardVersion,
         proof: opts.proof,
       });
     }
@@ -1656,6 +1795,8 @@ export function recordDailyWin(
           clearMs: validCleanMs ?? undefined,
           tileCount: opts.tileCount,
           streak: nextStreak,
+          timingVersion: opts.proof?.timingVersion,
+          boardVersion: opts.proof?.boardVersion,
           proof: opts.proof,
         },
       ],

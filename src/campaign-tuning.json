@@ -63,7 +63,7 @@
     "traps": 31,
     "minBlock": 14,
     "maxBlock": 37,
-    "variant": 0
+    "variant": 1
   },
   "allamakee-7": {
     "seed": 44282,
@@ -74,7 +74,7 @@
     "traps": 21,
     "minBlock": 8,
     "maxBlock": 68,
-    "variant": 0
+    "variant": 1
   },
   "allamakee-8": {
     "seed": 77690,
@@ -96,7 +96,7 @@
     "traps": 49,
     "minBlock": 17,
     "maxBlock": 53,
-    "variant": 0
+    "variant": 4
   },
   "allamakee-10": {
     "seed": 27245,
@@ -151,7 +151,7 @@
     "traps": 28,
     "minBlock": 11,
     "maxBlock": 45,
-    "variant": 1
+    "variant": 0
   },
   "boone-5": {
     "seed": 40292,
@@ -250,7 +250,7 @@
     "traps": 28,
     "minBlock": 8,
     "maxBlock": 30,
-    "variant": 0
+    "variant": 2
   },
   "dickinson-4": {
     "seed": 49561,
@@ -316,7 +316,7 @@
     "traps": 23,
     "minBlock": 12,
     "maxBlock": 37,
-    "variant": 1
+    "variant": 0
   },
   "dickinson-10": {
     "seed": 19665,
@@ -393,7 +393,7 @@
     "traps": 16,
     "minBlock": 16,
     "maxBlock": 30,
-    "variant": 0
+    "variant": 1
   },
   "dubuque-7": {
     "seed": 83005,
@@ -954,7 +954,7 @@
     "traps": 36,
     "minBlock": 19,
     "maxBlock": 40,
-    "variant": 0
+    "variant": 1
   },
   "wapello-8": {
     "seed": 11033,
@@ -1064,7 +1064,7 @@
     "traps": 23,
     "minBlock": 14,
     "maxBlock": 84,
-    "variant": 0
+    "variant": 1
   },
   "warren-8": {
     "seed": 37095,

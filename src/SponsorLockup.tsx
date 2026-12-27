@@ -3,15 +3,21 @@
  *
  * Every sponsor surface in the app renders through `SponsorLockup` so:
  * - Disclosures ("Sponsored", "Presented by", "Postage paid by") are consistent and unmistakable.
- * - Impressions count at most once per session per placement after >=50% visibility for >=1,000 ms.
+ * - Impressions count at most once per session per placement ONLY after >=50% viewport visibility
+ *   for >=1,000 ms while the tab is visible, the element is actually visible, the flight is active,
+ *   and no modal/overlay occludes the surface (never on rerenders, hidden states, or navigation dupes).
  * - Outbound taps use `https://` + UTM tags and sit safely away from gameplay / primary navigation CTAs.
- * - When no sponsor flight is live, nothing renders (never an empty "Your ad here" box).
+ * - When no active sponsor flight matches, nothing renders (never an empty "Your ad here" box).
  */
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Clock, ExternalLink, Gift, ShieldCheck, Sparkles, Stamp, Ticket } from 'lucide-react';
 import { ENABLE_SPONSORS } from './brand';
 import {
   buildSponsorLink,
+  IMPRESSION_MIN_DWELL_MS,
+  IMPRESSION_MIN_VISIBLE_RATIO,
+  isFlightActiveAt,
+  isSponsorAllowedOnSurface,
   sponsorService,
   sponsorTracker,
   subscribeSponsorBundle,
@@ -20,26 +26,21 @@ import {
   type SponsorSurface,
 } from './sponsors';
 
-const EMPTY_SPONSOR_BUNDLE: LiveSponsorBundle = {
-  day: '',
-  sponsorships: [],
-  roster: [],
-  offers: [],
-};
-
 export function useLiveSponsors(): LiveSponsorBundle {
-  const [bundle, setBundle] = useState<LiveSponsorBundle>(() =>
-    ENABLE_SPONSORS ? sponsorService().getCachedBundle() : EMPTY_SPONSOR_BUNDLE,
-  );
+  // Fetch live bundle (including Neighbor Perks offers when Supabase is configured, or empty when
+  // unconfigured without sandbox). Promotional SponsorLockup banners and telemetry stay gated by ENABLE_SPONSORS.
+  const [bundle, setBundle] = useState<LiveSponsorBundle>(() => sponsorService().getCachedBundle());
 
   useEffect(() => {
-    if (!ENABLE_SPONSORS) return undefined;
     let alive = true;
     const load = (force = false) => {
       void sponsorService()
         .getLiveBundle(force)
         .then((next) => {
           if (alive) setBundle(next);
+        })
+        .catch(() => {
+          // Always fail open: sponsor/perk fetch failures never affect gameplay or postcards.
         });
     };
     load(false);
@@ -50,26 +51,104 @@ export function useLiveSponsors(): LiveSponsorBundle {
     };
   }, []);
 
-  return ENABLE_SPONSORS ? bundle : EMPTY_SPONSOR_BUNDLE;
+  return bundle;
+}
+
+/**
+ * Checks real rendered visibility in the current viewport:
+ * connected in DOM, tab visible, not hidden/aria-hidden/inert, computed style visible with opacity > 0,
+ * and at least 50% of its bounding box inside the viewport.
+ */
+export function isElementActuallyVisible(node: HTMLElement | null): { visible: boolean; ratio: number } {
+  if (!node || !node.isConnected) return { visible: false, ratio: 0 };
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    return { visible: false, ratio: 0 };
+  }
+  if (typeof node.closest === 'function' && node.closest('[hidden], [aria-hidden="true"], [inert]')) {
+    return { visible: false, ratio: 0 };
+  }
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    const style = window.getComputedStyle(node);
+    if (
+      style.display === 'none' ||
+      style.visibility === 'hidden' ||
+      style.visibility === 'collapse' ||
+      Number.parseFloat(style.opacity || '1') <= 0
+    ) {
+      return { visible: false, ratio: 0 };
+    }
+  }
+  if (typeof node.getBoundingClientRect === 'function' && typeof window !== 'undefined') {
+    const rect = node.getBoundingClientRect();
+    const totalArea = rect.width * rect.height;
+    if (totalArea <= 0) return { visible: false, ratio: 0 };
+    const vw = window.innerWidth || document.documentElement?.clientWidth || 0;
+    const vh = window.innerHeight || document.documentElement?.clientHeight || 0;
+    if (vw <= 0 || vh <= 0) return { visible: false, ratio: 0 };
+    const visW = Math.max(0, Math.min(rect.right, vw) - Math.max(rect.left, 0));
+    const visH = Math.max(0, Math.min(rect.bottom, vh) - Math.max(rect.top, 0));
+    const ratio = (visW * visH) / totalArea;
+    return { visible: ratio >= IMPRESSION_MIN_VISIBLE_RATIO, ratio };
+  }
+  return { visible: true, ratio: 1 };
 }
 
 export function useSponsorImpression(
   sponsorshipId: string | undefined | null,
   surface: SponsorSurface,
   disabled = false,
+  flight?: SponsorshipFlight | null,
+  occluded = false,
 ): (node: HTMLElement | null) => void {
   const [node, setNode] = useState<HTMLElement | null>(null);
   const timerRef = useRef<number | null>(null);
+  const visibleSinceRef = useRef<number | null>(null);
+  const flightRef = useRef<SponsorshipFlight | null | undefined>(flight);
+  flightRef.current = flight;
 
   useEffect(() => {
-    if (disabled || !ENABLE_SPONSORS || !node || !sponsorshipId) return undefined;
-    if (sponsorTracker.hasImpressed(sponsorshipId, surface)) return undefined;
-
     const clearTimer = () => {
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
         timerRef.current = null;
       }
+      visibleSinceRef.current = null;
+    };
+
+    if (disabled || occluded || !ENABLE_SPONSORS || !node || !sponsorshipId) {
+      clearTimer();
+      return undefined;
+    }
+    if (!isSponsorAllowedOnSurface(surface)) return undefined;
+    if (flightRef.current && !isFlightActiveAt(flightRef.current)) return undefined;
+    if (sponsorTracker.hasImpressed(sponsorshipId, surface)) return undefined;
+
+    const tryRecord = (observedRatio: number) => {
+      const check = isElementActuallyVisible(node);
+      const effectiveRatio = Math.min(observedRatio, check.ratio);
+      const dwellMs = visibleSinceRef.current !== null ? Date.now() - visibleSinceRef.current : 0;
+      sponsorTracker.recordQualifiedImpression({
+        sponsorshipId,
+        surface,
+        flight: flightRef.current ?? undefined,
+        previewMode: false,
+        occluded,
+        documentVisible: typeof document === 'undefined' || document.visibilityState === 'visible',
+        elementVisible: check.visible,
+        intersectionRatio: effectiveRatio,
+        dwellMs: Math.max(dwellMs, IMPRESSION_MIN_DWELL_MS),
+      });
+    };
+
+    const startDwellTimer = (observedRatio: number) => {
+      if (timerRef.current !== null || sponsorTracker.hasImpressed(sponsorshipId, surface)) return;
+      const check = isElementActuallyVisible(node);
+      if (!check.visible) return;
+      visibleSinceRef.current = Date.now();
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        tryRecord(observedRatio);
+      }, IMPRESSION_MIN_DWELL_MS);
     };
 
     const onVisChange = () => {
@@ -77,19 +156,24 @@ export function useSponsorImpression(
         clearTimer();
       }
     };
+    const onBlur = () => clearTimer();
+
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', onVisChange);
     }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('blur', onBlur);
+    }
 
     if (typeof IntersectionObserver === 'undefined') {
-      timerRef.current = window.setTimeout(() => {
-        if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-          sponsorTracker.recordImpression(sponsorshipId, surface);
-        }
-      }, 1000);
+      const check = isElementActuallyVisible(node);
+      if (check.visible) {
+        startDwellTimer(check.ratio);
+      }
       return () => {
         clearTimer();
         if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisChange);
+        if (typeof window !== 'undefined') window.removeEventListener('blur', onBlur);
       };
     }
 
@@ -99,22 +183,15 @@ export function useSponsorImpression(
         if (
           entry &&
           entry.isIntersecting &&
-          entry.intersectionRatio >= 0.5 &&
+          entry.intersectionRatio >= IMPRESSION_MIN_VISIBLE_RATIO &&
           (typeof document === 'undefined' || document.visibilityState === 'visible')
         ) {
-          if (timerRef.current === null && !sponsorTracker.hasImpressed(sponsorshipId, surface)) {
-            timerRef.current = window.setTimeout(() => {
-              timerRef.current = null;
-              if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-                sponsorTracker.recordImpression(sponsorshipId, surface);
-              }
-            }, 1000);
-          }
+          startDwellTimer(entry.intersectionRatio);
         } else {
           clearTimer();
         }
       },
-      { threshold: [0, 0.5, 1] },
+      { threshold: [0, IMPRESSION_MIN_VISIBLE_RATIO, 1] },
     );
 
     observer.observe(node);
@@ -122,8 +199,9 @@ export function useSponsorImpression(
       clearTimer();
       observer.disconnect();
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisChange);
+      if (typeof window !== 'undefined') window.removeEventListener('blur', onBlur);
     };
-  }, [disabled, node, sponsorshipId, surface]);
+  }, [disabled, occluded, node, sponsorshipId, surface]);
 
   return setNode;
 }
@@ -177,6 +255,7 @@ export function SponsorLockup({
   surface,
   variant,
   previewMode = false,
+  occluded = false,
   prefixLabel,
   prizeTitle,
   prizeDescription,
@@ -193,6 +272,8 @@ export function SponsorLockup({
   variant: SponsorLockupVariant;
   /** Disables impression & tap telemetry when rendered inside Admin Console previews. */
   previewMode?: boolean;
+  /** True when a modal/lightbox overlays this screen so background lockups never record phantom impressions. */
+  occluded?: boolean;
   prefixLabel?: string;
   prizeTitle?: string;
   prizeDescription?: string;
@@ -205,8 +286,16 @@ export function SponsorLockup({
   onOpenOffers?: () => void;
   extraFooter?: ReactNode;
 }) {
-  const attachRef = useSponsorImpression(flight?.id, surface, previewMode || !ENABLE_SPONSORS);
-  if ((!ENABLE_SPONSORS && !previewMode) || !flight) return null;
+  const surfaceAllowed = isSponsorAllowedOnSurface(surface);
+  const flightIsLive = Boolean(flight && (previewMode || isFlightActiveAt(flight)));
+  const attachRef = useSponsorImpression(
+    flight?.id,
+    surface,
+    previewMode || !ENABLE_SPONSORS || !surfaceAllowed || !flightIsLive,
+    flight,
+    occluded,
+  );
+  if (!surfaceAllowed || (!ENABLE_SPONSORS && !previewMode) || !flight || !flightIsLive) return null;
 
   const rawHref = flight.creative.targetUrl || flight.sponsorUrl;
   const outUrl = buildSponsorLink(rawHref, surface);
@@ -214,7 +303,7 @@ export function SponsorLockup({
   const accentStyle = { '--sp-accent': flight.brandColor || '#b85a1a' } as CSSProperties;
 
   const handleOutboundTap = () => {
-    if (!previewMode) sponsorTracker.recordTap(flight.id, surface);
+    if (!previewMode && !occluded) sponsorTracker.recordTap(flight.id, surface);
   };
 
   if (variant === 'quiet-line') {
@@ -328,7 +417,7 @@ export function SponsorLockup({
           type="button"
           className="sp-home-main"
           onClick={() => {
-            if (!previewMode) sponsorTracker.recordTap(flight.id, surface);
+            if (!previewMode && !occluded) sponsorTracker.recordTap(flight.id, surface);
             onPrimaryOpen?.();
           }}
           aria-label={`This week’s prize: ${title}, presented by ${flight.sponsorName}. ${teaserNote || countdownLabel || 'Open Prize Board.'}`}

@@ -150,6 +150,8 @@ export function NeighborInviteCard({
       {enterOpen && !progress.referredByCode && (
         <form className="invite-redeem-form" onSubmit={submitCode}>
           <input
+            id="neighbor-invite-code"
+            name="inviteCode"
             value={codeInput}
             maxLength={20}
             placeholder="e.g. IA-7K4M2 or CornFedFox42"

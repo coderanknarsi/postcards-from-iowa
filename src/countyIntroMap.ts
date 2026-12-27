@@ -32,27 +32,39 @@ export function findMapCounty(county: string): MapCounty | null {
  * earlier one tries other spots around its marker, then is dropped.
  */
 export function introLabels(target: MapCounty): { counties: PlacedCountyLabel[]; places: PlacedLabel[] } {
-  const halfW = MAP_W / INTRO_ZOOM / 2 + 4;
-  const halfH = MAP_H / INTRO_ZOOM / 2 + 4;
-  const visible = (x: number, y: number) => Math.abs(x - target.cx) < halfW && Math.abs(y - target.cy) < halfH;
+  const halfW = MAP_W / INTRO_ZOOM / 2;
+  const halfH = MAP_H / INTRO_ZOOM / 2;
+  // Safe viewport bounds inside the zoomed `.county-intro-stage` (keep labels inside the visible zoomed frame without clipping).
+  const safeMinX = Math.max(1, target.cx - halfW + 2);
+  const safeMaxX = Math.min(MAP_W - 1, target.cx + halfW - 2);
+  const safeMinY = Math.max(1, target.cy - halfH + 2);
+  const safeMaxY = Math.min(MAP_H - 1, target.cy + halfH - 2);
+  const visible = (x: number, y: number) =>
+    x >= safeMinX && x <= safeMaxX && y >= safeMinY && y <= safeMaxY;
 
   const boxes: Array<[number, number, number, number]> = [];
   const fits = (x: number, baseline: number, text: string, charW: number, h: number, anchor: PlacedLabel['anchor'] = 'middle') => {
-    const w = text.length * charW + 1;
+    const w = text.length * charW + 1.2;
     const left = anchor === 'middle' ? x - w / 2 : anchor === 'start' ? x : x - w;
-    const box: [number, number, number, number] = [left, baseline - h, left + w, baseline + 1];
+    const right = left + w;
+    const top = baseline - h;
+    const bottom = baseline + 1.1;
+    if (left < safeMinX || right > safeMaxX || top < safeMinY || bottom > safeMaxY) return false;
+    const box: [number, number, number, number] = [left, top, right, bottom];
     if (boxes.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) return false;
     boxes.push(box);
     return true;
   };
-  const placeLabel = (item: MapPlace, charW: number): PlacedLabel | null => {
+  const placeLabel = (item: MapPlace, charW: number, h: number): PlacedLabel | null => {
     const spots: Array<[number, number, PlacedLabel['anchor']]> = [
       [item.x, item.y + 4.6, 'middle'],
       [item.x, item.y - 2.4, 'middle'],
       [item.x + 2.2, item.y + 1.3, 'start'],
       [item.x - 2.2, item.y + 1.3, 'end'],
+      [item.x, item.y + 7.4, 'middle'],
+      [item.x, item.y - 5.2, 'middle'],
     ];
-    for (const [x, y, anchor] of spots) if (fits(x, y, item.name, charW, 3.6, anchor)) return { place: item, x, y, anchor };
+    for (const [x, y, anchor] of spots) if (fits(x, y, item.name, charW, h, anchor)) return { place: item, x, y, anchor };
     return null;
   };
 
@@ -60,35 +72,37 @@ export function introLabels(target: MapCounty): { counties: PlacedCountyLabel[];
   const candidates = iowaMap.places
     .filter((item) => visible(item.x, item.y))
     .sort((a, b) => RANK[a.kind as keyof typeof RANK] - RANK[b.kind as keyof typeof RANK]);
-  // County seat markers are never covered by other labels.
+  // Protect county seat & capital markers (and target landmarks) from being covered by text labels.
   for (const item of candidates) {
-    if (item.kind === 'capital' || item.kind === 'seat') boxes.push([item.x - 1, item.y - 1, item.x + 1, item.y + 1]);
+    if (item.kind === 'capital' || item.kind === 'seat' || (item.kind === 'landmark' && item.county === target.name)) {
+      boxes.push([item.x - 1.1, item.y - 1.1, item.x + 1.1, item.y + 1.1]);
+    }
   }
 
   const places: PlacedLabel[] = [];
-  const add = (kinds: string[], charW: number, own: boolean) => {
+  const add = (kinds: string[], charW: number, h: number, own: boolean) => {
     for (const item of candidates) {
       if (!kinds.includes(item.kind) || (item.county === target.name) !== own) continue;
-      const label = placeLabel(item, charW);
+      const label = placeLabel(item, charW, h);
       if (label) places.push(label);
     }
   };
   const shownCounties: PlacedCountyLabel[] = [];
-  add(['capital', 'seat'], 2.2, true);
-  add(['landmark'], 1.8, true);
-  // The county's own name may shift up or down to make room.
-  for (const dy of [0, 7, -7, 12, -12]) {
-    if (fits(target.cx, target.labelY + dy, target.name, 3.6, 4.4)) {
+  add(['capital', 'seat'], 2.1, 3.8, true);
+  add(['landmark'], 1.75, 3.5, true);
+  // The county's own name may shift up or down to make room within safe viewport bounds.
+  for (const dy of [0, 7, -7, 12, -12, 16, -16]) {
+    if (fits(target.cx, target.labelY + dy, target.name, 3.5, 4.6)) {
       shownCounties.push({ county: target, y: target.labelY + dy });
       break;
     }
   }
-  add(['town'], 1.8, true);
-  add(['capital', 'seat'], 2.2, false);
+  add(['town'], 1.75, 3.5, true);
+  add(['capital', 'seat'], 2.1, 3.8, false);
   for (const item of counties) {
-    if (item !== target && fits(item.cx, item.labelY, item.name, 3, 3.6)) shownCounties.push({ county: item, y: item.labelY });
+    if (item !== target && fits(item.cx, item.labelY, item.name, 3.0, 4.0)) shownCounties.push({ county: item, y: item.labelY });
   }
-  add(['landmark'], 1.8, false);
-  add(['town'], 1.8, false);
+  add(['landmark'], 1.75, 3.5, false);
+  add(['town'], 1.75, 3.5, false);
   return { counties: shownCounties, places };
 }

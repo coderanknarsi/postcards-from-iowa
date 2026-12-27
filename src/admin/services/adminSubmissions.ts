@@ -5,6 +5,7 @@ import {
 import { weekKeyForDate, type ScheduleInput, type FeaturedPuzzle } from '../../featured';
 import type { ArtFile } from '../../levels';
 import type { AiBoardShape, AiOutlineStyle, StudioSettings } from '../../photoToLevel';
+import { OFFICIAL_PHOTO_LABEL, sanitizePostcardCounty } from '../../postcardAttribution';
 import {
   FEATURED_STORE,
   GALLERY_STORE,
@@ -181,10 +182,10 @@ export async function submitAdminStudioPhoto(input: NewPhotoSubmission): Promise
     sb.from('submissions').insert({
       id,
       title: input.title.length >= 3 ? input.title : 'Iowa photo',
-      county: input.county || 'Unknown',
+      county: sanitizePostcardCounty(input.county, 'Iowa'),
       town: input.town,
       story: input.story,
-      credit: input.credit || 'Studio',
+      credit: input.credit?.trim() || OFFICIAL_PHOTO_LABEL,
       rights_confirmed: true,
       photo_path: path,
       width: input.width,

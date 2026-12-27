@@ -63,6 +63,10 @@ const REVENUECAT_IOS_KEY = (
   (import.meta.env?.VITE_REVENUECAT_IOS_KEY as string | undefined) ?? ''
 ).trim();
 const IS_DEV = Boolean(import.meta.env?.DEV);
+const ALLOW_BILLING_SIMULATION =
+  IS_DEV ||
+  ((import.meta.env?.VITE_ALLOW_BILLING_SIMULATION as string | undefined) ?? '').trim().toLowerCase() === 'true';
+const PROD_WEB_STORE_REQUIRED_MSG = 'Purchases are only available on the iOS App Store or Google Play app.';
 
 const DEFAULT_OFFERINGS: Omit<PassOfferings, 'isLiveStore' | 'isDevMock'> = {
   monthly: {
@@ -118,8 +122,18 @@ function useLiveRevenueCat(): boolean {
   return ENABLE_SUPPORTER_PASS && activeRevenueCatKey().length > 0;
 }
 
+/** True ONLY when billing runs in explicit local dev/authorized test simulation (never live store, never production web). */
+export function isBillingSimulated(): boolean {
+  return ENABLE_SUPPORTER_PASS && !useLiveRevenueCat() && ALLOW_BILLING_SIMULATION;
+}
+
+/** True when a real native mobile store (App Store / Google Play via RevenueCat) is active. */
+export function isLiveNativeStore(): boolean {
+  return useLiveRevenueCat();
+}
+
 function readDevMockState(): MockPassState | null {
-  if (!IS_DEV || typeof localStorage === 'undefined') return null;
+  if (!ALLOW_BILLING_SIMULATION || typeof localStorage === 'undefined') return null;
   try {
     const raw = localStorage.getItem(DEV_MOCK_STORAGE_KEY);
     if (!raw) return null;
@@ -136,7 +150,7 @@ function readDevMockState(): MockPassState | null {
 }
 
 function writeDevMockState(active: boolean, plan: SupporterPassPlan = 'monthly'): void {
-  if (!IS_DEV || typeof localStorage === 'undefined') return;
+  if (!ALLOW_BILLING_SIMULATION || typeof localStorage === 'undefined') return;
   try {
     const payload: MockPassState = { active, plan, updatedAt: new Date().toISOString() };
     localStorage.setItem(DEV_MOCK_STORAGE_KEY, JSON.stringify(payload));
@@ -189,7 +203,7 @@ function notifyEntitlementListeners(active: boolean): void {
 export async function initBilling(appUserId?: string): Promise<boolean> {
   if (!ENABLE_SUPPORTER_PASS) return false;
   if (!useLiveRevenueCat()) {
-    return IS_DEV;
+    return ALLOW_BILLING_SIMULATION;
   }
   if (rcConfigured) return true;
   if (initPromise) return initPromise;
@@ -229,10 +243,10 @@ export async function getPassOfferings(): Promise<PassOfferings> {
   const isLive = useLiveRevenueCat();
   if (!isLive) {
     return {
-      monthly: { ...DEFAULT_OFFERINGS.monthly, available: IS_DEV },
-      yearly: { ...DEFAULT_OFFERINGS.yearly, available: IS_DEV },
+      monthly: { ...DEFAULT_OFFERINGS.monthly, available: ALLOW_BILLING_SIMULATION },
+      yearly: { ...DEFAULT_OFFERINGS.yearly, available: ALLOW_BILLING_SIMULATION },
       isLiveStore: false,
-      isDevMock: IS_DEV,
+      isDevMock: ALLOW_BILLING_SIMULATION,
     };
   }
 
@@ -320,11 +334,11 @@ export async function purchasePass(plan: SupporterPassPlan): Promise<BillingOutc
   }
 
   if (!useLiveRevenueCat()) {
-    if (!IS_DEV) {
+    if (!ALLOW_BILLING_SIMULATION) {
       return {
         status: 'unavailable',
         active: false,
-        message: `Subscriptions are managed through the ${storeLabel()} in the mobile app.`,
+        message: PROD_WEB_STORE_REQUIRED_MSG,
       };
     }
     writeDevMockState(true, plan);
@@ -334,7 +348,7 @@ export async function purchasePass(plan: SupporterPassPlan): Promise<BillingOutc
       status: 'purchased',
       active: true,
       plan,
-      message: `Dev Mock: Activated Iowa Clean Water Pass (${plan}).`,
+      message: `Dev Simulation (Local Only): Activated Iowa Clean Water Pass (${plan}).`,
     };
   }
 
@@ -407,11 +421,11 @@ export async function restorePurchases(): Promise<BillingOutcome> {
   }
 
   if (!useLiveRevenueCat()) {
-    if (!IS_DEV) {
+    if (!ALLOW_BILLING_SIMULATION) {
       return {
         status: 'unavailable',
         active: false,
-        message: `Open the mobile app signed into your ${storeLabel()} account to restore subscriptions.`,
+        message: PROD_WEB_STORE_REQUIRED_MSG,
       };
     }
     const mock = readDevMockState();
@@ -422,12 +436,12 @@ export async function restorePurchases(): Promise<BillingOutcome> {
           status: 'restored',
           active: true,
           plan: mock?.plan ?? 'monthly',
-          message: 'Dev Mock: Restored active Iowa Clean Water Pass.',
+          message: 'Dev Simulation (Local Only): Restored active Iowa Clean Water Pass.',
         }
       : {
           status: 'none_found',
           active: false,
-          message: 'No active Iowa Clean Water Pass found in Dev Mock storage.',
+          message: 'No active Iowa Clean Water Pass found in local Dev Simulation storage.',
         };
   }
 
@@ -472,7 +486,7 @@ export async function checkSupporterPass(): Promise<boolean> {
   if (!ENABLE_SUPPORTER_PASS) return false;
 
   if (!useLiveRevenueCat()) {
-    if (!IS_DEV) return false;
+    if (!ALLOW_BILLING_SIMULATION) return false;
     return Boolean(readDevMockState()?.active);
   }
 
@@ -494,8 +508,10 @@ export async function checkSupporterPass(): Promise<boolean> {
  * the Iowa Clean Water Pass state on/off in browser preview. No-ops in production builds.
  */
 export function setDevMockSupporterPass(active: boolean, plan: SupporterPassPlan = 'monthly'): boolean {
-  if (!IS_DEV) return false;
+  if (!ALLOW_BILLING_SIMULATION) return false;
   writeDevMockState(active, plan);
   notifyEntitlementListeners(active);
   return active;
 }
+
+export const grantDevSupporterPass = setDevMockSupporterPass;

@@ -5,18 +5,30 @@
   filter: drop-shadow(0 2px 2px rgba(15, 40, 75, 0.28));
 }
 
-/* Calm frosted-cream Rank & Pop Cans chip in the open sky on Home */
-.home-rank-chip {
+/* Calm frosted-cream Rank & Pop Cans chip (+ optional subtle active seasonal pill) in the open sky on Home */
+.home-rank-row-wrap {
   position: absolute;
   top: calc(118px + var(--safe-top, 0px));
-  left: 50%;
-  transform: translateX(-50%);
+  left: 96px;
+  right: 102px;
   z-index: 3;
-  width: min(214px, calc(100% - 166px));
+  max-width: 230px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.home-rank-chip {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 214px;
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 5px 11px 6px;
+  padding: 5px 9px 6px;
   border: 0;
   border-radius: 14px;
   cursor: pointer;
@@ -25,6 +37,55 @@
   background: rgba(255, 250, 240, 0.84);
   box-shadow: 0 2px 0 rgba(150, 100, 50, 0.24), 0 6px 14px rgba(30, 60, 110, 0.14);
   backdrop-filter: blur(3px);
+}
+
+.home-seasonal-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 32px;
+  padding: 4px 7px;
+  border-radius: 13px;
+  border: 1.5px solid var(--sp-accent, #1d6fb8);
+  background: rgba(255, 252, 245, 0.94);
+  color: #3f220c;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 2px 0 rgba(150, 100, 50, 0.24), 0 6px 14px rgba(30, 60, 110, 0.14);
+  backdrop-filter: blur(3px);
+  transition: transform 0.12s ease;
+}
+
+@media (max-width: 395px) {
+  .home-rank-row-wrap {
+    left: 92px;
+    right: 98px;
+    gap: 4px;
+  }
+
+  .home-rank-chip {
+    padding: 4px 5px 5px;
+  }
+
+  .home-rank-row {
+    font-size: 10.5px;
+    gap: 3px;
+  }
+
+  .home-seasonal-pill {
+    padding: 4px 5px;
+    font-size: 10px;
+  }
+}
+
+.home-seasonal-pill:active {
+  transform: scale(0.95);
 }
 
 .home-rank-row {
@@ -833,6 +894,28 @@
   gap: 8px;
 }
 
+.ranks-mode-seg {
+  margin: 4px 12px 6px;
+}
+
+.ranks-eligibility-note {
+  margin: 0 12px 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(255, 250, 240, 0.92);
+  color: #4b2d12;
+  font-size: 12.5px;
+  line-height: 1.35;
+  text-align: center;
+  box-shadow: 0 2px 6px rgba(15, 30, 65, 0.14);
+}
+
+.ranks-rules-pill.ranks-showdown-cta {
+  background: linear-gradient(180deg, #ffe277, #f4b732);
+  color: #4f2606;
+  box-shadow: 0 2px 0 #b8770b;
+}
+
 .ranks-rules-pill-subtle {
   color: #fff;
   background: rgba(24, 38, 78, 0.48);
@@ -1499,10 +1582,10 @@
 
 @keyframes rank-chip-pulse {
   from {
-    transform: translateX(-50%) scale(1.04);
+    transform: scale(1.03);
   }
   to {
-    transform: translateX(-50%) scale(1.08);
+    transform: scale(1.07);
   }
 }
 
@@ -2089,13 +2172,18 @@
 .showdown-fairplay-note {
   margin: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px 5px;
   text-align: center;
   font-size: 11px;
-  line-height: 1.3;
+  line-height: 1.35;
   color: rgba(255, 250, 240, 0.92);
+}
+
+.showdown-fairplay-note svg {
+  flex: none;
 }
 
 /* =================== IN-PUZZLE SHOWDOWN VS HEADER & RESULT CARD =================== */

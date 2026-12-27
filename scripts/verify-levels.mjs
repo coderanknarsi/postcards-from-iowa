@@ -3,9 +3,13 @@
 import { buildSync } from 'esbuild';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const bundle = buildSync({ entryPoints: ['src/game.ts'], bundle: true, format: 'esm', write: false, loader: { '.json': 'json' } });
 const engine = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const diffBundle = buildSync({ entryPoints: ['src/levelDifficulty.ts'], bundle: true, format: 'esm', write: false, loader: { '.json': 'json' } });
+const diffMod = await import(`data:text/javascript;base64,${Buffer.from(diffBundle.outputFiles[0].text).toString('base64')}`);
 const mapBundle = buildSync({ entryPoints: ['src/countyIntroMap.ts'], bundle: true, format: 'esm', write: false, loader: { '.json': 'json' } });
 const introMap = await import(`data:text/javascript;base64,${Buffer.from(mapBundle.outputFiles[0].text).toString('base64')}`);
 
@@ -46,9 +50,11 @@ let cutoutLevels = 0;
 let pollinationLevels = 0;
 let cacheLevels = 0;
 let keyLockLevels = 0;
+let frozenLevels = 0;
 let quiltLevels = 0;
 let tinyCrumbBlocks = 0;
 const tails = [];
+const auditLevels = [];
 
 console.log('Level | Tier       | Blocks | Sizes  | ? | Solver | Real engine | Careful player loses | Casual player loses | Random tapper loses');
 console.log('------|------------|--------|--------|---|--------|-------------|----------------------|---------------------|--------------------');
@@ -77,27 +83,49 @@ for (const level of levels) {
   for (const c of level.board.flat()) if (c > 0) boardColorTotals.set(c, (boardColorTotals.get(c) ?? 0) + 1);
   // Count splinter crumbs: any <5 tile block produced from a color that has >=6 tiles on the board.
   tinyCrumbBlocks += blocks.filter((b) => b.count < 5 && (boardColorTotals.get(b.colorId) ?? 0) >= 6).length;
-  const picks = engine.solveQueue(level, columns, 20000);
+  const solveDetailed = engine.solveQueueDetailed(level, columns, 20000);
+  const picks = solveDetailed.picks;
+  const humanSolve = engine.solveQueueHumanInfo(level, columns, 20000);
+  const keyLockGraph = engine.validateKeyLockGraph(level, columns, 4000);
+  assert.equal(
+    keyLockGraph.valid,
+    true,
+    `Key & Lock dependency graph invalid on ${level.key}: ${JSON.stringify(keyLockGraph)}`,
+  );
   const layout = level.campaignLayout;
   const colorCounts = (colors) => {
     const counts = new Map();
     for (const { color, units } of colors) counts.set(color, (counts.get(color) ?? 0) + units);
     return counts;
   };
+  const initialBoard = engine.createGame(level).board;
   assert.deepEqual(
     colorCounts(blocks.map((block) => ({ color: block.colorId, units: block.count }))),
-    colorCounts(level.board.flat().filter(Boolean).map((color) => ({ color, units: 1 }))),
-    `Supply conservation: ${level.key}`,
+    colorCounts(
+      initialBoard
+        .flat()
+        .filter((tile) => tile.state !== 'EMPTY')
+        .map((tile) => ({ color: tile.colorId, units: engine.tileWorkUnits(tile) })),
+    ),
+    `Supply conservation (including 2-unit Frozen Tiles): ${level.key}`,
   );
   const activeColCounts = new Set();
   let sealOpened = false;
   let cacheDispatched = false;
   let allKeysCollected = false;
   let lastPickStep = 0;
+  let finalHarvestStartStep = null;
   let testedBundleCapacity = false;
+  let peakSlots = 0;
+  let maxSlotCapacity = 5;
   const real = picks && engine.replaySettledPicks(level, columns, picks, (state) => {
+    peakSlots = Math.max(peakSlots, state.slots.length);
+    maxSlotCapacity = Math.max(maxSlotCapacity, state.slotCapacity);
     const activeCols = state.columns.filter((column) => column.length > 0).length;
     if (activeCols > 0) activeColCounts.add(activeCols);
+    if (finalHarvestStartStep === null && activeCols === 0 && engine.isFinalHarvestEligible(state)) {
+      finalHarvestStartStep = state.simSteps;
+    }
     if (layout.keys?.length) {
       const remainingKeyIds = engine.remainingKeys(state.board);
       const keyBlockedCol = state.columns.findIndex((column) => engine.isBlockKeyLocked(column[0], remainingKeyIds));
@@ -132,9 +160,15 @@ for (const level of levels) {
     lastPickStep = state.actionLog.at(-1)?.step ?? 0;
   });
   const realOk = Boolean(real);
+  let visualTailSec = null;
   if (real) {
     assert.ok(activeColCounts.has(1), `Queue should narrow down to 1 active column at the end: ${level.key}`);
-    tails.push((real.simSteps - lastPickStep) * engine.SIM_STEP_SECONDS);
+    const fhStart = finalHarvestStartStep !== null ? Math.max(lastPickStep, finalHarvestStartStep) : real.simSteps;
+    const normalTailSteps = Math.max(0, fhStart - lastPickStep);
+    const fhTailSteps = Math.max(0, real.simSteps - fhStart);
+    const fhMult = engine.playbackMultiplier(1, true, false);
+    visualTailSec = normalTailSteps * engine.SIM_STEP_SECONDS + (fhTailSteps * engine.SIM_STEP_SECONDS) / fhMult;
+    tails.push(visualTailSec);
     if (layout.pollination) {
       assert.ok(sealOpened, `Seal never opened: ${level.key}`);
       pollinationLevels += 1;
@@ -146,6 +180,9 @@ for (const level of levels) {
     if (layout.keys?.length) {
       assert.ok(allKeysCollected, `Board keys never collected: ${level.key}`);
       keyLockLevels += 1;
+    }
+    if (layout.frozen?.length) {
+      frozenLevels += 1;
     }
     if (level.difficulty.hitchTriples) {
       assert.ok(testedBundleCapacity, `Triple never became a legal choice: ${level.key}`);
@@ -171,6 +208,84 @@ for (const level of levels) {
   const outside = (value, [lo, hi]) => value < lo - SLACK || value > hi + SLACK;
   const flag = outside(careful, bands.careful) || outside(randomTapper, bands.random);
   if (flag) offBand.push(`${level.id} ${level.key} (${bandName}): careful ${careful}%, random ${randomTapper}%`);
+
+  const tileCount = level.board.flat().filter((cell) => cell > 0).length;
+  const colorCount = boardColorTotals.size;
+  const mysteryCount = blocks.filter((block) => block.isMystery).length;
+  const tailSec = visualTailSec !== null ? Number(visualTailSec.toFixed(2)) : null;
+  const solverStatus =
+    solveDetailed.status === 'solved_booster_free' && realOk
+      ? 'solved_booster_free'
+      : solveDetailed.status === 'unverified_timeout'
+        ? 'unverified_timeout'
+        : 'unsolvable';
+  const humanSolvableStatus =
+    solverStatus === 'unverified_timeout'
+      ? 'unverified_timeout'
+      : solverStatus === 'unsolvable'
+        ? 'unsolvable'
+        : humanSolve.status;
+  const intel = engine.analyzeLevelIntelligence(level, columns, picks, {
+    carefulLossPct: Number.isNaN(careful) ? null : careful,
+    casualLossPct: Number.isNaN(casual) ? null : casual,
+    randomLossPct: Number.isNaN(randomTapper) ? null : randomTapper,
+    peakSlotsOverride: peakSlots,
+    slotCapacityOverride: maxSlotCapacity,
+  });
+  const difficultyTag = diffMod.resolveLevelDifficultyTag(level);
+  const mechanicCategory = diffMod.classifyLevelMechanicCategory(level, columns);
+  const levelFlags = [];
+  if (solverStatus === 'unverified_timeout') levelFlags.push('unverified_timeout');
+  if (solverStatus === 'unsolvable') levelFlags.push('unsolvable');
+  if (humanSolvableStatus === 'blind_guess_risk') levelFlags.push('blind_guess_risk');
+  if (flag) levelFlags.push('outside_tier_band');
+  if (peakSlots >= maxSlotCapacity) levelFlags.push('high_slot_pressure');
+  if (intel.meaningfulDecisionCount <= 1 && intel.totalMoves > 2) levelFlags.push('zero_choice_trivial');
+  if (intel.suboptimalRecoveryDifficulty === 'punishing' && difficultyTag === 'easy') levelFlags.push('punishing_trap');
+  if (tailSec !== null && tailSec > 9) levelFlags.push('long_endgame_tail');
+  auditLevels.push({
+    id: level.id,
+    key: level.key,
+    name: level.name,
+    county: level.county,
+    chapter: level.chapter,
+    chapterStep: level.chapterStep,
+    tier: level.difficulty.tier,
+    difficultyTag,
+    mechanicCategory,
+    boardSize: `${level.board.length}x${level.board[0]?.length ?? level.board.length}`,
+    tileCount,
+    colorCount,
+    blockCount: blocks.length,
+    minBlockSize: Math.min(...sizes),
+    maxBlockSize: Math.max(...sizes),
+    mysteryCount,
+    hasKeys: Boolean(layout.keys?.length),
+    keyLockGraphValid: keyLockGraph.valid,
+    hasPollination: Boolean(layout.pollination),
+    hasFieldCache: Boolean(layout.pollination?.cache),
+    hasTripleBundles: Boolean(level.difficulty.hitchTriples),
+    hasFrozen: Boolean(layout.frozen?.length),
+    frozenCount: layout.frozen?.length ?? 0,
+    solverStatus,
+    humanSolvableStatus,
+    engineReplayOk: realOk,
+    openingMoves: intel.openingMoves,
+    peakSlots: intel.peakSlots,
+    slotCapacity: intel.slotCapacity,
+    peakHoldingSlotPressure: intel.peakHoldingSlotPressure,
+    forcedMoveRatio: intel.forcedMoveRatio,
+    meaningfulDecisionCount: intel.meaningfulDecisionCount,
+    suboptimalRecoveryDifficulty: intel.suboptimalRecoveryDifficulty,
+    carefulLossPct: Number.isNaN(careful) ? null : careful,
+    casualLossPct: Number.isNaN(casual) ? null : casual,
+    randomLossPct: Number.isNaN(randomTapper) ? null : randomTapper,
+    outsideTierBand: Boolean(flag),
+    finalTapToClearSec: tailSec,
+    buildMs: Math.round(buildMs),
+    estimatedDurationBand: intel.estimatedDurationBand,
+    flags: levelFlags,
+  });
 
   console.log(
     [
@@ -199,7 +314,7 @@ assert.equal(
   'The campaign redesign must not change Daily Harvest',
 );
 tails.sort((a, b) => a - b);
-console.log(`\n${cutoutLevels} authored cutouts, ${keyLockLevels} Color Key & Padlock levels, ${pollinationLevels} pollination levels (${cacheLevels} with Field Caches), ${quiltLevels} triple-bundle levels, ${tinyCrumbBlocks} crumb blocks (<5 tiles).`);
+console.log(`\n${cutoutLevels} authored cutouts, ${keyLockLevels} Color Key & Padlock levels, ${frozenLevels} Frozen Tile levels, ${pollinationLevels} pollination levels (${cacheLevels} with Field Caches), ${quiltLevels} triple-bundle levels, ${tinyCrumbBlocks} crumb blocks (<5 tiles).`);
 if (tails.length) console.log(`Settled-plan final tap to clear: median ${tails[Math.floor(tails.length / 2)]?.toFixed(2)}s; p90 ${tails[Math.floor(tails.length * 0.9)]?.toFixed(2)}s.`);
 if (!filter) assert.ok(tails[Math.floor(tails.length / 2)] <= 6, 'The typical settled-plan finale must finish within six seconds.');
 
@@ -245,6 +360,38 @@ for (const chapter of engine.CHAPTERS) {
     const names = own.map(({ place }) => place.name).join(', ');
     console.log(`  ${chapter.county.padEnd(17)} ${names}  (+${places.length - own.length} nearby, ${counties.length - 1} neighbors)`);
   }
+}
+
+if (!filter) {
+  const auditDir = path.join(process.cwd(), 'reports');
+  fs.mkdirSync(auditDir, { recursive: true });
+  const medianTail = tails.length ? Number(tails[Math.floor(tails.length / 2)].toFixed(2)) : null;
+  const p90Tail = tails.length ? Number(tails[Math.floor(tails.length * 0.9)].toFixed(2)) : null;
+  const auditReport = {
+    schemaVersion: 1,
+    generatedAt: new Date().toISOString(),
+    quickMode: quick,
+    simulationRunsPerLevel: RUNS,
+    summary: {
+      totalLevels: auditLevels.length,
+      solvedBoosterFree: auditLevels.filter((l) => l.solverStatus === 'solved_booster_free').length,
+      unverifiedTimeout: auditLevels.filter((l) => l.solverStatus === 'unverified_timeout').length,
+      unsolvable: auditLevels.filter((l) => l.solverStatus === 'unsolvable').length,
+      humanSolvable: auditLevels.filter((l) => l.humanSolvableStatus === 'human_solvable').length,
+      blindGuessRisk: auditLevels.filter((l) => l.humanSolvableStatus === 'blind_guess_risk').length,
+      outsideTierBand: auditLevels.filter((l) => l.outsideTierBand).length,
+      highSlotPressure: auditLevels.filter((l) => l.flags.includes('high_slot_pressure')).length,
+      longEndgameTail: auditLevels.filter((l) => l.flags.includes('long_endgame_tail')).length,
+      medianFinalTapToClearSec: medianTail,
+      p90FinalTapToClearSec: p90Tail,
+      tinyCrumbBlocks,
+      distribution: diffMod.summarizeCampaignDistribution(auditLevels.map((l) => l.mechanicCategory)),
+    },
+    levels: auditLevels,
+  };
+  const auditPath = path.join(auditDir, 'level-audit.json');
+  fs.writeFileSync(auditPath, JSON.stringify(auditReport, null, 2) + '\n', 'utf8');
+  console.log(`\nWrote static level quality audit to ${auditPath}`);
 }
 
 if (failures > 0) {

@@ -396,14 +396,35 @@ function loadTsModule(entry, envOverrides = {}) {
   const matchCounty = prodCommunity.pickRoadsideSnapshot(sampleGallery, 'Madison County', []);
   assert.equal(matchCounty?.photo.id, 'p-madison', 'pickRoadsideSnapshot must prioritize unseen touring-county photo');
   assert.equal(matchCounty?.countyMatched, true);
+  assert.equal(matchCounty?.matchScope, 'same_county');
 
-  const matchFallback = prodCommunity.pickRoadsideSnapshot(sampleGallery, 'Madison County', ['p-madison']);
+  // Project 1 Attribution & Relevance Rule: by default (allowStatewideFallback=false), do not push unrelated Polk
+  // County photos when touring Madison County; explicit opt-in statewide fallback works when requested.
+  const matchStayLocal = prodCommunity.pickRoadsideSnapshot(sampleGallery, 'Madison County', ['p-madison']);
   assert.equal(
-    matchFallback?.photo.id,
-    'p-polk',
-    'Once touring-county photos are seen, pickRoadsideSnapshot must show unseen statewide photos before repeating',
+    matchStayLocal?.photo.id,
+    'p-madison',
+    'By default pickRoadsideSnapshot must stay relevant to the touring/bordering county instead of pushing unrelated counties',
   );
-  assert.equal(matchFallback?.countyMatched, false);
+  assert.equal(matchStayLocal?.countyMatched, true);
+
+  const matchUnrelatedDefault = prodCommunity.pickRoadsideSnapshot(sampleGallery, 'Dubuque County', []);
+  assert.equal(
+    matchUnrelatedDefault,
+    null,
+    'When neither touring nor bordering county has photos, default pickRoadsideSnapshot returns null',
+  );
+
+  const matchStatewideOptIn = prodCommunity.pickRoadsideSnapshot(sampleGallery, 'Dubuque County', ['p-madison'], {
+    allowStatewideFallback: true,
+  });
+  assert.equal(
+    matchStatewideOptIn?.photo.id,
+    'p-polk',
+    'With explicit allowStatewideFallback=true, pickRoadsideSnapshot serves unseen statewide discovery photos',
+  );
+  assert.equal(matchStatewideOptIn?.countyMatched, false);
+  assert.equal(matchStatewideOptIn?.matchScope, 'statewide_discovery');
 
   let prog = progressMod.defaultProgress();
   assert.equal(progressMod.shouldShowRoadsideSnapshot(prog, 1), false);

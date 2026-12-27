@@ -256,67 +256,91 @@ assert.equal(xp.rankForPopCans(75_000).nextTitle, null);
   assert.equal(p.coins, startCoins + 20 + 350);
   assert.equal(p.popCans, 165);
 
-  // Every clear is eligible, including Level 1 and consecutive levels; passes suppress ads without changing XP.
+  // Project 1 hardened interstitial rules: Levels 1-5 exempt, first-session 5m grace, 2-level + 5m active play cooldown,
+  // and Clean Water Pass suppresses forced ads without changing XP.
+  const baseTime = Date.UTC(2026, 10, 16, 18, 0, 0);
+  ads.resetAdFrequencyState({
+    firstSessionStartedAt: baseTime - 10 * 60_000,
+    activeGameplayMsSinceLastInterstitial: 6 * 60_000,
+    resetConfig: true,
+  });
   assert.equal(p.levelsSinceInterstitial, 1);
+  // Levels 1-5 never show forced interstitials
+  for (const earlyLevel of [1, 2, 3, 4, 5]) {
+    assert.equal(
+      ads.shouldShowPostLevelInterstitial({
+        levelId: earlyLevel,
+        isCustom: false,
+        hasSupporterPass: false,
+        levelsSinceInterstitial: 5,
+        now: baseTime,
+      }),
+      false,
+    );
+  }
+  // Level 6+ with >= 2 completed levels and >= 5m active play is eligible
   assert.equal(
     ads.shouldShowPostLevelInterstitial({
-      levelId: 1,
+      levelId: 6,
       isCustom: false,
       hasSupporterPass: false,
       levelsSinceInterstitial: p.levelsSinceInterstitial,
-    }),
-    true,
-  );
-  assert.equal(
-    ads.shouldShowPostLevelInterstitial({
-      levelId: 2,
-      isCustom: false,
-      hasSupporterPass: false,
-      levelsSinceInterstitial: p.levelsSinceInterstitial,
+      now: baseTime,
     }),
     true,
   );
   p = prog.advanceInterstitialCadence(p, true);
   assert.equal(p.levelsSinceInterstitial, 0);
   assert.equal(p.popCans, 165);
+  // Immediately after an interstitial (0 levels since), level 7 is NOT eligible (< 2 levels)
   assert.equal(
     ads.shouldShowPostLevelInterstitial({
-      levelId: 3,
+      levelId: 7,
       isCustom: false,
       hasSupporterPass: false,
       levelsSinceInterstitial: p.levelsSinceInterstitial,
+      now: baseTime,
     }),
-    true,
+    false,
   );
   p = prog.advanceInterstitialCadence(p, false);
   assert.equal(p.levelsSinceInterstitial, 1);
+  // After 2 completed levels, level 8 IS eligible when active gameplay >= 5m
   assert.equal(
     ads.shouldShowPostLevelInterstitial({
-      levelId: 4,
+      levelId: 8,
       isCustom: false,
       hasSupporterPass: false,
       levelsSinceInterstitial: p.levelsSinceInterstitial,
+      now: baseTime,
     }),
     true,
   );
+  // Clean Water Pass suppresses forced ads without changing XP
   assert.equal(
     ads.shouldShowPostLevelInterstitial({
-      levelId: 4,
+      levelId: 8,
       isCustom: false,
       hasSupporterPass: true,
       levelsSinceInterstitial: p.levelsSinceInterstitial,
+      now: baseTime,
     }),
     false,
   );
   ads.registerInterstitialPresenter(async () => 'unavailable');
-  assert.equal(await ads.showInterstitial('post-level'), 'unavailable');
+  assert.equal(await ads.showInterstitial('post-level', { now: baseTime }), 'unavailable');
   ads.registerInterstitialPresenter(async () => 'shown');
-  assert.equal(await ads.showInterstitial('post-level'), 'shown');
-  const closedAt = Date.now();
-  const eligible = { levelId: 5, isCustom: false, hasSupporterPass: false, levelsSinceInterstitial: 0 };
-  assert.equal(ads.shouldShowPostLevelInterstitial({ ...eligible, now: closedAt }), false);
-  assert.equal(ads.shouldShowPostLevelInterstitial({ ...eligible, now: closedAt + ads.MIN_INTERSTITIAL_GAP_MS + 1 }), true);
+  assert.equal(await ads.showInterstitial('post-level', { now: baseTime }), 'shown');
+  // After showing an interstitial, active gameplay resets to 0 so cooldown blocks until >= 5m active play accrues
+  const eligible = { levelId: 12, isCustom: false, hasSupporterPass: false, levelsSinceInterstitial: 1 };
+  assert.equal(ads.shouldShowPostLevelInterstitial({ ...eligible, now: baseTime + 1000 }), false);
+  ads.recordActiveGameplayMs(ads.MIN_INTERSTITIAL_GAP_MS, baseTime + ads.MIN_INTERSTITIAL_GAP_MS);
+  assert.equal(
+    ads.shouldShowPostLevelInterstitial({ ...eligible, now: baseTime + ads.MIN_INTERSTITIAL_GAP_MS + 1 }),
+    true,
+  );
   ads.registerInterstitialPresenter(null);
+  ads.resetAdFrequencyState({ resetConfig: true });
 }
 
 // 10. Midwest rebrand: legacy localStorage migration + activeState default + next-state vote persistence

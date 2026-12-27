@@ -6,10 +6,17 @@ import {
   trackCommunityPostcardFlipped,
   trackCommunityPostcardShared,
   trackCommunityThanksSent,
+  trackPostcardEnlarged,
+  trackPostcardFlipped,
 } from './analytics';
 import type { CommunityPhoto } from './communityPhotos';
 import { isPostcardDisplayBadge, type ContributorBadgeDef } from './contributorBadges';
 import type { Level } from './game';
+import {
+  formatCommunityPostcardCredit,
+  formatOfficialPostcardCredit,
+  sanitizePostcardCounty,
+} from './postcardAttribution';
 import {
   formatThanksFeedback,
   hasThankedPhoto,
@@ -331,7 +338,9 @@ export function PostcardPhoto({ level, zoomable = true }: { level: Level; zoomab
   const src = photoUrl(level);
   // Credits for Wikimedia photos are recorded automatically by scripts/commons.mjs.
   const slug = level.photo?.replace(/^postcards\//, '').replace(/\.[a-z]+$/i, '') ?? '';
-  const credit = level.photoCredit ?? CREDITS[slug]?.credit;
+  const safeCounty = sanitizePostcardCounty(level.county, 'Iowa');
+  const rawCredit = level.photoCredit ?? CREDITS[slug]?.credit;
+  const credit = formatOfficialPostcardCredit(rawCredit);
   if (!src || failed) return level.landmark ? <PostcardArt level={level} /> : <PixelPostcard level={level} />;
   if (!zoomable) {
     return (
@@ -354,6 +363,7 @@ export function PostcardPhoto({ level, zoomable = true }: { level: Level; zoomab
         onClick={(event) => {
           event.stopPropagation();
           setEnlarged(true);
+          trackPostcardEnlarged({ postcard_id: level.key, county: safeCounty, source: 'postcard_photo' });
         }}
         aria-label={`Enlarge photo of ${level.name}`}
       >
@@ -373,8 +383,8 @@ export function PostcardPhoto({ level, zoomable = true }: { level: Level; zoomab
           src={src}
           alt={`Photo of ${level.name}, ${level.location}, Iowa`}
           title={level.name}
-          subtitle={`${level.location} · ${level.county}`}
-          credit={credit ? `Photo: ${credit}` : undefined}
+          subtitle={`${level.location} · ${safeCounty}`}
+          credit={credit === 'Iowa Classics' ? credit : `Photo: ${credit}`}
           onClose={() => setEnlarged(false)}
         />
       )}
@@ -616,12 +626,14 @@ export function NeighborPostcardCard({
     setShareSheetOpen(false);
   }, [favoriteId, resolvedLocalKey, photo.thanksCount]);
 
-  // Keep First Postcard in Profile only; only higher-tier contributor badges appear on in-game postcards.
-  const displayBadge = isPostcardDisplayBadge(badge) ? badge : null;
-  const placeLabel = photo.town ? `${photo.town} · ${photo.county}` : photo.county;
-  const stampTown = photo.town || photo.county.replace(/ County$/i, '') || 'IOWA';
+  // Keep First Postcard in Profile only; only higher-tier contributor badges appear on real community postcards.
+  const formattedCredit = formatCommunityPostcardCredit(photo.credit);
+  const safeCounty = sanitizePostcardCounty(photo.county, 'Iowa');
+  const displayBadge = !formattedCredit.isOfficial && isPostcardDisplayBadge(badge) ? badge : null;
+  const placeLabel = photo.town ? `${photo.town} · ${safeCounty}` : safeCounty;
+  const stampTown = photo.town || safeCounty.replace(/ County$/i, '') || 'IOWA';
   const startsWithGreetings = /^greetings\s+from\b/i.test(photo.title.trim());
-  const shortAuthor = neighborDisplayName(photo.credit);
+  const shortAuthor = neighborDisplayName(formattedCredit.label);
 
   const toggleFlip = () => {
     onTap?.();
@@ -629,8 +641,14 @@ export function NeighborPostcardCard({
     setFlipped(next);
     trackCommunityPostcardFlipped({
       side: next ? 'back' : 'front',
-      county: photo.county,
+      county: safeCounty,
       postcard_id: favoriteId,
+    });
+    trackPostcardFlipped({
+      postcard_id: favoriteId,
+      county: safeCounty,
+      side: next ? 'back' : 'front',
+      source: shareSurface ?? 'postcard',
     });
   };
 
@@ -716,6 +734,11 @@ export function NeighborPostcardCard({
                 onClick={(event) => {
                   event.stopPropagation();
                   setEnlarged(true);
+                  trackPostcardEnlarged({
+                    postcard_id: favoriteId,
+                    county: safeCounty,
+                    source: shareSurface ?? 'postcard',
+                  });
                 }}
                 aria-label={`Enlarge photo of ${photo.title}`}
               >
@@ -739,7 +762,13 @@ export function NeighborPostcardCard({
               </div>
               <div className="postcard-front-credit-row">
                 <span className="neighbor-postcard-credit">
-                  Sent by <b>{photo.credit}</b>
+                  {formattedCredit.prefix ? (
+                    <>
+                      {formattedCredit.prefix} <b>{formattedCredit.label}</b>
+                    </>
+                  ) : (
+                    <b>{formattedCredit.label}</b>
+                  )}
                 </span>
                 {displayBadge && (
                   <span className="contributor-badge-pill" title={displayBadge.description}>
@@ -773,7 +802,13 @@ export function NeighborPostcardCard({
                   </p>
                   <div className="postcard-back-meta">
                     <p className="neighbor-postcard-credit">
-                      Sent by <b>{photo.credit}</b>
+                      {formattedCredit.prefix ? (
+                        <>
+                          {formattedCredit.prefix} <b>{formattedCredit.label}</b>
+                        </>
+                      ) : (
+                        <b>{formattedCredit.label}</b>
+                      )}
                     </p>
                     {displayBadge && (
                       <span className="contributor-badge-pill" title={displayBadge.description}>
@@ -785,13 +820,13 @@ export function NeighborPostcardCard({
                     <span className="postcard-back-thanks">
                       ♥ {thanksCount === 1 ? '1 neighbor thanked' : `${thanksCount.toLocaleString()} neighbors thanked`}
                     </span>
-                    {onViewAuthor && photo.credit && (
+                    {onViewAuthor && !formattedCredit.isOfficial && formattedCredit.label && (
                       <button
                         type="button"
                         className="postcard-author-link"
                         onClick={(event) => {
                           event.stopPropagation();
-                          onViewAuthor(photo.authorKey, photo.credit);
+                          onViewAuthor(photo.authorKey, formattedCredit.label);
                         }}
                       >
                         <User size={12} /> More postcards by {shortAuthor}
@@ -800,9 +835,9 @@ export function NeighborPostcardCard({
                     <a
                       className="postcard-report-link"
                       href={`mailto:midwestpostcards@gmail.com?subject=${encodeURIComponent(
-                        `Report Postcard: ${photo.title} (${photo.county})`,
+                        `Report Postcard: ${photo.title} (${safeCounty})`,
                       )}&body=${encodeURIComponent(
-                        `Postcard ID: ${photo.id}\nCounty: ${photo.county}\nTitle: ${photo.title}\nCredit: ${photo.credit}\n\nReason for report:\n`,
+                        `Postcard ID: ${photo.id}\nCounty: ${safeCounty}\nTitle: ${photo.title}\nCredit: ${formattedCredit.label}\n\nReason for report:\n`,
                       )}`}
                       onClick={(event) => event.stopPropagation()}
                     >
@@ -827,7 +862,7 @@ export function NeighborPostcardCard({
           alt={`${photo.title} in ${placeLabel}`}
           title={photo.title}
           subtitle={placeLabel}
-          credit={photo.credit ? `Sent by ${photo.credit}` : undefined}
+          credit={formattedCredit.fullText}
           onClose={() => setEnlarged(false)}
         />
       )}
@@ -873,8 +908,8 @@ export function NeighborPostcardCard({
             photoUrl: photo.photo,
             title: photo.title,
             town: photo.town,
-            county: photo.county,
-            credit: photo.credit,
+            county: safeCounty,
+            credit: formattedCredit.label,
             inviteCode,
             surface: shareSurface,
           }}

@@ -68,7 +68,7 @@ export const ENABLE_FORCED_ADS: boolean = true;
  * Shows a dedicated anchored adaptive banner below the booster bar during active puzzle play.
  * Hidden on Home, modal sheets, Rescue, and Victory/Postcard celebration screens to prevent accidental taps.
  */
-export const ENABLE_GAMEPLAY_BANNER: boolean = true;
+export const ENABLE_GAMEPLAY_BANNER: boolean = false;
 
 /**
  * Feature flag for the gameplay-neutral "Iowa Clean Water Pass" subscription (RevenueCat / Play Billing).
@@ -76,19 +76,21 @@ export const ENABLE_GAMEPLAY_BANNER: boolean = true;
  */
 export const ENABLE_SUPPORTER_PASS: boolean = true;
 
-/** Every campaign clear, including Level 1, is eligible for a post-level ad. */
-export const INTERSTITIAL_MIN_LEVEL: number = 1;
-
 /**
- * Automatic post-level interstitial cadence:
- * - `2` = every other level passed
- * - `1` = every eligible level passed
+ * First campaign level eligible for forced post-level interstitials.
+ * Project 1 Locked Rule: Levels 1–5 have zero forced interstitials.
  */
-export const INTERSTITIAL_EVERY_N_LEVELS: number = 1;
+export const INTERSTITIAL_MIN_LEVEL: number = 6;
 
 /**
- * Brief pause (ms) between clearing the last tile and launching an automatic interstitial.
- * Follows Google AdMob's official gaming guidance (answer/6201350) so rapid end-of-level taps stop first.
+ * Minimum completed levels required between automatic post-level interstitials.
+ * Project 1 Locked Rule: Minimum 2 completed levels AND 5 minutes of active gameplay.
+ */
+export const INTERSTITIAL_EVERY_N_LEVELS: number = 2;
+
+/**
+ * Legacy prep pause constant kept exported for backwards compatibility.
+ * Project 1 moves interstitials strictly after the player taps Continue on the Victory screen.
  */
 export const INTERSTITIAL_PREP_DELAY_MS = 950;
 

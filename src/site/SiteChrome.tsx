@@ -1,6 +1,6 @@
 import { useEffect, useState, type MouseEvent } from 'react';
 import { Mail, Menu, X } from 'lucide-react';
-import { APP_NAME, PACKAGE_ID } from '../brand';
+import { APP_NAME } from '../brand';
 import { Logo } from '../Logo';
 
 /** Public contact inbox shown across the website. */
@@ -69,9 +69,19 @@ export function SiteHeader({ variant = 'home' }: { variant?: ChromeVariant }) {
         </nav>
 
         <div className="site-header-actions">
-          <a href={`${prefix}#${WAITLIST_SECTION_ID}`} className="site-btn site-btn-primary site-btn-sm" onClick={onJoinClick}>
-            Join Early Access
-          </a>
+          {variant === 'partners' ? (
+            <a href="/partners/contact" className="site-btn site-btn-primary site-btn-sm">
+              Become a Partner
+            </a>
+          ) : (
+            <a
+              href={`${prefix}#${WAITLIST_SECTION_ID}`}
+              className="site-btn site-btn-primary site-btn-sm"
+              onClick={onJoinClick}
+            >
+              Join Early Access
+            </a>
+          )}
           <button
             type="button"
             className="site-menu-toggle"
@@ -111,7 +121,7 @@ export function SiteFooter({ variant = 'home' }: { variant?: ChromeVariant }) {
               landmarks, neighbor photography, and fair community play across the American Heartland.
             </p>
             <p className="site-footer-appid">
-              Official Domain: <code>postcardsfromthemidwest.com</code> · App ID: <code>{PACKAGE_ID}</code>
+              Official Website: <code>postcardsfromthemidwest.com</code>
             </p>
           </div>
 

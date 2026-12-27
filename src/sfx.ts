@@ -7,14 +7,17 @@ type AudioContextCtor = typeof AudioContext;
 
 let audio: AudioContext | null = null;
 let noiseBuffer: AudioBuffer | null = null;
-let activeSettings: Settings = { sound: true, vibration: true };
+let activeSettings: Settings = { sound: true, particles: true, vibration: true };
 let unlockInstalled = false;
 
 let lastPluckWallMs = 0;
 let internalPluckCombo = 0;
 let lastChugWallMs = 0;
+let lastFrostCrackWallMs = 0;
 let lastHornWallMs = 0;
 let lastTornadoWallMs = 0;
+let lastObstructedWallMs = 0;
+let lastColorClearWallMs = 0;
 
 function audioCtor(): AudioContextCtor | null {
   if (typeof window === 'undefined') return null;
@@ -251,6 +254,41 @@ export function playTilePluck(comboIndex?: number, settings?: Settings): void {
     filterEndFreq: 280,
     filterQ: 0.65,
   });
+}
+
+/**
+ * Project 8: Subtle, crisp crystalline crack when a raccoon unit cracks intact frost (`frostHealth: 2 -> 1`).
+ * Rate-limited (65ms cooldown) and honors Sound & Haptics toggles independently.
+ */
+export function playFrostCrack(settings?: Settings): void {
+  const nowMs = performance.now();
+  if (nowMs - lastFrostCrackWallMs < 65) return;
+  lastFrostCrackWallMs = nowMs;
+
+  if (canPlay(settings)) {
+    const ctx = getContext();
+    if (ctx) {
+      scheduleNoise(ctx, {
+        start: 0,
+        duration: 0.045,
+        volume: 0.048,
+        filterType: 'bandpass',
+        freqStart: 2200,
+        freqEnd: 3600,
+        q: 2.2,
+      });
+      scheduleTone(ctx, {
+        freq: 1480,
+        endFreq: 1960,
+        start: 0.004,
+        duration: 0.055,
+        volume: 0.038,
+        type: 'triangle',
+        attack: 0.002,
+      });
+    }
+  }
+  buzz(settings, 8);
 }
 
 /**
@@ -690,6 +728,63 @@ export function playMilestonePop(settings?: Settings): void {
   buzz(settings, [40, 55, 70]);
 }
 
+/**
+ * Subdued warm wooden thud when tapping an obstructed or locked piece.
+ * Rate-limited (~90ms) and respects `Settings.sound` and `Settings.vibration`.
+ */
+export function playObstructedTap(settings?: Settings): void {
+  const nowMs = performance.now();
+  if (nowMs - lastObstructedWallMs < 90) return;
+  lastObstructedWallMs = nowMs;
+
+  if (canPlay(settings)) {
+    const ctx = getContext();
+    if (ctx) {
+      scheduleTone(ctx, {
+        freq: 170,
+        endFreq: 108,
+        start: 0,
+        duration: 0.065,
+        volume: 0.09,
+        type: 'triangle',
+        attack: 0.003,
+        filterType: 'lowpass',
+        filterFreq: 380,
+        filterEndFreq: 220,
+        filterQ: 0.9,
+      });
+    }
+  }
+  buzz(settings, 14);
+}
+
+/**
+ * Tier 4 moderate celebratory two-note chime when an entire color family clears on the board.
+ */
+export function playColorClearChime(settings?: Settings): void {
+  const nowMs = performance.now();
+  if (nowMs - lastColorClearWallMs < 240) return;
+  lastColorClearWallMs = nowMs;
+
+  if (canPlay(settings)) {
+    const ctx = getContext();
+    if (ctx) {
+      const notes = [659.25, 987.77]; // E5 -> B5
+      notes.forEach((freq, idx) => {
+        scheduleTone(ctx, {
+          freq,
+          start: idx * 0.06,
+          duration: 0.19,
+          volume: 0.065,
+          type: 'sine',
+          attack: 0.005,
+        });
+      });
+    }
+  }
+  buzz(settings, [10, 25, 14]);
+}
+
 /** Resets the banjo combo counter (e.g., when restarting or starting a fresh level). */
 export function resetTileCombo(): void {
   internalPluckCombo = 0;
@@ -704,6 +799,7 @@ export const sfx = {
 
   // Prairie Honeybee & Casino Sound API
   playTilePluck,
+  playFrostCrack,
   playBeeFlutter,
   playPollenChime,
   playTractorChug,
@@ -715,6 +811,8 @@ export const sfx = {
   playCoinCascade,
   playPopCanBank,
   playMilestonePop,
+  playObstructedTap,
+  playColorClearChime,
 
   // Backwards-compatible aliases routed to upgraded synthesis
   tap(settings?: Settings) {

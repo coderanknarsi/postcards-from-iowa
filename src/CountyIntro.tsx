@@ -4,6 +4,8 @@ import '@fontsource/alfa-slab-one/latin-400.css';
 import iowaMap from './iowa-map.json';
 import { INTRO_ZOOM, MAP_H, MAP_W, findMapCounty, introLabels } from './countyIntroMap';
 import type { Tier } from './game';
+import { DifficultyStampBadge } from './DifficultyStamp';
+import { resolveDisplayDifficulty, type LevelDifficultyTag } from './levelDifficulty';
 
 /** When the slow zoom and the flock finish and the postcard starts inviting a tap. */
 const INTRO_MS = 4300;
@@ -64,6 +66,7 @@ export function CountyIntro({
   county,
   stopName,
   tier,
+  difficultyTag,
   chapterStep,
   chapterLength,
   photo,
@@ -73,6 +76,7 @@ export function CountyIntro({
   county: string;
   stopName: string;
   tier: Tier;
+  difficultyTag?: LevelDifficultyTag;
   chapterStep: number;
   chapterLength: number;
   photo?: string;
@@ -104,7 +108,13 @@ export function CountyIntro({
     setLeaving(true);
   };
 
-  const tierClass = tier.toLowerCase().replace(' ', '-');
+  const displayDifficulty = resolveDisplayDifficulty({
+    difficultyTag,
+    chapterStep,
+    chapter: chapterLength > 0 ? 0 : -1,
+    difficulty: { tier },
+  });
+  const tierClass = displayDifficulty.tierClass;
   const countyWord = county.replace(/\s+County$/i, '').trim();
   // Big letters shrink for long names so the word always fits on one line.
   const letterSize = `min(${Math.min(68, Math.round(470 / Math.max(countyWord.length, 4)))}px, ${Math.min(15, Math.round(100 / Math.max(countyWord.length, 4)))}vw)`;
@@ -123,7 +133,7 @@ export function CountyIntro({
       className={`county-intro${reducedMotion ? ' is-reduced' : ''}${ready ? ' is-ready' : ''}${leaving ? ' is-leaving' : ''}`}
       role="dialog"
       aria-modal="true"
-      aria-label={`Level ${levelNumber}, ${county}, ${tier}: ${stopName}. Tap to start.`}
+      aria-label={`Level ${levelNumber}, ${county}, ${displayDifficulty.label}: ${stopName}. Tap to start.`}
       tabIndex={-1}
       ref={(node) => node?.focus({ preventScroll: true })}
       onClick={start}
@@ -249,7 +259,10 @@ export function CountyIntro({
               <span className="county-intro-stamp-number">{levelNumber}</span>
             </span>
             <span className="county-intro-postmark">
-              <span className="county-intro-tier">{tier}</span>
+              <DifficultyStampBadge
+                tag={displayDifficulty.tag}
+                size="md"
+              />
               <span>
                 Stop {chapterStep} of {chapterLength}
               </span>

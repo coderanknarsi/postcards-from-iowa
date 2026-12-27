@@ -496,6 +496,8 @@ create table if not exists public.xp_events (
   clear_seconds int,
   proof jsonb,
   proof_verified boolean,
+  timing_version smallint not null default 1 check (timing_version in (1, 2)),
+  board_version smallint not null default 1 check (board_version in (1, 2)),
   unique (player_id, kind, ref)
 );
 create index if not exists xp_events_week_idx on public.xp_events (week_start, player_id);
@@ -525,6 +527,8 @@ create table if not exists public.daily_clean_times (
   chicago_day date not null,
   clear_ms int not null check (clear_ms >= 2500),
   tile_count int not null default 144 check (tile_count >= 16),
+  timing_version smallint not null default 1 check (timing_version in (1, 2)),
+  board_version smallint not null default 1 check (board_version in (1, 2)),
   updated_at timestamptz not null default now(),
   primary key (player_id, chicago_day)
 );
@@ -2793,6 +2797,7 @@ begin
 
   delete from public.player_private_contact where player_id = v_uid;
   delete from public.player_notification_prefs where user_id = v_uid;
+  delete from public.player_meta_reward_claims where player_id = v_uid;
   delete from public.showdown_runs where player_id = v_uid;
   delete from public.showdown_profiles where player_id = v_uid;
 
@@ -3243,3 +3248,1311 @@ create policy "players delete own notification prefs"
 
 
 
+
+-- =============================================================================
+-- Mirror of 20261225000000_sponsorship_inventory_and_conflicts.sql
+-- Centralized Sponsorship Inventory, Half-Open Intervals & Conflict Protection
+-- =============================================================================
+do $$
+declare
+  v_con record;
+begin
+  for v_con in
+    select conname
+    from pg_constraint
+    where conrelid = 'public.sponsors'::regclass
+      and contype = 'c'
+      and pg_get_constraintdef(oid) ilike '%category%'
+  loop
+    execute format('alter table public.sponsors drop constraint if exists %I', v_con.conname);
+  end loop;
+end $$;
+
+alter table public.sponsors
+  add constraint sponsors_category_check check (
+    category in (
+      'food_dining',
+      'fuel_convenience',
+      'farm_creamery',
+      'local_retail',
+      'tourism_lodging',
+      'community_events',
+      'hardware_ag',
+      'banking_credit',
+      'insurance',
+      'automotive',
+      'healthcare_wellness',
+      'professional_services',
+      'other_local'
+    )
+  );
+
+alter table public.sponsorships
+  add column if not exists state text not null default 'IA',
+  add column if not exists counties text[] not null default '{}'::text[],
+  add column if not exists industry_category text,
+  add column if not exists starts_at timestamptz,
+  add column if not exists ends_at timestamptz,
+  add column if not exists exclusivity_scope text not null default 'placement_default',
+  add column if not exists pause_releases_inventory boolean not null default false;
+
+update public.sponsorships
+set
+  state = upper(coalesce(nullif(btrim(state), ''), 'IA')),
+  counties = case
+    when (counties is null or array_length(counties, 1) is null) and county is not null and btrim(county) <> ''
+      then array[btrim(county)]
+    else coalesce(counties, '{}'::text[])
+  end,
+  starts_at = coalesce(starts_at, (starts_on::timestamp at time zone 'America/Chicago')),
+  ends_at = coalesce(ends_at, ((ends_on + 1)::timestamp at time zone 'America/Chicago'))
+where starts_at is null
+   or ends_at is null
+   or state is null
+   or state <> upper(state)
+   or ((counties is null or array_length(counties, 1) is null) and county is not null and btrim(county) <> '');
+
+do $$
+declare
+  v_con record;
+begin
+  for v_con in
+    select conname
+    from pg_constraint
+    where conrelid = 'public.sponsorships'::regclass
+      and contype = 'c'
+      and (
+        pg_get_constraintdef(oid) ilike '%placement%'
+        or pg_get_constraintdef(oid) ilike '%status%'
+        or pg_get_constraintdef(oid) ilike '%exclusivity_scope%'
+        or pg_get_constraintdef(oid) ilike '%state%'
+        or pg_get_constraintdef(oid) ilike '%ends_at%'
+      )
+  loop
+    execute format('alter table public.sponsorships drop constraint if exists %I', v_con.conname);
+  end loop;
+end $$;
+
+alter table public.sponsorships
+  add constraint sponsorships_state_check check (state ~ '^[A-Z]{2}$'),
+  add constraint sponsorships_placement_check check (
+    placement in (
+      'statewide_presenting_annual',
+      'monthly_championship',
+      'weekly_community',
+      'county_presenting',
+      'featured_neighbor_perk',
+      'standard_neighbor_perk',
+      'prize_presenter',
+      'fuel_stop',
+      'county_postage',
+      'sponsored_puzzle',
+      'supporting',
+      'offer'
+    )
+  ),
+  add constraint sponsorships_status_check check (
+    status in (
+      'draft',
+      'pending',
+      'reserved',
+      'active',
+      'paused',
+      'completed',
+      'expired',
+      'cancelled',
+      'approved',
+      'live',
+      'ended'
+    )
+  ),
+  add constraint sponsorships_exclusivity_scope_check check (
+    exclusivity_scope in (
+      'placement_default',
+      'county_industry',
+      'multi_county_industry',
+      'statewide_industry'
+    )
+  ),
+  add constraint sponsorships_half_open_interval_check check (
+    starts_at is null or ends_at is null or ends_at > starts_at
+  );
+
+create index if not exists idx_sponsorships_inventory_lookup
+  on public.sponsorships (state, placement, status, starts_at, ends_at);
+
+create table if not exists public.sponsorship_contracts (
+  sponsorship_id uuid primary key references public.sponsorships (id) on delete cascade,
+  contract_value_cents int check (contract_value_cents is null or contract_value_cents >= 0),
+  payment_status text not null default 'unpaid' check (
+    payment_status in ('unpaid', 'invoiced', 'partial', 'paid', 'comped', 'refunded')
+  ),
+  internal_notes text not null default '' check (char_length(internal_notes) <= 2000),
+  updated_at timestamptz not null default now()
+);
+alter table public.sponsorship_contracts enable row level security;
+drop policy if exists "admins manage sponsorship_contracts" on public.sponsorship_contracts;
+create policy "admins manage sponsorship_contracts"
+  on public.sponsorship_contracts for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+create table if not exists public.sponsorship_inventory_settings (
+  state text primary key check (state ~ '^[A-Z]{2}$'),
+  featured_perk_cap_per_county int not null default 3 check (featured_perk_cap_per_county >= 0),
+  updated_at timestamptz not null default now()
+);
+alter table public.sponsorship_inventory_settings enable row level security;
+drop policy if exists "admins manage sponsorship_inventory_settings" on public.sponsorship_inventory_settings;
+create policy "admins manage sponsorship_inventory_settings"
+  on public.sponsorship_inventory_settings for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+insert into public.sponsorship_inventory_settings (state, featured_perk_cap_per_county)
+values ('IA', 3)
+on conflict (state) do nothing;
+
+create or replace function public.normalize_sponsorship_bucket(p_placement text, p_period_kind text)
+returns text
+language sql immutable as $$
+  select case
+    when p_placement in (
+      'statewide_presenting_annual',
+      'monthly_championship',
+      'weekly_community',
+      'county_presenting',
+      'featured_neighbor_perk',
+      'standard_neighbor_perk',
+      'fuel_stop',
+      'supporting'
+    ) then p_placement
+    when p_placement = 'prize_presenter' then
+      case
+        when p_period_kind = 'year' then 'statewide_presenting_annual'
+        when p_period_kind = 'month' then 'monthly_championship'
+        else 'weekly_community'
+      end
+    when p_placement = 'sponsored_puzzle' then 'weekly_community'
+    when p_placement = 'county_postage' then 'county_presenting'
+    when p_placement = 'offer' then 'standard_neighbor_perk'
+    else p_placement
+  end;
+$$;
+
+create or replace function public.normalize_sponsorship_county_keys(p_counties text[], p_county text)
+returns text[]
+language sql immutable as $$
+  with raw_vals as (
+    select unnest(
+      case
+        when p_counties is not null and coalesce(array_length(p_counties, 1), 0) > 0 then p_counties
+        when p_county is not null and btrim(p_county) <> '' then array[p_county]
+        else '{}'::text[]
+      end
+    ) as val
+  ),
+  norm as (
+    select distinct regexp_replace(lower(btrim(val)), '\s+county$', '') as key
+    from raw_vals
+    where nullif(btrim(val), '') is not null
+  )
+  select case
+    when exists (select 1 from norm where key <> '')
+      then array(select key from norm where key <> '' order by key)
+    else array['__ALL__']
+  end;
+$$;
+
+create or replace function public.sponsorship_consumes_inventory(p_status text, p_pause_releases boolean)
+returns boolean
+language sql immutable as $$
+  select p_status in ('reserved', 'active', 'approved', 'live')
+      or (p_status = 'paused' and not coalesce(p_pause_releases, false));
+$$;
+
+create or replace function public.check_sponsorship_exclusivity() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  v_self_id uuid := coalesce(new.id, '00000000-0000-0000-0000-000000000000'::uuid);
+  v_bucket text;
+  v_counties text[];
+  v_industry text;
+  v_scope text;
+  v_cap int := 3;
+  v_conflict record;
+  v_county_key text;
+  v_peak int;
+begin
+  new.state := upper(coalesce(nullif(btrim(new.state), ''), 'IA'));
+  new.exclusivity_scope := coalesce(nullif(btrim(new.exclusivity_scope), ''), 'placement_default');
+  new.pause_releases_inventory := coalesce(new.pause_releases_inventory, false);
+
+  if (new.counties is null or coalesce(array_length(new.counties, 1), 0) = 0)
+     and new.county is not null and btrim(new.county) <> '' then
+    new.counties := array[btrim(new.county)];
+  elsif new.counties is not null and array_length(new.counties, 1) = 1
+        and (new.county is null or btrim(new.county) = '') then
+    new.county := btrim(new.counties[1]);
+  elsif new.counties is null then
+    new.counties := '{}'::text[];
+  end if;
+
+  if new.starts_at is null and new.starts_on is not null then
+    new.starts_at := (new.starts_on::timestamp at time zone 'America/Chicago');
+  end if;
+  if new.ends_at is null and new.ends_on is not null then
+    new.ends_at := ((new.ends_on + 1)::timestamp at time zone 'America/Chicago');
+  end if;
+  if new.starts_on is null and new.starts_at is not null then
+    new.starts_on := (new.starts_at at time zone 'America/Chicago')::date;
+  end if;
+  if new.ends_on is null and new.ends_at is not null then
+    new.ends_on := ((new.ends_at - interval '1 microsecond') at time zone 'America/Chicago')::date;
+  end if;
+
+  if new.starts_at is null or new.ends_at is null or new.ends_at <= new.starts_at then
+    raise exception 'Invalid sponsorship interval: end time (%) must be strictly after start time (%).', new.ends_at, new.starts_at;
+  end if;
+
+  if new.status in ('approved', 'live', 'active') then
+    if not public.sponsor_is_cleared(new.sponsor_id) then
+      raise exception 'Sponsor must have a signed agreement date and brand-use permission in sponsor_private before going active/live.';
+    end if;
+  end if;
+
+  if not public.sponsorship_consumes_inventory(new.status, new.pause_releases_inventory) then
+    return new;
+  end if;
+
+  perform pg_advisory_xact_lock(hashtext('sponsorship_inventory:' || new.state));
+
+  v_bucket := public.normalize_sponsorship_bucket(new.placement, new.period_kind);
+  v_counties := public.normalize_sponsorship_county_keys(new.counties, new.county);
+  v_scope := new.exclusivity_scope;
+
+  select lower(coalesce(nullif(btrim(new.industry_category), ''), sp.category, ''))
+  into v_industry
+  from public.sponsors sp
+  where sp.id = new.sponsor_id;
+
+  if v_bucket in ('statewide_presenting_annual', 'monthly_championship', 'weekly_community', 'fuel_stop') then
+    select s.id, sp.name as sponsor_name, s.placement, s.starts_on, s.ends_on
+    into v_conflict
+    from public.sponsorships s
+    join public.sponsors sp on sp.id = s.sponsor_id
+    where s.id <> v_self_id
+      and s.state = new.state
+      and public.sponsorship_consumes_inventory(s.status, s.pause_releases_inventory)
+      and public.normalize_sponsorship_bucket(s.placement, s.period_kind) = v_bucket
+      and (
+        tstzrange(s.starts_at, s.ends_at, '[)') && tstzrange(new.starts_at, new.ends_at, '[)')
+        or (
+          new.placement = 'prize_presenter'
+          and s.placement = 'prize_presenter'
+          and new.period_kind is not null
+          and new.period_key is not null
+          and s.period_kind = new.period_kind
+          and s.period_key = new.period_key
+        )
+      )
+    limit 1;
+
+    if v_conflict.id is not null then
+      raise exception 'Inventory conflict (% in %): % already booked % to %.',
+        replace(v_bucket, '_', ' '), new.state, v_conflict.sponsor_name, v_conflict.starts_on, v_conflict.ends_on;
+    end if;
+  end if;
+
+  if v_bucket = 'county_presenting' then
+    select s.id, sp.name as sponsor_name, s.starts_on, s.ends_on,
+           coalesce(s.county, array_to_string(s.counties, ', '), 'Statewide') as geo_label
+    into v_conflict
+    from public.sponsorships s
+    join public.sponsors sp on sp.id = s.sponsor_id
+    where s.id <> v_self_id
+      and s.state = new.state
+      and public.sponsorship_consumes_inventory(s.status, s.pause_releases_inventory)
+      and public.normalize_sponsorship_bucket(s.placement, s.period_kind) = 'county_presenting'
+      and tstzrange(s.starts_at, s.ends_at, '[)') && tstzrange(new.starts_at, new.ends_at, '[)')
+      and public.normalize_sponsorship_county_keys(s.counties, s.county) && v_counties
+    limit 1;
+
+    if v_conflict.id is not null then
+      raise exception 'County conflict (% in %): % already holds County Presenting during % to %.',
+        v_conflict.geo_label, new.state, v_conflict.sponsor_name, v_conflict.starts_on, v_conflict.ends_on;
+    end if;
+  end if;
+
+  if v_bucket = 'featured_neighbor_perk' then
+    select coalesce(featured_perk_cap_per_county, 3) into v_cap
+    from public.sponsorship_inventory_settings
+    where state = new.state;
+    v_cap := coalesce(v_cap, 3);
+
+    foreach v_county_key in array v_counties loop
+      if v_cap = 0 then
+        raise exception 'Featured Neighbor Perk capacity in % (%) is set to 0.', v_county_key, new.state;
+      end if;
+
+      with peers as (
+        select s.id, s.starts_at, s.ends_at
+        from public.sponsorships s
+        where s.id <> v_self_id
+          and s.state = new.state
+          and public.sponsorship_consumes_inventory(s.status, s.pause_releases_inventory)
+          and public.normalize_sponsorship_bucket(s.placement, s.period_kind) = 'featured_neighbor_perk'
+          and tstzrange(s.starts_at, s.ends_at, '[)') && tstzrange(new.starts_at, new.ends_at, '[)')
+          and v_county_key = any(public.normalize_sponsorship_county_keys(s.counties, s.county))
+      ),
+      check_points as (
+        select new.starts_at as ts
+        union
+        select greatest(new.starts_at, p.starts_at) as ts
+        from peers p
+        where greatest(new.starts_at, p.starts_at) < new.ends_at
+      )
+      select coalesce(max((
+        select count(*)::int from peers p where p.starts_at <= cp.ts and cp.ts < p.ends_at
+      )), 0)
+      into v_peak
+      from check_points cp;
+
+      if v_peak >= v_cap then
+        raise exception 'Featured Neighbor Perk cap reached in % (%): %/% slots already booked during % to %.',
+          case when v_county_key = '__ALL__' then 'Statewide' else initcap(v_county_key) || ' County' end,
+          new.state, v_peak, v_cap, new.starts_on, new.ends_on;
+      end if;
+    end loop;
+  end if;
+
+  if coalesce(v_industry, '') <> '' then
+    select s.id, sp.name as sponsor_name, s.exclusivity_scope, s.starts_on, s.ends_on
+    into v_conflict
+    from public.sponsorships s
+    join public.sponsors sp on sp.id = s.sponsor_id
+    where s.id <> v_self_id
+      and s.state = new.state
+      and public.sponsorship_consumes_inventory(s.status, s.pause_releases_inventory)
+      and tstzrange(s.starts_at, s.ends_at, '[)') && tstzrange(new.starts_at, new.ends_at, '[)')
+      and lower(coalesce(nullif(btrim(s.industry_category), ''), sp.category, '')) = v_industry
+      and (v_scope <> 'placement_default' or coalesce(s.exclusivity_scope, 'placement_default') <> 'placement_default')
+      and (
+        v_scope = 'statewide_industry'
+        or coalesce(s.exclusivity_scope, 'placement_default') = 'statewide_industry'
+        or '__ALL__' = any(v_counties)
+        or '__ALL__' = any(public.normalize_sponsorship_county_keys(s.counties, s.county))
+        or public.normalize_sponsorship_county_keys(s.counties, s.county) && v_counties
+      )
+    limit 1;
+
+    if v_conflict.id is not null then
+      raise exception 'Industry exclusivity conflict (% in %): % holds explicit industry exclusivity during % to %.',
+        v_industry, new.state, v_conflict.sponsor_name, v_conflict.starts_on, v_conflict.ends_on;
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_check_sponsorship_exclusivity on public.sponsorships;
+create trigger trg_check_sponsorship_exclusivity
+  before insert or update on public.sponsorships
+  for each row execute function public.check_sponsorship_exclusivity();
+
+create or replace function public.check_sponsorship_inventory_readiness()
+returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_issues jsonb := '[]'::jsonb;
+begin
+  if not public.is_admin() then
+    raise exception 'Admin MFA (aal2) required.';
+  end if;
+
+  with slot_overlaps as (
+    select
+      a.id as sponsorship_id,
+      b.id as conflicting_id,
+      a.state,
+      public.normalize_sponsorship_bucket(a.placement, a.period_kind) as bucket,
+      'slot_overlap'::text as kind,
+      format('Overlapping %s bookings in %s (%s..%s vs %s..%s)',
+        public.normalize_sponsorship_bucket(a.placement, a.period_kind),
+        a.state, a.starts_on, a.ends_on, b.starts_on, b.ends_on) as message
+    from public.sponsorships a
+    join public.sponsorships b
+      on a.id < b.id
+     and a.state = b.state
+     and public.sponsorship_consumes_inventory(a.status, a.pause_releases_inventory)
+     and public.sponsorship_consumes_inventory(b.status, b.pause_releases_inventory)
+     and public.normalize_sponsorship_bucket(a.placement, a.period_kind)
+         = public.normalize_sponsorship_bucket(b.placement, b.period_kind)
+     and tstzrange(a.starts_at, a.ends_at, '[)') && tstzrange(b.starts_at, b.ends_at, '[)')
+    where public.normalize_sponsorship_bucket(a.placement, a.period_kind) in (
+            'statewide_presenting_annual', 'monthly_championship', 'weekly_community', 'fuel_stop'
+          )
+       or (
+         public.normalize_sponsorship_bucket(a.placement, a.period_kind) = 'county_presenting'
+         and public.normalize_sponsorship_county_keys(a.counties, a.county)
+             && public.normalize_sponsorship_county_keys(b.counties, b.county)
+       )
+  ),
+  invalid_intervals as (
+    select
+      s.id as sponsorship_id,
+      null::uuid as conflicting_id,
+      s.state,
+      public.normalize_sponsorship_bucket(s.placement, s.period_kind) as bucket,
+      'invalid_interval'::text as kind,
+      format('Invalid half-open interval on sponsorship %s (%s -> %s)', s.id, s.starts_at, s.ends_at) as message
+    from public.sponsorships s
+    where s.starts_at is null or s.ends_at is null or s.ends_at <= s.starts_at
+  ),
+  all_issues as (
+    select * from slot_overlaps
+    union all
+    select * from invalid_intervals
+  )
+  select coalesce(jsonb_agg(to_jsonb(all_issues.*)), '[]'::jsonb)
+  into v_issues
+  from all_issues;
+
+  return jsonb_build_object(
+    'ok', jsonb_array_length(v_issues) = 0,
+    'issueCount', jsonb_array_length(v_issues),
+    'issues', v_issues
+  );
+end;
+$$;
+revoke all on function public.check_sponsorship_inventory_readiness() from public, anon;
+grant execute on function public.check_sponsorship_inventory_readiness() to authenticated;
+
+create or replace function public.get_live_sponsorships() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_today date := public.chicago_today();
+  v_now timestamptz := now();
+  v_uid uuid := auth.uid();
+  v_flights jsonb;
+  v_roster jsonb;
+  v_offers jsonb;
+begin
+  select coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) into v_flights
+  from (
+    select
+      sp.id,
+      sp.sponsor_id as "sponsorId",
+      s.name as "sponsorName",
+      s.tagline as "sponsorTagline",
+      s.logo_url as "sponsorLogoUrl",
+      s.website_url as "sponsorUrl",
+      s.category,
+      coalesce(nullif(btrim(sp.industry_category), ''), s.category) as "industryCategory",
+      s.brand_color as "brandColor",
+      s.home_town as "homeTown",
+      s.home_county as "homeCounty",
+      sp.placement,
+      sp.state,
+      sp.period_kind as "periodKind",
+      sp.period_key as "periodKey",
+      sp.county,
+      sp.counties,
+      sp.starts_on as "startsOn",
+      sp.ends_on as "endsOn",
+      sp.starts_at as "startsAt",
+      sp.ends_at as "endsAt",
+      sp.exclusivity_scope as "exclusivityScope",
+      sp.status,
+      sp.creative
+    from public.sponsorships sp
+    join public.sponsors s on s.id = sp.sponsor_id
+    where sp.status in ('approved', 'live', 'active')
+      and (
+        (sp.starts_at is not null and sp.ends_at is not null and v_now >= sp.starts_at and v_now < sp.ends_at)
+        or (sp.starts_at is null and v_today between sp.starts_on and sp.ends_on)
+      )
+      and public.sponsor_is_cleared(s.id)
+    order by sp.county nulls last, sp.starts_at desc nulls last, sp.starts_on desc
+  ) t;
+
+  select coalesce(jsonb_agg(to_jsonb(r.*)), '[]'::jsonb) into v_roster
+  from (
+    select distinct
+      s.id,
+      s.name,
+      s.tagline,
+      s.logo_url as "logoUrl",
+      s.website_url as "websiteUrl",
+      s.category,
+      s.brand_color as "brandColor",
+      s.home_town as "homeTown",
+      s.home_county as "homeCounty"
+    from public.sponsors s
+    where public.sponsor_is_cleared(s.id)
+      and exists (
+        select 1 from public.sponsorships sp
+        where sp.sponsor_id = s.id
+          and sp.status in ('approved', 'live', 'active')
+          and (
+            (sp.starts_at is not null and sp.ends_at is not null and v_now >= sp.starts_at and v_now < sp.ends_at)
+            or (sp.starts_at is null and v_today between sp.starts_on and sp.ends_on)
+          )
+      )
+    order by s.name asc
+  ) r;
+
+  select coalesce(jsonb_agg(to_jsonb(o.*)), '[]'::jsonb) into v_offers
+  from (
+    select
+      so.id,
+      so.sponsor_id as "sponsorId",
+      so.sponsorship_id as "sponsorshipId",
+      s.name as "sponsorName",
+      s.tagline as "sponsorTagline",
+      s.logo_url as "sponsorLogoUrl",
+      s.website_url as "sponsorUrl",
+      s.brand_color as "brandColor",
+      so.title,
+      so.summary,
+      so.terms,
+      so.unlock_rule as "unlockRule",
+      so.unlock_county as "unlockCounty",
+      so.starts_on as "startsOn",
+      so.ends_on as "endsOn",
+      (select count(*)::int from public.offer_codes c where c.offer_id = so.id and c.claimed_by is null) as "remainingCodes",
+      case when v_uid is null then null else (
+        select oc.code from public.offer_claims oc where oc.offer_id = so.id and oc.player_id = v_uid limit 1
+      ) end as "claimedCode"
+    from public.sponsor_offers so
+    join public.sponsors s on s.id = so.sponsor_id
+    where so.active = true
+      and v_today between so.starts_on and so.ends_on
+      and public.sponsor_is_cleared(s.id)
+    order by so.ends_on asc, so.title asc
+  ) o;
+
+  return jsonb_build_object(
+    'day', v_today,
+    'sponsorships', v_flights,
+    'roster', v_roster,
+    'offers', v_offers
+  );
+end;
+$$;
+grant execute on function public.get_live_sponsorships() to anon, authenticated;
+
+create or replace function public.record_sponsor_events(p_events jsonb, p_reach_token text default null)
+returns int
+language plpgsql security definer set search_path = public as $$
+declare
+  v_today date := public.chicago_today();
+  v_now timestamptz := now();
+  v_minute timestamptz := date_trunc('minute', v_now);
+  v_actor text := coalesce(auth.uid()::text, 'tok:' || left(coalesce(nullif(btrim(p_reach_token), ''), 'anon'), 64));
+  v_reach_hash text := md5('pfi-reach:' || v_today::text || ':' || v_actor);
+  v_used int := 0;
+  v_accepted int := 0;
+  v_item jsonb;
+  v_sponsorship_id uuid;
+  v_sponsor_id uuid;
+  v_placement text;
+  v_surface text;
+  v_kind text;
+begin
+  if jsonb_typeof(p_events) <> 'array' then
+    return 0;
+  end if;
+
+  insert into public.sponsor_event_rate (actor_key, window_minute, event_count)
+  values (v_actor, v_minute, 0)
+  on conflict (actor_key, window_minute) do nothing;
+
+  select event_count into v_used
+  from public.sponsor_event_rate
+  where actor_key = v_actor and window_minute = v_minute;
+
+  for v_item in select value from jsonb_array_elements(p_events) limit 25 loop
+    exit when v_used + v_accepted >= 120;
+    begin
+      v_sponsorship_id := (v_item ->> 'sponsorshipId')::uuid;
+    exception when others then
+      continue;
+    end;
+    v_surface := left(regexp_replace(coalesce(v_item ->> 'surface', ''), '[^a-z0-9_-]', '', 'g'), 40);
+    v_kind := coalesce(v_item ->> 'kind', '');
+    if v_surface = ''
+       or v_surface in ('active_gameplay', 'puzzle_tile', 'neighbor_photo_overlay', 'exported_postcard')
+       or v_kind not in ('impression', 'tap') then
+      continue;
+    end if;
+
+    select sp.sponsor_id, sp.placement
+    into v_sponsor_id, v_placement
+    from public.sponsorships sp
+    where sp.id = v_sponsorship_id
+      and sp.status in ('approved', 'live', 'active')
+      and (
+        (sp.starts_at is not null and sp.ends_at is not null and v_now >= sp.starts_at and v_now < sp.ends_at)
+        or (sp.starts_at is null and v_today between sp.starts_on and sp.ends_on)
+      )
+      and public.sponsor_is_cleared(sp.sponsor_id);
+
+    if v_sponsor_id is null then
+      continue;
+    end if;
+
+    insert into public.sponsor_daily_stats (
+      sponsor_id, sponsorship_id, placement, surface, chicago_day, impressions, taps
+    ) values (
+      v_sponsor_id,
+      v_sponsorship_id,
+      v_placement,
+      v_surface,
+      v_today,
+      case when v_kind = 'impression' then 1 else 0 end,
+      case when v_kind = 'tap' then 1 else 0 end
+    )
+    on conflict (sponsorship_id, surface, chicago_day) do update set
+      impressions = public.sponsor_daily_stats.impressions + excluded.impressions,
+      taps = public.sponsor_daily_stats.taps + excluded.taps;
+
+    insert into public.sponsor_daily_reach (sponsor_id, surface, chicago_day, anon_reach_hash)
+    values (v_sponsor_id, v_surface, v_today, v_reach_hash)
+    on conflict do nothing;
+
+    if v_placement in ('prize_presenter', 'weekly_community', 'monthly_championship', 'statewide_presenting_annual') then
+      update public.prizes
+      set banner_impressions = banner_impressions + case when v_kind = 'impression' then 1 else 0 end,
+          banner_taps = banner_taps + case when v_kind = 'tap' then 1 else 0 end
+      where sponsorship_id = v_sponsorship_id;
+    end if;
+
+    v_accepted := v_accepted + 1;
+  end loop;
+
+  if v_accepted > 0 then
+    update public.sponsor_event_rate
+    set event_count = event_count + v_accepted
+    where actor_key = v_actor and window_minute = v_minute;
+  end if;
+
+  delete from public.sponsor_event_rate where window_minute < now() - interval '1 hour';
+
+  return v_accepted;
+end;
+$$;
+grant execute on function public.record_sponsor_events(jsonb, text) to anon, authenticated;
+
+create or replace function public.sync_prize_from_flight() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  v_sponsor public.sponsors;
+  v_title text := btrim(coalesce(new.creative ->> 'prizeTitle', new.creative ->> 'headline', ''));
+  v_desc text := left(btrim(coalesce(new.creative ->> 'prizeDescription', '')), 280);
+  v_arv numeric := 0;
+  v_period_kind text := coalesce(
+    new.period_kind,
+    case new.placement
+      when 'weekly_community' then 'week'
+      when 'monthly_championship' then 'month'
+      when 'statewide_presenting_annual' then 'year'
+      else null
+    end
+  );
+begin
+  if new.placement not in ('prize_presenter', 'weekly_community', 'monthly_championship', 'statewide_presenting_annual')
+     or v_period_kind is null
+     or new.period_key is null then
+    return new;
+  end if;
+  if new.status not in ('approved', 'live', 'active') or char_length(v_title) < 3 then
+    return new;
+  end if;
+
+  begin
+    v_arv := greatest(0, coalesce((new.creative ->> 'arvUsd')::numeric, 0));
+  exception when others then
+    v_arv := 0;
+  end;
+
+  select * into v_sponsor from public.sponsors where id = new.sponsor_id;
+  if v_sponsor.id is null then
+    return new;
+  end if;
+
+  insert into public.prizes (
+    period_kind, period_key, sponsor_id, sponsorship_id,
+    sponsor_name, sponsor_tagline, sponsor_url, sponsor_logo_url,
+    title, description, arv_usd
+  ) values (
+    v_period_kind,
+    new.period_key,
+    v_sponsor.id,
+    new.id,
+    v_sponsor.name,
+    v_sponsor.tagline,
+    v_sponsor.website_url,
+    case when v_sponsor.logo_approved_at is not null then v_sponsor.logo_url else null end,
+    left(v_title, 100),
+    v_desc,
+    v_arv
+  )
+  on conflict (period_kind, period_key) do update set
+    sponsor_id = excluded.sponsor_id,
+    sponsorship_id = excluded.sponsorship_id,
+    sponsor_name = excluded.sponsor_name,
+    sponsor_tagline = excluded.sponsor_tagline,
+    sponsor_url = excluded.sponsor_url,
+    sponsor_logo_url = excluded.sponsor_logo_url,
+    title = excluded.title,
+    description = excluded.description,
+    arv_usd = excluded.arv_usd;
+
+  return new;
+end;
+$$;
+drop trigger if exists trg_sync_prize_from_flight on public.sponsorships;
+create trigger trg_sync_prize_from_flight
+  after insert or update on public.sponsorships
+  for each row execute function public.sync_prize_from_flight();
+
+-- ============================================================================
+-- PR 3: Regional Neighbor Perks Service Areas & Preserved Historical Claims
+-- ============================================================================
+alter table public.sponsor_offers
+  add column if not exists state text not null default 'IA',
+  add column if not exists primary_county text,
+  add column if not exists primary_town text,
+  add column if not exists service_area_mode text not null default 'single_county',
+  add column if not exists service_counties text[] not null default '{}'::text[],
+  add column if not exists redemption_locations text not null default '',
+  add column if not exists featured_counties text[] not null default '{}'::text[],
+  add column if not exists status text not null default 'active';
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'sponsor_offers_service_area_mode_check'
+      and conrelid = 'public.sponsor_offers'::regclass
+  ) then
+    alter table public.sponsor_offers
+      add constraint sponsor_offers_service_area_mode_check
+      check (service_area_mode in ('single_county', 'multi_county', 'statewide'));
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'sponsor_offers_status_check'
+      and conrelid = 'public.sponsor_offers'::regclass
+  ) then
+    alter table public.sponsor_offers
+      add constraint sponsor_offers_status_check
+      check (status in ('draft', 'active', 'paused', 'expired', 'archived'));
+  end if;
+end $$;
+
+create index if not exists idx_sponsor_offers_state_status
+  on public.sponsor_offers (state, status, starts_on, ends_on);
+
+create or replace function public.get_live_sponsorships()
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_today date := public.chicago_today();
+  v_now timestamptz := now();
+  v_uid uuid := auth.uid();
+  v_flights jsonb;
+  v_roster jsonb;
+  v_offers jsonb;
+  v_claimed_offers jsonb;
+begin
+  select coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) into v_flights
+  from (
+    select
+      sp.id,
+      sp.sponsor_id as "sponsorId",
+      s.name as "sponsorName",
+      s.tagline as "sponsorTagline",
+      s.logo_url as "sponsorLogoUrl",
+      s.website_url as "sponsorUrl",
+      s.category,
+      coalesce(nullif(btrim(sp.industry_category), ''), s.category) as "industryCategory",
+      s.brand_color as "brandColor",
+      s.home_town as "homeTown",
+      s.home_county as "homeCounty",
+      sp.placement,
+      sp.state,
+      sp.period_kind as "periodKind",
+      sp.period_key as "periodKey",
+      sp.county,
+      sp.counties,
+      sp.starts_on as "startsOn",
+      sp.ends_on as "endsOn",
+      sp.starts_at as "startsAt",
+      sp.ends_at as "endsAt",
+      sp.exclusivity_scope as "exclusivityScope",
+      sp.status,
+      sp.creative
+    from public.sponsorships sp
+    join public.sponsors s on s.id = sp.sponsor_id
+    where sp.status in ('approved', 'live', 'active')
+      and (
+        (sp.starts_at is not null and sp.ends_at is not null and v_now >= sp.starts_at and v_now < sp.ends_at)
+        or (sp.starts_at is null and v_today between sp.starts_on and sp.ends_on)
+      )
+      and public.sponsor_is_cleared(s.id)
+    order by sp.county nulls last, sp.starts_at desc nulls last, sp.starts_on desc
+  ) t;
+
+  select coalesce(jsonb_agg(to_jsonb(r.*)), '[]'::jsonb) into v_roster
+  from (
+    select distinct
+      s.id,
+      s.name,
+      s.tagline,
+      s.logo_url as "logoUrl",
+      s.website_url as "websiteUrl",
+      s.category,
+      s.brand_color as "brandColor",
+      s.home_town as "homeTown",
+      s.home_county as "homeCounty"
+    from public.sponsors s
+    where public.sponsor_is_cleared(s.id)
+      and exists (
+        select 1 from public.sponsorships sp
+        where sp.sponsor_id = s.id
+          and sp.status in ('approved', 'live', 'active')
+          and (
+            (sp.starts_at is not null and sp.ends_at is not null and v_now >= sp.starts_at and v_now < sp.ends_at)
+            or (sp.starts_at is null and v_today between sp.starts_on and sp.ends_on)
+          )
+      )
+    order by s.name asc
+  ) r;
+
+  select coalesce(jsonb_agg(to_jsonb(o.*)), '[]'::jsonb) into v_offers
+  from (
+    select
+      so.id,
+      so.sponsor_id as "sponsorId",
+      so.sponsorship_id as "sponsorshipId",
+      s.name as "sponsorName",
+      s.tagline as "sponsorTagline",
+      s.logo_url as "sponsorLogoUrl",
+      s.website_url as "sponsorUrl",
+      s.brand_color as "brandColor",
+      s.category,
+      coalesce(nullif(btrim(so.primary_county), ''), s.home_county) as "primaryCounty",
+      coalesce(nullif(btrim(so.primary_town), ''), s.home_town) as "primaryTown",
+      so.state,
+      so.service_area_mode as "serviceAreaMode",
+      so.service_counties as "serviceCounties",
+      so.redemption_locations as "redemptionLocations",
+      so.featured_counties as "featuredCounties",
+      so.title,
+      so.summary,
+      so.terms,
+      so.unlock_rule as "unlockRule",
+      so.unlock_county as "unlockCounty",
+      so.starts_on as "startsOn",
+      so.ends_on as "endsOn",
+      so.created_at as "publishedAt",
+      so.status,
+      so.active,
+      (select count(*)::int from public.offer_codes c where c.offer_id = so.id and c.claimed_by is null) as "remainingCodes",
+      case when v_uid is null then null else (
+        select oc.code from public.offer_claims oc where oc.offer_id = so.id and oc.player_id = v_uid limit 1
+      ) end as "claimedCode",
+      case when v_uid is null then null else (
+        select oc.claimed_at from public.offer_claims oc where oc.offer_id = so.id and oc.player_id = v_uid limit 1
+      ) end as "claimedAt",
+      case when v_uid is null then null else (
+        select oc.redeemed_at from public.offer_claims oc where oc.offer_id = so.id and oc.player_id = v_uid limit 1
+      ) end as "redeemedAt"
+    from public.sponsor_offers so
+    join public.sponsors s on s.id = so.sponsor_id
+    where so.active = true
+      and so.status = 'active'
+      and v_today between so.starts_on and so.ends_on
+      and public.sponsor_is_cleared(s.id)
+      and exists (
+        select 1 from public.offer_codes c
+        where c.offer_id = so.id and c.claimed_by is null
+      )
+    order by so.ends_on asc, so.title asc
+  ) o;
+
+  if v_uid is null then
+    v_claimed_offers := '[]'::jsonb;
+  else
+    select coalesce(jsonb_agg(to_jsonb(co.*)), '[]'::jsonb) into v_claimed_offers
+    from (
+      select
+        oc.offer_id as "offerId",
+        oc.code,
+        oc.claimed_at as "claimedAt",
+        oc.redeemed_at as "redeemedAt",
+        so.sponsor_id as "sponsorId",
+        s.name as "sponsorName",
+        s.website_url as "sponsorUrl",
+        s.brand_color as "brandColor",
+        so.title,
+        so.summary,
+        so.terms,
+        so.redemption_locations as "redemptionLocations",
+        coalesce(nullif(btrim(so.primary_county), ''), s.home_county) as "primaryCounty",
+        coalesce(nullif(btrim(so.primary_town), ''), s.home_town) as "primaryTown",
+        so.ends_on as "endsOn"
+      from public.offer_claims oc
+      join public.sponsor_offers so on so.id = oc.offer_id
+      join public.sponsors s on s.id = so.sponsor_id
+      where oc.player_id = v_uid
+      order by oc.claimed_at desc
+    ) co;
+  end if;
+
+  return jsonb_build_object(
+    'day', v_today,
+    'sponsorships', v_flights,
+    'roster', v_roster,
+    'offers', v_offers,
+    'claimedOffers', v_claimed_offers
+  );
+end;
+$$;
+grant execute on function public.get_live_sponsorships() to anon, authenticated;
+
+
+-- ---------- Gameplay Project 9: Server-Authoritative Meta Reward Claims ----------
+-- Mirrors supabase/migrations/20261226000000_meta_reward_claims.sql.
+
+create table if not exists public.player_meta_reward_claims (
+  id uuid primary key default gen_random_uuid(),
+  player_id uuid not null references auth.users on delete cascade,
+  claim_key text not null check (char_length(btrim(claim_key)) between 4 and 120),
+  claim_category text not null check (
+    claim_category in ('daily_mail', 'daily_mission', 'daily_mission_bonus', 'weekly_roadtrip')
+  ),
+  period_key text not null check (period_key ~ '^\d{4}-\d{2}-\d{2}$'),
+  coins_awarded int not null default 0 check (coins_awarded >= 0 and coins_awarded <= 100),
+  boosters_awarded int not null default 0 check (boosters_awarded >= 0 and boosters_awarded <= 1),
+  diesel_awarded int not null default 0 check (diesel_awarded >= 0 and diesel_awarded <= 1),
+  pop_cans_awarded int not null default 0 check (pop_cans_awarded = 0),
+  stamp_id text,
+  claimed_at timestamptz not null default now(),
+  unique (player_id, claim_key)
+);
+
+create unique index if not exists player_meta_reward_claims_daily_mail_day_uidx
+  on public.player_meta_reward_claims (player_id, period_key)
+  where claim_category = 'daily_mail';
+
+create index if not exists player_meta_reward_claims_player_claimed_idx
+  on public.player_meta_reward_claims (player_id, claimed_at desc);
+
+alter table public.player_meta_reward_claims enable row level security;
+
+drop policy if exists "players read own meta reward claims" on public.player_meta_reward_claims;
+create policy "players read own meta reward claims"
+  on public.player_meta_reward_claims for select to authenticated
+  using (player_id = auth.uid() or public.is_admin());
+
+create or replace function public.claim_meta_reward(
+  p_claim_key text,
+  p_claim_category text,
+  p_period_key text,
+  p_coins int default 0,
+  p_boosters int default 0,
+  p_diesel int default 0,
+  p_stamp_id text default null
+) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_uid uuid := auth.uid();
+  v_key text := btrim(coalesce(p_claim_key, ''));
+  v_cat text := lower(btrim(coalesce(p_claim_category, '')));
+  v_period text := btrim(coalesce(p_period_key, ''));
+  v_today date := public.chicago_today();
+  v_expected_period text;
+  v_max_coins int := 0;
+  v_max_boosters int := 0;
+  v_max_diesel int := 0;
+  v_coins int := greatest(0, coalesce(p_coins, 0));
+  v_boosters int := greatest(0, coalesce(p_boosters, 0));
+  v_diesel int := greatest(0, coalesce(p_diesel, 0));
+  v_inserted public.player_meta_reward_claims;
+begin
+  if v_uid is null then
+    raise exception 'Authentication required to claim synced rewards.';
+  end if;
+  if char_length(v_key) < 4 or char_length(v_key) > 120 then
+    raise exception 'Invalid claim key.';
+  end if;
+  if v_cat not in ('daily_mail', 'daily_mission', 'daily_mission_bonus', 'weekly_roadtrip') then
+    raise exception 'Invalid meta reward category.';
+  end if;
+
+  if v_cat = 'weekly_roadtrip' then
+    v_expected_period := to_char(public.chicago_week_start(v_today), 'YYYY-MM-DD');
+    v_max_coins := 100;
+    v_max_boosters := 1;
+    v_max_diesel := 1;
+  elsif v_cat = 'daily_mail' then
+    v_expected_period := to_char(v_today, 'YYYY-MM-DD');
+    v_max_coins := 60;
+    v_max_boosters := 1;
+    v_max_diesel := 1;
+  elsif v_cat = 'daily_mission' then
+    v_expected_period := to_char(v_today, 'YYYY-MM-DD');
+    v_max_coins := 20;
+    v_max_boosters := 0;
+    v_max_diesel := 0;
+  else
+    v_expected_period := to_char(v_today, 'YYYY-MM-DD');
+    v_max_coins := 40;
+    v_max_boosters := 0;
+    v_max_diesel := 0;
+  end if;
+
+  if v_period <> v_expected_period then
+    return jsonb_build_object(
+      'claimed', false,
+      'alreadyClaimed', false,
+      'reason', 'period_mismatch',
+      'expectedPeriod', v_expected_period,
+      'coins', 0,
+      'boosters', 0,
+      'diesel', 0,
+      'popCans', 0
+    );
+  end if;
+
+  v_coins := least(v_coins, v_max_coins);
+  v_boosters := least(v_boosters, v_max_boosters);
+  v_diesel := least(v_diesel, v_max_diesel);
+
+  insert into public.player_meta_reward_claims (
+    player_id,
+    claim_key,
+    claim_category,
+    period_key,
+    coins_awarded,
+    boosters_awarded,
+    diesel_awarded,
+    pop_cans_awarded,
+    stamp_id
+  ) values (
+    v_uid,
+    v_key,
+    v_cat,
+    v_period,
+    v_coins,
+    v_boosters,
+    v_diesel,
+    0,
+    nullif(btrim(coalesce(p_stamp_id, '')), '')
+  )
+  on conflict do nothing
+  returning * into v_inserted;
+
+  if v_inserted.id is null then
+    return jsonb_build_object(
+      'claimed', false,
+      'alreadyClaimed', true,
+      'claimKey', v_key,
+      'coins', 0,
+      'boosters', 0,
+      'diesel', 0,
+      'popCans', 0
+    );
+  end if;
+
+  return jsonb_build_object(
+    'claimed', true,
+    'alreadyClaimed', false,
+    'claimKey', v_inserted.claim_key,
+    'coins', v_inserted.coins_awarded,
+    'boosters', v_inserted.boosters_awarded,
+    'diesel', v_inserted.diesel_awarded,
+    'popCans', 0
+  );
+end;
+$$;
+revoke all on function public.claim_meta_reward(text, text, text, int, int, int, text) from public, anon;
+grant execute on function public.claim_meta_reward(text, text, text, int, int, int, text) to authenticated;
+
+create or replace function public.list_my_meta_reward_claims(
+  p_since date default null
+) returns table (
+  claim_key text,
+  claim_category text,
+  period_key text,
+  stamp_id text,
+  claimed_at timestamptz
+)
+language sql security definer set search_path = public as $$
+  select
+    c.claim_key,
+    c.claim_category,
+    c.period_key,
+    c.stamp_id,
+    c.claimed_at
+  from public.player_meta_reward_claims c
+  where c.player_id = auth.uid()
+    and (p_since is null or c.claimed_at >= p_since::timestamptz)
+  order by c.claimed_at desc
+  limit 200;
+$$;
+revoke all on function public.list_my_meta_reward_claims(date) from public, anon;
+grant execute on function public.list_my_meta_reward_claims(date) to authenticated;
+
+-- ---------- Project 11: Seasonal Postcard Collections, Archive & Participation Analytics ----------
+create table if not exists public.seasonal_collections (
+  id text primary key check (id ~ '^[a-z0-9][a-z0-9-]{2,79}$'),
+  template_slug text not null check (char_length(template_slug) between 2 and 64),
+  year int not null check (year between 2025 and 2100),
+  title text not null check (char_length(title) between 2 and 120),
+  subtitle text not null default '' check (char_length(subtitle) <= 180),
+  description text not null default '' check (char_length(description) <= 500),
+  theme_id text not null default 'winter_frost' check (char_length(theme_id) between 2 and 40),
+  starts_on date not null,
+  ends_on date not null,
+  status text not null default 'draft' check (status in ('draft', 'scheduled', 'active', 'archived')),
+  stamp_id text not null check (char_length(stamp_id) between 2 and 80),
+  stamp_title text not null check (char_length(stamp_title) between 2 and 100),
+  stamp_subtitle text not null default '' check (char_length(stamp_subtitle) <= 120),
+  reward_cosmetic_id text,
+  sponsor_id uuid references public.sponsors (id) on delete set null,
+  sponsorship_id uuid references public.sponsorships (id) on delete set null,
+  postcards jsonb not null default '[]'::jsonb check (jsonb_typeof(postcards) = 'array'),
+  starts_count int not null default 0 check (starts_count >= 0),
+  postcard_clears_count int not null default 0 check (postcard_clears_count >= 0),
+  live_completions_count int not null default 0 check (live_completions_count >= 0),
+  archive_completions_count int not null default 0 check (archive_completions_count >= 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint seasonal_collections_date_order check (ends_on >= starts_on)
+);
+
+create index if not exists seasonal_collections_status_dates_idx
+  on public.seasonal_collections (status, starts_on desc, ends_on desc);
+
+alter table public.seasonal_collections enable row level security;
+
+drop policy if exists "public read published seasonal collections" on public.seasonal_collections;
+create policy "public read published seasonal collections"
+  on public.seasonal_collections
+  for select
+  to anon, authenticated
+  using (
+    status in ('active', 'archived')
+    and starts_on <= (now() at time zone 'America/Chicago')::date
+  );
+
+drop policy if exists "admins manage seasonal collections" on public.seasonal_collections;
+create policy "admins manage seasonal collections"
+  on public.seasonal_collections
+  for all
+  to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
+create or replace function public.record_seasonal_collection_metric(
+  p_collection_id text,
+  p_event text
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_today date := (now() at time zone 'America/Chicago')::date;
+  v_updated int := 0;
+begin
+  if p_collection_id is null or char_length(trim(p_collection_id)) < 3 then
+    return false;
+  end if;
+
+  if p_event = 'start' then
+    update public.seasonal_collections
+    set starts_count = starts_count + 1
+    where id = p_collection_id
+      and status in ('active', 'archived')
+      and starts_on <= v_today;
+  elsif p_event = 'postcard_clear' then
+    update public.seasonal_collections
+    set postcard_clears_count = postcard_clears_count + 1
+    where id = p_collection_id
+      and status in ('active', 'archived')
+      and starts_on <= v_today;
+  elsif p_event = 'live_complete' then
+    update public.seasonal_collections
+    set live_completions_count = live_completions_count + 1
+    where id = p_collection_id
+      and status = 'active'
+      and starts_on <= v_today
+      and ends_on >= v_today;
+  elsif p_event = 'archive_complete' then
+    update public.seasonal_collections
+    set archive_completions_count = archive_completions_count + 1
+    where id = p_collection_id
+      and status in ('active', 'archived')
+      and starts_on <= v_today;
+  else
+    return false;
+  end if;
+
+  get diagnostics v_updated = row_count;
+  return v_updated > 0;
+end;
+$$;
+
+revoke all on function public.record_seasonal_collection_metric(text, text) from public;
+grant execute on function public.record_seasonal_collection_metric(text, text) to anon, authenticated;
+
+create or replace function public.audit_seasonal_collection_change()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_id text := coalesce(new.id, old.id);
+  v_status text := coalesce(new.status, old.status);
+  v_year int := coalesce(new.year, old.year);
+begin
+  if auth.uid() is not null and public.is_admin() then
+    insert into public.admin_audit_log (
+      actor_id,
+      actor_email,
+      action,
+      entity_type,
+      entity_id,
+      summary,
+      meta
+    ) values (
+      auth.uid(),
+      '',
+      left(lower(tg_op) || '_seasonal_collection', 80),
+      'seasonal_collections',
+      left(coalesce(v_id, ''), 120),
+      left(format('%s seasonal collection %s (%s)', initcap(lower(tg_op)), coalesce(v_id, ''), coalesce(v_status, '')), 300),
+      jsonb_build_object(
+        'status', v_status,
+        'year', v_year,
+        'starts_on', coalesce(new.starts_on, old.starts_on),
+        'ends_on', coalesce(new.ends_on, old.ends_on),
+        'postcard_count', case when new.postcards is not null then jsonb_array_length(new.postcards) else 0 end
+      )
+    );
+  end if;
+  return coalesce(new, old);
+end;
+$$;
+
+drop trigger if exists trg_audit_seasonal_collections on public.seasonal_collections;
+create trigger trg_audit_seasonal_collections
+  after insert or update or delete on public.seasonal_collections
+  for each row execute function public.audit_seasonal_collection_change();

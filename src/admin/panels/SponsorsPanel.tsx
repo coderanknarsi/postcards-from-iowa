@@ -8,18 +8,27 @@ import {
   ImagePlus,
   RefreshCw,
 } from 'lucide-react';
-import { APP_NAME } from '../../brand';
+import { APP_NAME, MIDWEST_STATES } from '../../brand';
 import { SponsorLockup } from '../../SponsorLockup';
 import {
-  findSponsorshipConflicts,
+  checkSponsorshipConflicts,
+  chicagoDateRangeToHalfOpen,
+  DEFAULT_SPONSOR_STATE,
+  EXCLUSIVITY_SCOPE_LABELS,
   isSponsorClearedToPublish,
   MAX_SPONSOR_LOGO_BYTES,
+  PAYMENT_STATUS_LABELS,
   SPONSOR_CATEGORY_LABELS,
+  SPONSORSHIP_INVENTORY_RULES,
+  SPONSORSHIP_STATUS_LABELS,
+  statusIsPubliclyActive,
   validateSponsorInput,
   validateSponsorLogoMeta,
+  type ExclusivityScope,
   type SponsorAdminRecord,
   type SponsorCategory,
   type SponsorshipFlight,
+  type SponsorshipPaymentStatus,
   type SponsorshipPlacement,
   type SponsorshipStatus,
 } from '../../sponsors';
@@ -67,17 +76,24 @@ export function SponsorsPanel({ onToast }: { onToast: (msg: string) => void }) {
   const [internalNotes, setInternalNotes] = useState('');
   const logoInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Flight state
+  // Flight & contract state
   const today = chicagoDateKey();
   const [flId, setFlId] = useState<string | undefined>(undefined);
   const [flSponsorId, setFlSponsorId] = useState('');
-  const [flPlacement, setFlPlacement] = useState<SponsorshipPlacement>('prize_presenter');
+  const [flPlacement, setFlPlacement] = useState<SponsorshipPlacement>('weekly_community');
+  const [flState, setFlState] = useState<string>(DEFAULT_SPONSOR_STATE);
   const [flPeriodKind, setFlPeriodKind] = useState<LeaderboardPeriod>('week');
   const [flPeriodKey, setFlPeriodKey] = useState(() => chicagoPeriodKey('week'));
-  const [flCounty, setFlCounty] = useState('');
+  const [flCounties, setFlCounties] = useState<string[]>([]);
   const [flStart, setFlStart] = useState(today);
-  const [flEnd, setFlEnd] = useState(() => shiftDay(today, 30));
-  const [flStatus, setFlStatus] = useState<SponsorshipStatus>('live');
+  const [flEnd, setFlEnd] = useState(() => shiftDay(today, 6));
+  const [flStatus, setFlStatus] = useState<SponsorshipStatus>('reserved');
+  const [flExclusivity, setFlExclusivity] = useState<ExclusivityScope>('placement_default');
+  const [flPauseReleases, setFlPauseReleases] = useState(false);
+  const [flContractValueUsd, setFlContractValueUsd] = useState('');
+  const [flPaymentStatus, setFlPaymentStatus] = useState<SponsorshipPaymentStatus>('unpaid');
+  const [flContractNotes, setFlContractNotes] = useState('');
+  const [flSaveError, setFlSaveError] = useState<string | null>(null);
   const [flHeadline, setFlHeadline] = useState('');
   const [flSubline, setFlSubline] = useState('');
   const [flCta, setFlCta] = useState('Visit');
@@ -238,26 +254,81 @@ export function SponsorsPanel({ onToast }: { onToast: (msg: string) => void }) {
     }
   };
 
-  const liveConflicts = useMemo(
-    () =>
-      findSponsorshipConflicts(
-        {
-          id: flId ?? '__new__',
-          placement: flPlacement,
-          periodKind: flPlacement === 'prize_presenter' ? flPeriodKind : null,
-          periodKey: flPlacement === 'prize_presenter' ? flPeriodKey : null,
-          county: flPlacement === 'county_postage' ? flCounty || null : null,
-          startsOn: flStart,
-          endsOn: flEnd,
-          status: flStatus,
-        },
-        flights,
-      ),
-    [flId, flPlacement, flPeriodKind, flPeriodKey, flCounty, flStart, flEnd, flStatus, flights],
+  const selectedFlightSponsor = useMemo(
+    () => sponsors.find((s) => s.id === flSponsorId) ?? null,
+    [sponsors, flSponsorId],
   );
 
+  const placementSupportsCounties =
+    flPlacement === 'county_presenting' ||
+    flPlacement === 'county_postage' ||
+    flPlacement === 'featured_neighbor_perk' ||
+    flPlacement === 'standard_neighbor_perk' ||
+    flExclusivity === 'county_industry' ||
+    flExclusivity === 'multi_county_industry';
+
+  const placementUsesPrizePeriod =
+    flPlacement === 'prize_presenter' ||
+    flPlacement === 'weekly_community' ||
+    flPlacement === 'monthly_championship' ||
+    flPlacement === 'statewide_presenting_annual';
+
+  const effectivePeriodKind: LeaderboardPeriod | null =
+    flPlacement === 'weekly_community'
+      ? 'week'
+      : flPlacement === 'monthly_championship'
+        ? 'month'
+        : flPlacement === 'statewide_presenting_annual'
+          ? 'year'
+          : flPlacement === 'prize_presenter'
+            ? flPeriodKind
+            : null;
+
+  const liveConflicts = useMemo(() => {
+    const halfOpen = flEnd >= flStart ? chicagoDateRangeToHalfOpen(flStart, flEnd) : null;
+    return checkSponsorshipConflicts(
+      {
+        id: flId ?? '__new__',
+        sponsorId: flSponsorId,
+        sponsorName: selectedFlightSponsor?.name,
+        category: selectedFlightSponsor?.category,
+        industryCategory: selectedFlightSponsor?.category,
+        placement: flPlacement,
+        state: flState,
+        periodKind: effectivePeriodKind,
+        periodKey: effectivePeriodKind ? flPeriodKey : null,
+        county: placementSupportsCounties && flCounties.length === 1 ? flCounties[0] : null,
+        counties: placementSupportsCounties ? flCounties : [],
+        startsOn: flStart,
+        endsOn: flEnd,
+        startsAt: halfOpen?.startsAt ?? null,
+        endsAt: halfOpen?.endsAt ?? null,
+        status: flStatus,
+        exclusivityScope: flExclusivity,
+        pauseReleasesInventory: flPauseReleases,
+      },
+      flights,
+    );
+  }, [
+    flId,
+    flSponsorId,
+    selectedFlightSponsor,
+    flPlacement,
+    flState,
+    effectivePeriodKind,
+    flPeriodKey,
+    placementSupportsCounties,
+    flCounties,
+    flStart,
+    flEnd,
+    flStatus,
+    flExclusivity,
+    flPauseReleases,
+    flights,
+  ]);
+
   const previewFlight: SponsorshipFlight | null = useMemo(() => {
-    const sp = sponsors.find((s) => s.id === flSponsorId);
+    const sp = selectedFlightSponsor;
     if (!sp) return null;
     return {
       id: flId ?? 'preview-flight',
@@ -267,16 +338,21 @@ export function SponsorsPanel({ onToast }: { onToast: (msg: string) => void }) {
       sponsorLogoUrl: sp.logoUrl,
       sponsorUrl: sp.websiteUrl,
       category: sp.category,
+      industryCategory: sp.category,
       brandColor: sp.brandColor,
       homeTown: sp.homeTown,
       homeCounty: sp.homeCounty,
       placement: flPlacement,
-      periodKind: flPlacement === 'prize_presenter' ? flPeriodKind : null,
-      periodKey: flPlacement === 'prize_presenter' ? flPeriodKey : null,
-      county: flPlacement === 'county_postage' ? flCounty || null : null,
+      state: flState,
+      periodKind: effectivePeriodKind,
+      periodKey: effectivePeriodKind ? flPeriodKey : null,
+      county: placementSupportsCounties && flCounties.length === 1 ? flCounties[0] : null,
+      counties: placementSupportsCounties ? flCounties : [],
       startsOn: flStart,
       endsOn: flEnd,
       status: flStatus,
+      exclusivityScope: flExclusivity,
+      pauseReleasesInventory: flPauseReleases,
       creative: {
         headline: flHeadline || sp.tagline,
         subline: flSubline,
@@ -287,16 +363,19 @@ export function SponsorsPanel({ onToast }: { onToast: (msg: string) => void }) {
       },
     };
   }, [
-    sponsors,
+    selectedFlightSponsor,
     flId,
-    flSponsorId,
     flPlacement,
-    flPeriodKind,
+    flState,
+    effectivePeriodKind,
     flPeriodKey,
-    flCounty,
+    placementSupportsCounties,
+    flCounties,
     flStart,
     flEnd,
     flStatus,
+    flExclusivity,
+    flPauseReleases,
     flHeadline,
     flSubline,
     flCta,
@@ -309,32 +388,53 @@ export function SponsorsPanel({ onToast }: { onToast: (msg: string) => void }) {
       return;
     }
     setBusy(true);
+    setFlSaveError(null);
     try {
+      const parsedUsd = flContractValueUsd.trim() === '' ? null : Number(flContractValueUsd);
+      const contractValueCents =
+        parsedUsd !== null && Number.isFinite(parsedUsd) && parsedUsd >= 0 ? Math.round(parsedUsd * 100) : null;
+      const halfOpen = chicagoDateRangeToHalfOpen(flStart, flEnd);
       await adminSaveFlight({
         id: flId,
         sponsorId: flSponsorId,
         placement: flPlacement,
-        periodKind: flPlacement === 'prize_presenter' ? flPeriodKind : null,
-        periodKey: flPlacement === 'prize_presenter' ? flPeriodKey : null,
-        county: flPlacement === 'county_postage' ? flCounty || null : null,
+        state: flState,
+        periodKind: effectivePeriodKind,
+        periodKey: effectivePeriodKind ? flPeriodKey : null,
+        county: placementSupportsCounties && flCounties.length === 1 ? flCounties[0] : null,
+        counties: placementSupportsCounties ? flCounties : [],
+        industryCategory: selectedFlightSponsor?.category ?? null,
         startsOn: flStart,
         endsOn: flEnd,
+        startsAt: halfOpen.startsAt,
+        endsAt: halfOpen.endsAt,
         status: flStatus,
+        exclusivityScope: flExclusivity,
+        pauseReleasesInventory: flPauseReleases,
+        contract: {
+          contractValueCents,
+          paymentStatus: flPaymentStatus,
+          internalNotes: flContractNotes.trim(),
+        },
         creative: {
           headline: flHeadline.trim(),
           subline: flSubline.trim(),
           ctaLabel: flCta.trim() || 'Visit',
-          prizeTitle: flPlacement === 'prize_presenter' ? flHeadline.trim() : undefined,
-          prizeDescription: flPlacement === 'prize_presenter' ? flSubline.trim() : undefined,
-          arvUsd: flPlacement === 'prize_presenter' ? Math.max(0, Number(flArv) || 0) : undefined,
+          prizeTitle: placementUsesPrizePeriod ? flHeadline.trim() : undefined,
+          prizeDescription: placementUsesPrizePeriod ? flSubline.trim() : undefined,
+          arvUsd: placementUsesPrizePeriod ? Math.max(0, Number(flArv) || 0) : undefined,
         },
       });
       setFlId(undefined);
       setConfirmLiveFlight(false);
-      onToast('Sponsorship flight saved.');
+      setFlSaveError(null);
+      onToast('Sponsorship saved.');
       await refreshAll();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Could not save sponsorship flight.');
+      const message = err instanceof Error ? err.message : 'Could not save sponsorship.';
+      setFlSaveError(message);
+      setConfirmLiveFlight(false);
+      onToast(message);
     } finally {
       setBusy(false);
     }
@@ -550,79 +650,208 @@ export function SponsorsPanel({ onToast }: { onToast: (msg: string) => void }) {
                 </select>
               </label>
               <label className="adm-field">
-                <span>Placement Package</span>
-                <select value={flPlacement} onChange={(e) => setFlPlacement(e.target.value as SponsorshipPlacement)}>
-                  <option value="prize_presenter">Prize Presenter (Home + Ranks + Victory)</option>
-                  <option value="fuel_stop">Fuel Stop Sponsor (Exclusive)</option>
-                  <option value="county_postage">County Postcard Postage</option>
-                  <option value="sponsored_puzzle">Sponsored Weekly Puzzle Slot</option>
-                  <option value="supporting">Supporting Roster Listing</option>
+                <span>Placement Type</span>
+                <select
+                  value={flPlacement}
+                  onChange={(e) => {
+                    const next = e.target.value as SponsorshipPlacement;
+                    setFlPlacement(next);
+                    setFlSaveError(null);
+                    if (next === 'weekly_community') {
+                      setFlPeriodKind('week');
+                      setFlPeriodKey(chicagoPeriodKey('week'));
+                    } else if (next === 'monthly_championship') {
+                      setFlPeriodKind('month');
+                      setFlPeriodKey(chicagoPeriodKey('month'));
+                    } else if (next === 'statewide_presenting_annual') {
+                      setFlPeriodKind('year');
+                      setFlPeriodKey(chicagoPeriodKey('year'));
+                    }
+                  }}
+                >
+                  <optgroup label="Commercial Placements">
+                    {(Object.keys(SPONSORSHIP_INVENTORY_RULES) as Array<keyof typeof SPONSORSHIP_INVENTORY_RULES>).map(
+                      (key) => (
+                        <option key={key} value={key}>
+                          {SPONSORSHIP_INVENTORY_RULES[key].label}
+                        </option>
+                      ),
+                    )}
+                  </optgroup>
+                  <optgroup label="Legacy Placements">
+                    <option value="prize_presenter">Legacy: Prize Presenter</option>
+                    <option value="county_postage">Legacy: County Postcard Postage</option>
+                    <option value="sponsored_puzzle">Legacy: Sponsored Weekly Puzzle</option>
+                    <option value="fuel_stop">Legacy: Fuel Stop Sponsor</option>
+                    <option value="supporting">Supporting Roster Listing</option>
+                  </optgroup>
                 </select>
               </label>
 
-              {flPlacement === 'prize_presenter' && (
+              <label className="adm-field">
+                <span>State</span>
+                <select value={flState} onChange={(e) => setFlState(e.target.value)}>
+                  {MIDWEST_STATES.map((st) => (
+                    <option key={st.code} value={st.code}>
+                      {st.code} — {st.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="adm-field">
+                <span>Exclusivity Scope</span>
+                <select
+                  value={flExclusivity}
+                  onChange={(e) => {
+                    setFlExclusivity(e.target.value as ExclusivityScope);
+                    setFlSaveError(null);
+                  }}
+                >
+                  {(Object.keys(EXCLUSIVITY_SCOPE_LABELS) as ExclusivityScope[]).map((scope) => (
+                    <option key={scope} value={scope}>
+                      {EXCLUSIVITY_SCOPE_LABELS[scope]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {placementUsesPrizePeriod && (
                 <>
-                  <label className="adm-field">
-                    <span>Prize Period</span>
-                    <select
-                      value={flPeriodKind}
-                      onChange={(e) => {
-                        const next = e.target.value as LeaderboardPeriod;
-                        setFlPeriodKind(next);
-                        setFlPeriodKey(chicagoPeriodKey(next));
-                      }}
-                    >
-                      <option value="week">Weekly</option>
-                      <option value="month">Monthly</option>
-                      <option value="year">Year-End Grand</option>
-                    </select>
-                  </label>
+                  {flPlacement === 'prize_presenter' && (
+                    <label className="adm-field">
+                      <span>Prize Period</span>
+                      <select
+                        value={flPeriodKind}
+                        onChange={(e) => {
+                          const next = e.target.value as LeaderboardPeriod;
+                          setFlPeriodKind(next);
+                          setFlPeriodKey(chicagoPeriodKey(next));
+                        }}
+                      >
+                        <option value="week">Weekly</option>
+                        <option value="month">Monthly</option>
+                        <option value="year">Year-End Grand</option>
+                      </select>
+                    </label>
+                  )}
                   <label className="adm-field">
                     <span>Period Key (CT)</span>
                     <input value={flPeriodKey} onChange={(e) => setFlPeriodKey(e.target.value)} />
                   </label>
                   <label className="adm-field">
-                    <span>Prize ARV ($ USD)</span>
+                    <span>Prize Value ($ USD)</span>
                     <input type="number" min="0" value={flArv} onChange={(e) => setFlArv(e.target.value)} />
                   </label>
                 </>
               )}
 
-              {flPlacement === 'county_postage' && (
+              {placementSupportsCounties && (
                 <label className="adm-field adm-col-span-2">
-                  <span>Target County (or Statewide Adopt-All-Counties Fallback)</span>
-                  <select value={flCounty} onChange={(e) => setFlCounty(e.target.value)}>
-                    <option value="">Statewide (Adopt All Unclaimed Counties)</option>
+                  <span>
+                    Target County / Multi-County Agreement{' '}
+                    <small>(leave unselected for statewide fallback; Ctrl/Cmd-click for multi-county)</small>
+                  </span>
+                  <select
+                    multiple
+                    size={4}
+                    value={flCounties}
+                    onChange={(e) => {
+                      const picked = Array.from(e.target.selectedOptions)
+                        .map((o) => o.value)
+                        .filter(Boolean);
+                      setFlCounties(picked);
+                      setFlSaveError(null);
+                    }}
+                  >
                     {IOWA_COUNTIES.map((c) => (
                       <option key={c} value={`${c} County`}>
                         {c} County
                       </option>
                     ))}
                   </select>
+                  {flCounties.length > 0 && (
+                    <small className="adm-muted">
+                      Selected ({flCounties.length}): {flCounties.join(', ')}{' '}
+                      <button
+                        type="button"
+                        className="adm-btn adm-btn-ghost adm-btn-sm"
+                        style={{ marginLeft: 6, padding: '1px 6px' }}
+                        onClick={() => setFlCounties([])}
+                      >
+                        Clear (Statewide)
+                      </button>
+                    </small>
+                  )}
                 </label>
               )}
 
               <label className="adm-field">
-                <span>Starts On (CT)</span>
-                <input type="date" value={flStart} onChange={(e) => setFlStart(e.target.value)} />
+                <span>Starts On (CT, 00:00 inclusive)</span>
+                <input
+                  type="date"
+                  value={flStart}
+                  onChange={(e) => {
+                    setFlStart(e.target.value);
+                    setFlSaveError(null);
+                  }}
+                />
               </label>
               <label className="adm-field">
-                <span>Ends On (CT)</span>
-                <input type="date" value={flEnd} onChange={(e) => setFlEnd(e.target.value)} />
+                <span>Ends On (CT, exclusive next 00:00)</span>
+                <input
+                  type="date"
+                  value={flEnd}
+                  onChange={(e) => {
+                    setFlEnd(e.target.value);
+                    setFlSaveError(null);
+                  }}
+                />
               </label>
               <label className="adm-field">
-                <span>Status</span>
-                <select value={flStatus} onChange={(e) => setFlStatus(e.target.value as SponsorshipStatus)}>
-                  <option value="draft">Draft</option>
-                  <option value="approved">Approved</option>
-                  <option value="live">Live</option>
-                  <option value="ended">Ended</option>
+                <span>Lifecycle Status</span>
+                <select
+                  value={flStatus}
+                  onChange={(e) => {
+                    setFlStatus(e.target.value as SponsorshipStatus);
+                    setFlSaveError(null);
+                  }}
+                >
+                  {(
+                    [
+                      'draft',
+                      'pending',
+                      'reserved',
+                      'active',
+                      'paused',
+                      'completed',
+                      'expired',
+                      'cancelled',
+                      'approved',
+                      'live',
+                      'ended',
+                    ] as SponsorshipStatus[]
+                  ).map((st) => (
+                    <option key={st} value={st}>
+                      {SPONSORSHIP_STATUS_LABELS[st]}
+                    </option>
+                  ))}
                 </select>
               </label>
               <label className="adm-field">
                 <span>CTA Button Label</span>
                 <input value={flCta} maxLength={22} onChange={(e) => setFlCta(e.target.value)} />
               </label>
+              {flStatus === 'paused' && (
+                <label className="adm-checkbox adm-col-span-2">
+                  <input
+                    type="checkbox"
+                    checked={flPauseReleases}
+                    onChange={(e) => setFlPauseReleases(e.target.checked)}
+                  />
+                  <span>Release inventory slot while paused (default unchecked holds the slot)</span>
+                </label>
+              )}
               <label className="adm-field adm-col-span-2">
                 <span>Headline / Prize Title</span>
                 <input value={flHeadline} onChange={(e) => setFlHeadline(e.target.value)} />
@@ -631,16 +860,62 @@ export function SponsorsPanel({ onToast }: { onToast: (msg: string) => void }) {
                 <span>Subline / Prize Details</span>
                 <input value={flSubline} onChange={(e) => setFlSubline(e.target.value)} />
               </label>
+
+              {/* Admin-only confidential contract fields (isolated in sponsorship_contracts) */}
+              <label className="adm-field">
+                <span>Contract Value ($ USD, Admin-Only)</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  placeholder="500"
+                  value={flContractValueUsd}
+                  onChange={(e) => setFlContractValueUsd(e.target.value)}
+                />
+              </label>
+              <label className="adm-field">
+                <span>Payment Status (Admin-Only)</span>
+                <select
+                  value={flPaymentStatus}
+                  onChange={(e) => setFlPaymentStatus(e.target.value as SponsorshipPaymentStatus)}
+                >
+                  {(Object.keys(PAYMENT_STATUS_LABELS) as SponsorshipPaymentStatus[]).map((ps) => (
+                    <option key={ps} value={ps}>
+                      {PAYMENT_STATUS_LABELS[ps]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="adm-field adm-col-span-2">
+                <span>Internal Contract Notes (Admin-Only — Never Exposed Publicly)</span>
+                <input
+                  value={flContractNotes}
+                  maxLength={2000}
+                  placeholder="Billing cadence, renewal notes, or negotiated terms..."
+                  onChange={(e) => setFlContractNotes(e.target.value)}
+                />
+              </label>
             </div>
 
             {liveConflicts.length > 0 && (
               <div className="adm-callout kind-error">
                 <b>
-                  <AlertTriangle size={14} /> Exclusivity Conflict Detected
+                  <AlertTriangle size={14} /> Inventory Conflict Detected ({liveConflicts.length})
                 </b>
-                <p>
-                  Overlaps with {liveConflicts.map((c) => `${c.sponsorName} (${c.startsOn}–${c.endsOn})`).join(', ')}.
-                </p>
+                {liveConflicts.map((c, idx) => (
+                  <p key={`${c.code}-${idx}`} style={{ marginTop: 4 }}>
+                    {c.reason}
+                  </p>
+                ))}
+              </div>
+            )}
+
+            {flSaveError && liveConflicts.length === 0 && (
+              <div className="adm-callout kind-error">
+                <b>
+                  <AlertTriangle size={14} /> Server Conflict / Validation Error
+                </b>
+                <p>{flSaveError}</p>
               </div>
             )}
 
@@ -650,11 +925,11 @@ export function SponsorsPanel({ onToast }: { onToast: (msg: string) => void }) {
                 className="adm-btn adm-btn-primary"
                 disabled={busy || liveConflicts.length > 0}
                 onClick={() => {
-                  if (flStatus === 'live') setConfirmLiveFlight(true);
+                  if (statusIsPubliclyActive(flStatus)) setConfirmLiveFlight(true);
                   else void commitFlightSave();
                 }}
               >
-                <CheckCircle2 size={15} /> {flId ? 'Update Flight' : 'Save Flight'}
+                <CheckCircle2 size={15} /> {flId ? 'Update Sponsorship' : 'Save Sponsorship'}
               </button>
             </div>
 
@@ -668,12 +943,21 @@ export function SponsorsPanel({ onToast }: { onToast: (msg: string) => void }) {
                     setFlId(fl.id);
                     setFlSponsorId(fl.sponsorId);
                     setFlPlacement(fl.placement);
+                    setFlState(fl.state ?? DEFAULT_SPONSOR_STATE);
                     if (fl.periodKind) setFlPeriodKind(fl.periodKind);
                     if (fl.periodKey) setFlPeriodKey(fl.periodKey);
-                    setFlCounty(fl.county ?? '');
+                    setFlCounties(fl.counties && fl.counties.length > 0 ? fl.counties : fl.county ? [fl.county] : []);
                     setFlStart(fl.startsOn);
                     setFlEnd(fl.endsOn);
                     setFlStatus(fl.status);
+                    setFlExclusivity(fl.exclusivityScope ?? 'placement_default');
+                    setFlPauseReleases(Boolean(fl.pauseReleasesInventory));
+                    setFlContractValueUsd(
+                      fl.contract?.contractValueCents != null ? String(fl.contract.contractValueCents / 100) : '',
+                    );
+                    setFlPaymentStatus(fl.contract?.paymentStatus ?? 'unpaid');
+                    setFlContractNotes(fl.contract?.internalNotes ?? '');
+                    setFlSaveError(null);
                     setFlHeadline(fl.creative.headline ?? fl.creative.prizeTitle ?? '');
                     setFlSubline(fl.creative.subline ?? fl.creative.prizeDescription ?? '');
                     setFlCta(fl.creative.ctaLabel ?? 'Visit');
@@ -681,10 +965,19 @@ export function SponsorsPanel({ onToast }: { onToast: (msg: string) => void }) {
                 >
                   <span>
                     <b>
-                      [{fl.placement}] {fl.sponsorName} {fl.county ? `· ${fl.county}` : ''}
+                      [{fl.state ?? 'IA'} · {fl.placement}] {fl.sponsorName}{' '}
+                      {fl.counties && fl.counties.length > 0
+                        ? `· ${fl.counties.join(', ')}`
+                        : fl.county
+                          ? `· ${fl.county}`
+                          : ''}
                     </b>
                     <small>
                       {fl.startsOn} → {fl.endsOn} · Status: <b>{fl.status}</b>
+                      {fl.exclusivityScope && fl.exclusivityScope !== 'placement_default'
+                        ? ` · ${fl.exclusivityScope}`
+                        : ''}
+                      {fl.contract?.paymentStatus ? ` · Payment: ${fl.contract.paymentStatus}` : ''}
                     </small>
                   </span>
                 </button>

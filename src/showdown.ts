@@ -16,7 +16,7 @@ import {
   type Progress,
   type ShowdownLeague,
 } from './progress';
-import { getSupabase, supabaseConfigured, withTimeout } from './supabase';
+import { ensureAnonymousAuth, getSupabase, supabaseConfigured, withTimeout } from './supabase';
 
 export interface ShowdownStreakStepInfo {
   step: 1 | 2 | 3 | 4 | 5;
@@ -320,17 +320,7 @@ function targetMatchmakingMs(board: ShowdownBoardSpec, currentStreak: number, le
 }
 
 async function ensureShowdownAuthUserId(): Promise<string | null> {
-  if (!supabaseConfigured) return null;
-  try {
-    const supabase = await getSupabase();
-    const { data: existing } = await supabase.auth.getSession();
-    if (existing.session?.user?.id) return existing.session.user.id;
-    const { data, error } = await withTimeout(supabase.auth.signInAnonymously(), 3500);
-    if (error || !data.user) return null;
-    return data.user.id;
-  } catch {
-    return null;
-  }
+  return ensureAnonymousAuth({ timeoutMs: 3500 });
 }
 
 /**

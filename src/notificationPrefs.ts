@@ -7,7 +7,7 @@
  */
 import { Capacitor } from '@capacitor/core';
 import { STORAGE_PREFIX } from './brand';
-import { getSupabase, supabaseConfigured, withTimeout } from './supabase';
+import { getAuthenticatedUserId, getSupabase, supabaseConfigured, withTimeout } from './supabase';
 
 export const NOTIFICATION_PREFS_STORAGE_KEY = `${STORAGE_PREFIX}:notification-prefs:v1`;
 
@@ -78,10 +78,9 @@ export async function syncNotificationPrefsToCloud(
   saveNotificationPrefsLocal(prefs);
   if (!supabaseConfigured) return false;
   try {
-    const supabase = await getSupabase();
-    const { data: sessionData } = await withTimeout(supabase.auth.getSession(), 5000);
-    const userId = sessionData.session?.user?.id;
+    const userId = await getAuthenticatedUserId(5000);
     if (!userId) return false;
+    const supabase = await getSupabase();
 
     const platform = Capacitor.getPlatform();
     const safePlatform = platform === 'ios' || platform === 'android' ? platform : 'web';
@@ -112,10 +111,9 @@ export async function fetchNotificationPrefsFromCloud(): Promise<NotificationPre
   const local = loadNotificationPrefs();
   if (!supabaseConfigured) return local;
   try {
-    const supabase = await getSupabase();
-    const { data: sessionData } = await withTimeout(supabase.auth.getSession(), 5000);
-    const userId = sessionData.session?.user?.id;
+    const userId = await getAuthenticatedUserId(5000);
     if (!userId) return local;
+    const supabase = await getSupabase();
 
     const { data, error } = await withTimeout(
       supabase

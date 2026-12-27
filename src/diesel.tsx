@@ -329,7 +329,7 @@ export function DieselSheet({
           onOpenOffers={() => setOffersOpen(true)}
         />
         <p className="diesel-note">
-          A lost road-trip level uses 1 Sweet Corn, and 1 ear refills every {DIESEL_REFILL_MS / 60000} minutes. The Daily
+          A lost road-trip level uses 1 Sweet Corn, and 1 ear refills every {DIESEL_REFILL_MS / 60000} minutes. The Weekly
           Puzzle and Neighbors&apos; Postcards are always free.
         </p>
       </div>

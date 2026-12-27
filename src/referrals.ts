@@ -12,7 +12,7 @@ import {
   REFERRAL_REQUIRED_CLEARS,
   type Progress,
 } from './progress';
-import { getSupabase, supabaseConfigured, withTimeout } from './supabase';
+import { ensureAnonymousAuth, getSupabase, supabaseConfigured, withTimeout } from './supabase';
 
 /**
  * Extracts `?invite=CODE` or `?referrer=invite_CODE` from the page URL when a web player
@@ -43,11 +43,8 @@ export function consumeUrlInviteCode(): string | null {
 }
 
 async function ensureAnonymousSession() {
-  const sb = await getSupabase();
-  const { data: sessionData } = await sb.auth.getSession();
-  if (sessionData.session?.user) return sb;
-  await sb.auth.signInAnonymously();
-  return sb;
+  await ensureAnonymousAuth({ timeoutMs: 8000 });
+  return getSupabase();
 }
 
 export interface ReferralSyncOutcome {

@@ -437,8 +437,8 @@ export function SubmitPhotoModal({
           </button>
         </div>
 
-        <input ref={pickRef} type="file" accept="image/*" hidden onChange={choose} />
-        <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={choose} />
+        <input id="submit-photo-file" name="photoFile" ref={pickRef} type="file" accept="image/*" hidden onChange={choose} />
+        <input id="submit-photo-camera" name="photoCamera" ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={choose} />
 
         {/* Rotating seasonal prompt banner */}
         {step !== 'done' && (
@@ -505,8 +505,8 @@ export function SubmitPhotoModal({
               {resubmitFrom
                 ? `Resubmissions keep your place in review — no extra daily coin bonus.`
                 : rewardCoins > 0
-                  ? `+${rewardCoins} Coins for sharing a postcard today!`
-                  : `Today's +25 Coin daily bonus is collected — approvals & Weekly Spotlights still earn full rewards!`}
+                  ? `+${rewardCoins} Coins today on submit · +${PHOTO_APPROVED_COINS} Coins + ${PHOTO_APPROVED_DIESEL} Sweet Corn when approved!`
+                  : `Today's +25 Coin daily bonus is collected — approvals (+${PHOTO_APPROVED_COINS} Coins + ${PHOTO_APPROVED_DIESEL} Sweet Corn) & Weekly Spotlights still earn full rewards!`}
             </p>
             <p className="submit-privacy-callout">
               <ShieldCheck size={14} /> Your photo&apos;s GPS coordinates and hidden location data are automatically
@@ -662,6 +662,8 @@ export function SubmitPhotoModal({
                 <label className="submit-zoom-slider">
                   <span>Zoom ({zoom.toFixed(1)}×)</span>
                   <input
+                    id="submit-photo-zoom"
+                    name="photoZoom"
                     type="range"
                     min={1}
                     max={2}
@@ -676,6 +678,8 @@ export function SubmitPhotoModal({
             <label className="submit-field">
               <span>What is in the photo? *</span>
               <input
+                id="submit-photo-title"
+                name="photoTitle"
                 value={title}
                 maxLength={60}
                 placeholder="e.g. Covered Bridge, Town Water Tower, Sunset over Lake"
@@ -688,6 +692,8 @@ export function SubmitPhotoModal({
               <label className="submit-field">
                 <span>Home State *</span>
                 <select
+                  id="submit-photo-state"
+                  name="photoState"
                   value={stateCode}
                   onChange={(e) => {
                     const next = e.target.value;
@@ -706,7 +712,7 @@ export function SubmitPhotoModal({
               <label className="submit-field">
                 <span>{stateCode === 'IA' ? 'Iowa County *' : 'County or Region *'}</span>
                 {stateCode === 'IA' ? (
-                  <select value={county} onChange={(e) => setCounty(e.target.value)} required>
+                  <select id="submit-photo-county" name="photoCounty" value={county} onChange={(e) => setCounty(e.target.value)} required>
                     <option value="">Choose…</option>
                     {IOWA_COUNTIES.map((name) => (
                       <option key={name} value={name}>
@@ -716,6 +722,8 @@ export function SubmitPhotoModal({
                   </select>
                 ) : (
                   <input
+                    id="submit-photo-county"
+                    name="photoCounty"
                     value={county}
                     maxLength={28}
                     placeholder="e.g. Olmsted"
@@ -730,6 +738,8 @@ export function SubmitPhotoModal({
               <label className="submit-field">
                 <span>Town or Exact Spot *</span>
                 <input
+                  id="submit-photo-town"
+                  name="photoTown"
                   value={town}
                   maxLength={34}
                   placeholder="e.g. Winterset — City Park"
@@ -739,7 +749,7 @@ export function SubmitPhotoModal({
               </label>
               <label className="submit-field">
                 <span>When Taken (optional)</span>
-                <select value={capturedSeason} onChange={(e) => setCapturedSeason(e.target.value)}>
+                <select id="submit-photo-season" name="capturedSeason" value={capturedSeason} onChange={(e) => setCapturedSeason(e.target.value)}>
                   <option value="">Any season</option>
                   {seasonChoices.map((season) => (
                     <option key={season} value={season}>
@@ -754,6 +764,8 @@ export function SubmitPhotoModal({
               <label className="submit-field">
                 <span>Taken by (Photographer) *</span>
                 <input
+                  id="submit-photo-photographer"
+                  name="photographer"
                   value={photographer}
                   maxLength={60}
                   placeholder="e.g. Mark Miller"
@@ -764,6 +776,8 @@ export function SubmitPhotoModal({
               <label className="submit-field">
                 <span>Name for Photo Credit *</span>
                 <input
+                  id="submit-photo-credit"
+                  name="photoCredit"
                   value={credit}
                   maxLength={40}
                   placeholder="e.g. Mark M."
@@ -782,6 +796,8 @@ export function SubmitPhotoModal({
                 <small>{story.length}/{MAX_STORY_LENGTH}</small>
               </span>
               <textarea
+                id="submit-photo-story"
+                name="photoStory"
                 value={story}
                 maxLength={MAX_STORY_LENGTH}
                 rows={2}
@@ -791,7 +807,7 @@ export function SubmitPhotoModal({
             </label>
 
             <label className="submit-rights">
-              <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />
+              <input id="submit-photo-rights" name="photoRights" type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />
               <span>
                 <ShieldCheck size={14} /> I took this photo myself (or have permission from the photographer) and grant{' '}
                 {APP_NAME} permission to feature it in Neighbors&apos; Postcards, the Weekly Neighbor Puzzle, and store

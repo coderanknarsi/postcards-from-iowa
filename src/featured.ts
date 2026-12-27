@@ -11,6 +11,14 @@
 import type { Level } from './game';
 import { dailyChallengeLevel, type ArtFile } from './levels';
 import { makePhotoLevel, type StudioSettings } from './photoToLevel';
+import {
+  formatCommunityPostcardCredit,
+  isIncompletePlaceholderSpotlight,
+  isPlaceholderCounty,
+  sanitizePostcardCounty,
+  sanitizePostcardText,
+  sanitizePostcardTitle,
+} from './postcardAttribution';
 import { STORAGE_PREFIX } from './brand';
 import { FEATURED_STORE, withStore } from './submissions';
 import { getSupabase, supabaseConfigured, withTimeout } from './supabase';
@@ -68,10 +76,26 @@ export function publicCredit(name: string, town: string): string {
 
 /* ---------- local (dev/offline) source ---------- */
 
+/** Sanitizes all public-facing text fields on a FeaturedPuzzle so placeholders never leak. */
+export function sanitizeFeaturedPuzzle(item: FeaturedPuzzle): FeaturedPuzzle {
+  const cleanCounty = sanitizePostcardCounty(item.county, 'Iowa');
+  const cleanTown = isPlaceholderCounty(item.town) ? 'Iowa' : item.town.trim();
+  return {
+    ...item,
+    title: sanitizePostcardTitle(item.title, cleanTown, cleanCounty),
+    town: cleanTown,
+    county: cleanCounty,
+    story: sanitizePostcardText(item.story, cleanCounty),
+    credit: formatCommunityPostcardCredit(item.credit).label,
+  };
+}
+
 class LocalFeaturedSource implements FeaturedSource {
   async list(today: string) {
     const all = await withStore<(FeaturedPuzzle & { photoData?: string })[]>(FEATURED_STORE, 'readonly', (store) => store.getAll());
-    return all.filter((item) => item.day <= today).sort((a, b) => b.day.localeCompare(a.day));
+    return all
+      .filter((item) => item.day <= today)
+      .sort((a, b) => b.day.localeCompare(a.day));
   }
 }
 
@@ -129,32 +153,46 @@ class SupabaseFeaturedSource implements FeaturedSource {
 
   async list(today: string) {
     const supabase = await getSupabase();
-    const publicColumns =
-      'day, title, town, county, story, credit, art, settings, seed, photo_path, submission_id, thanks_count, captured_season, author_key, sponsor_id, sponsorship_id, sponsor_name, sponsor_tagline, sponsor_url, sponsor_logo_url';
-    const coreColumns = 'day, title, town, county, story, credit, art, settings, seed, photo_path, submission_id';
-    const firstRes = await withTimeout(
-      supabase
-        .from('featured_puzzles')
-        .select(publicColumns)
-        .lte('day', today)
-        .order('day', { ascending: false })
-        .limit(120),
-    );
+    const coreColumns = ['day', 'title', 'town', 'county', 'story', 'credit', 'art', 'settings', 'seed', 'photo_path', 'submission_id'];
+    let remainingOptional = [
+      'thanks_count',
+      'captured_season',
+      'author_key',
+      'sponsor_id',
+      'sponsorship_id',
+      'sponsor_name',
+      'sponsor_tagline',
+      'sponsor_url',
+      'sponsor_logo_url',
+    ];
     let rows: FeaturedRow[] = [];
-    if (firstRes.error && /column|schema cache/i.test(firstRes.error.message)) {
-      const fallbackRes = await withTimeout(
+    for (let attempt = 0; attempt <= 10; attempt += 1) {
+      const selectCols = [...coreColumns, ...remainingOptional].join(', ');
+      const res = await withTimeout(
         supabase
           .from('featured_puzzles')
-          .select(coreColumns)
+          .select(selectCols)
           .lte('day', today)
           .order('day', { ascending: false })
           .limit(120),
       );
-      if (fallbackRes.error) throw new Error(fallbackRes.error.message);
-      rows = (fallbackRes.data ?? []) as unknown as FeaturedRow[];
-    } else {
-      if (firstRes.error) throw new Error(firstRes.error.message);
-      rows = (firstRes.data ?? []) as unknown as FeaturedRow[];
+      if (!res.error) {
+        rows = (res.data ?? []) as unknown as FeaturedRow[];
+        break;
+      }
+      const msg = res.error.message ?? '';
+      const isColErr = /column|schema cache/i.test(msg) || res.error.code === '42703' || res.error.code === 'PGRST204';
+      if (!isColErr || remainingOptional.length === 0) {
+        throw new Error(msg);
+      }
+      const namedMissing = remainingOptional.filter((col) => new RegExp(`\\b${col}\\b`, 'i').test(msg));
+      if (namedMissing.length > 0) {
+        remainingOptional = remainingOptional.filter((col) => !namedMissing.includes(col));
+      } else if (remainingOptional.includes('captured_season') || remainingOptional.includes('author_key')) {
+        remainingOptional = remainingOptional.filter((col) => col !== 'captured_season' && col !== 'author_key');
+      } else {
+        remainingOptional = remainingOptional.slice(0, -1);
+      }
     }
     return Promise.all(rows.map((row) => this.toPuzzle(row)));
   }
@@ -192,14 +230,17 @@ function writeCache(items: FeaturedPuzzle[]) {
 
 /** Cached puzzles available immediately (offline-friendly), before the network answers. */
 export function cachedFeatured(today: string): FeaturedPuzzle[] {
-  return readCache().filter((item) => item.day <= today);
+  return readCache()
+    .filter((item) => item.day <= today && !isIncompletePlaceholderSpotlight(item))
+    .map((item) => sanitizeFeaturedPuzzle(item));
 }
 
 /** Published featured puzzles on or before `today`, newest first. Falls back to the cache when offline. */
 export async function loadFeatured(today: string): Promise<FeaturedPuzzle[]> {
   if (!source) return [];
   try {
-    const items = await source.list(today);
+    const rawItems = await source.list(today);
+    const items = rawItems.filter((item) => !isIncompletePlaceholderSpotlight(item)).map(sanitizeFeaturedPuzzle);
     writeCache(items);
     return items;
   } catch {
@@ -278,18 +319,39 @@ export function featuredForWeek(items: FeaturedPuzzle[], weekKey: string): Featu
   return items.find((item) => item.day >= start && item.day <= end) ?? null;
 }
 
-/** Past admin-featured neighbor spotlights strictly before the active week, newest first. */
+/** Past admin-featured neighbor spotlights strictly before the active week, newest first & deduplicated. */
 export function pastFeaturedNeighbors(items: FeaturedPuzzle[], activeWeekKey: string): FeaturedPuzzle[] {
   const activeStart = weekKeyForDate(activeWeekKey);
-  return items
+  const sorted = items
     .filter(
       (item) =>
         !item.sponsorId &&
         !item.sponsorName &&
         Boolean(item.photo) &&
-        weekKeyForDate(item.day) < activeStart,
+        weekKeyForDate(item.day) < activeStart &&
+        !isIncompletePlaceholderSpotlight(item),
     )
     .sort((a, b) => b.day.localeCompare(a.day));
+  const seenKeys = new Set<string>();
+  const deduped: FeaturedPuzzle[] = [];
+  for (const item of sorted) {
+    const subKey = item.submissionId ? `sub:${item.submissionId}` : null;
+    const weekKey = item.day ? `week:${weekKeyForDate(item.day)}` : null;
+    const photoNorm = item.photo.trim().toLowerCase();
+    const photoKey = photoNorm ? `photo:${photoNorm}` : null;
+    if (
+      (subKey && seenKeys.has(subKey)) ||
+      (weekKey && seenKeys.has(weekKey)) ||
+      (photoKey && seenKeys.has(photoKey))
+    ) {
+      continue;
+    }
+    if (subKey) seenKeys.add(subKey);
+    if (weekKey) seenKeys.add(weekKey);
+    if (photoKey) seenKeys.add(photoKey);
+    deduped.push(sanitizeFeaturedPuzzle(item));
+  }
+  return deduped;
 }
 
 /** Next Sunday on or after `from` (YYYY-MM-DD) that has no puzzle yet. */
@@ -309,13 +371,14 @@ export const featuredKey = (day: string) => `featured-${day}`;
 
 /** The playable level for a featured puzzle (key `featured-<day>`). */
 export function featuredLevel(puzzle: FeaturedPuzzle): Level {
+  const safe = sanitizeFeaturedPuzzle(puzzle);
   const level = makePhotoLevel(
-    puzzle.art,
-    { title: puzzle.title, town: puzzle.town, county: puzzle.county, story: puzzle.story, credit: puzzle.credit, photo: puzzle.photo },
-    puzzle.settings,
-    puzzle.seed,
+    safe.art,
+    { title: safe.title, town: safe.town, county: safe.county, story: safe.story, credit: safe.credit, photo: safe.photo },
+    safe.settings,
+    safe.seed,
   );
-  return { ...level, key: featuredKey(puzzle.day) };
+  return { ...level, key: featuredKey(safe.day) };
 }
 
 /**

@@ -7,7 +7,7 @@
  */
 import type { Level, Tier } from './game';
 import { boardFromArt, CONTOUR_COLOR, FRAME_COLOR, hashLevelKey, inspirationArt, presetForBoard, type ArtFile } from './levels';
-import { APP_NAME } from './brand';
+import { formatOfficialPostcardCredit, sanitizePostcardCounty } from './postcardAttribution';
 
 export interface CropSettings {
   /** 0 = left edge, 1 = right edge of the available horizontal slack. */
@@ -742,7 +742,7 @@ export function slugify(text: string): string {
 }
 
 export function countyLabel(county: string): string {
-  return /County$/.test(county) ? county : `${county} County`;
+  return sanitizePostcardCounty(county, 'Iowa');
 }
 
 // First matching theme wins, so specific words come before broad ones like "farm" or "lake".
@@ -960,8 +960,8 @@ export function inspiredArt(designId: string, size: number, swatches: PhotoSwatc
 }
 
 export function creditLine(credit: string): string {
-  const name = credit.trim();
-  return name ? `Photo: ${name}` : `Photo: ${APP_NAME} player`;
+  const formatted = formatOfficialPostcardCredit(credit);
+  return formatted === 'Iowa Classics' ? formatted : `Photo: ${formatted}`;
 }
 
 /** Builds a playable postcard level. Pass a seed found by levelCheck.tuneSeed to get a verified tray. */

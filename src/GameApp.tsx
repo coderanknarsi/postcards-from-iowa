@@ -3,13 +3,10 @@ import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import {
   ArrowRight,
-  Award,
   Camera,
   Coins,
   Eye,
   FastForward,
-  Flame,
-  Gift,
   Home as HomeIcon,
   Lock,
   MapPin,
@@ -17,9 +14,7 @@ import {
   Play,
   Plus,
   RotateCcw,
-  Share2,
   Sparkles,
-  Star,
   Timer,
   Tv,
   User,
@@ -31,6 +26,7 @@ import {
   canHarvestColor,
   canPickUpSlot,
   CHAPTERS,
+  createCompetitiveClock,
   createGame,
   gameReducer,
   isBlockKeyLocked,
@@ -38,17 +34,21 @@ import {
   isJam,
   LEVELS,
   MAX_SLOTS,
+  remainingFrozenCount,
   remainingKeys,
   remainingPollen,
   REVIVE_COIN_COST,
   scoreLevelClear,
   supplyBundleSize,
   totalRemainingTiles,
+  totalRemainingWorkUnits,
+  type CompetitiveClockState,
+  type GameAction,
+  type GameState,
   type Level,
-  type ScoreBreakdown,
 } from './game';
 import { Cube, cubeVars, GameBoard, HitchLinks, SlotTornadoLayer } from './BoardRenderer';
-import { NeighborPostcardCard, PixelPostcard, PostcardPhoto, PostmarkStamp, photoUrl } from './Postcard';
+import { NeighborPostcardCard, photoUrl } from './Postcard';
 import { CleanWaterPassCard, HomeScreen, WELCOME_INTRO_FEATURE, type HomeHarvestDrop } from './HomeView';
 import { AuthorPostcardsModal } from './CommunitySheets';
 import { DieselCan, DieselSheet, dieselStatus } from './diesel';
@@ -67,41 +67,90 @@ import {
   formatCommunityCountyLabel,
   loadCommunityPhotos,
   mergeCommunityWithFeatured,
-  normalizeCommunityCountyKey,
-  photosForCounty,
   pickRoadsideSnapshot,
   type CommunityPhoto,
   type RoadsideSnapshotMatch,
 } from './communityPhotos';
-import {
-  canShowCommunityPrompt,
-  dismissCommunityPrompt,
-  markCountyVisited,
-} from './communityPrompts';
 import { highestBadgeForPublicAuthor } from './contributorBadges';
 import { neighborDisplayName } from './neighborThanks';
 import { deleteRemotePlayerData, leaderboardService, type PrizeAward } from './leaderboard';
 import {
   initAnalytics,
   resetAnalyticsIdentity,
+  trackAppBackgrounded,
   trackAppOpened,
-  trackCommunityCountyGalleryOpened,
-  trackCommunityPhotoPromptTapped,
   trackCommunityPostcardViewed,
+  trackCountyFinaleCompleted,
+  trackCurrencyEarned,
+  trackCurrencySpent,
+  trackDailyMailClaimed,
+  trackDailyMissionClaimed,
   trackDailyPuzzleCompleted,
   trackDailyRewardClaimed,
   trackEvent,
+  trackGameResumed,
   trackLevelCompleted,
   trackLevelFailed,
   trackLevelStarted,
+  trackNextLevelStarted,
+  trackSeasonalCollectionCompleted,
+  trackSeasonalCollectionStarted,
+  trackSeasonalPostcardCleared,
   trackShowdownCompleted,
   trackShowdownStarted,
+  trackWardrobeEquipped,
+  trackWeeklyRoadTripClaimed,
   type TrackedLevelMode,
 } from './analytics';
-import { checkSupporterPass, initBilling, onSupporterPassChange } from './billing';
-import { PopCan, PopCanRewardPill } from './PopCan';
+import {
+  getExperimentConfig,
+  initExperiments,
+  resetExperimentCache,
+  type SafeExperimentConfig,
+} from './experiments';
+import { computeMasteryTier, computePassportOverview, getCountyStamp } from './countyStamps';
+import { RaccoonCompanion } from './RaccoonCompanion';
+import {
+  equipIowaChampionOutfit,
+  equipWardrobeItem,
+  loadPassportState,
+  RACCOON_WARDROBE_CATALOG,
+  recordCountyCompletionTimestamp,
+  recordPermanentSeal,
+  resetPassportState,
+  resolveEffectiveWardrobe,
+  savePassportState,
+  unlockSeasonalCosmetic,
+  type PassportPersistenceState,
+} from './raccoonWardrobe';
+import {
+  buildSeasonalPlayableLevel,
+  cachedPublishedSeasonalCollections,
+  earnedSeasonalStampIds,
+  getSeasonalCollectionRecord,
+  loadPublishedSeasonalCollections,
+  loadSeasonalProgress,
+  recordSeasonalCollectionMetric,
+  recordSeasonalPostcardClear,
+  resetSeasonalProgress,
+  resolveEffectiveSeasonalStatus,
+  saveSeasonalProgress,
+  type SeasonalCollection,
+  type SeasonalPostcardItem,
+  type SeasonalProgressState,
+} from './seasonalCollections';
+import { checkSupporterPass, initBilling, isBillingSimulated, onSupporterPassChange } from './billing';
+import { PopCan } from './PopCan';
 import { OfficialRulesModal, type RanksSubTab } from './RanksTab';
 import { buildReplayProof } from './replayProof';
+import {
+  clearActiveRunCheckpoint,
+  loadActiveRunCheckpoint,
+  saveActiveRunCheckpoint,
+  type ActiveRunCheckpoint,
+  type ActiveRunStatus,
+  type ResumableRunMode,
+} from './runPersistence';
 import { CountyIntro } from './CountyIntro';
 import {
   didPlayerWinShowdown,
@@ -139,26 +188,15 @@ import {
   settleShowdown,
   SHOWDOWN_TICKET_COIN_COST,
   spendShowdownTicket,
-  countiesCompleted,
-  COUNTY_BONUS_COINS,
-  COUNTY_BONUS_DIESEL,
   currentLevelId,
   currentWeekKey,
-  DAILY_BONUS_COINS,
   defaultProgress,
-  isWeeklyDone,
-  levelStars,
+  effectiveSpeedSetting,
+  levelById,
   loadProgress,
   nextLevelId,
   photoSubmissionReward,
-  POSTCARD_LEVELS,
-  postcardsCollected,
-  previewCampaignWinXp,
-  previewDailyWinXp,
-  previewNeighborWinXp,
   reconcilePhotoSubmissionXp,
-  recordDailyWin,
-  recordNeighborPostcard,
   REFERRAL_REWARD_COINS,
   addDiesel,
   canStartWithDiesel,
@@ -167,14 +205,12 @@ import {
   FREE_SPEED_MS,
   hasUnlimitedDiesel,
   MAX_DIESEL,
-  rollCleanBoosterDrop,
   settleDiesel,
   SPEED_AD_TOPUP_MS,
   SPEED_COIN_COST,
   SPEED_COIN_TOPUP_MS,
   spendDiesel,
   recordPhotoSubmission,
-  recordWin,
   setHomeCounty,
   advanceInterstitialCadence,
   saveProgress,
@@ -188,15 +224,22 @@ import {
   type Progress,
   type Settings,
   type ShowdownOutcomeSummary,
-  type XpGrantSummary,
 } from './progress';
 import { sfx } from './sfx';
 import {
+  beginAdTransitionToken,
+  cancelPendingInterstitial,
+  configureAdFrequency,
+  ensureFirstSessionStarted,
+  evaluatePostLevelInterstitial,
+  isAdCurrentlyDisplaying,
   isNativeMobile,
   preloadInterstitial,
+  recordActiveGameplayMs,
+  recordOsAppResume,
   registerAdPresenter,
   registerInterstitialPresenter,
-  shouldShowPostLevelInterstitial,
+  resetAdFrequencyState,
   shouldSuppressForcedAds,
   showInterstitial,
   showRewarded,
@@ -212,47 +255,59 @@ import {
   ENABLE_GAMEPLAY_BANNER,
   ENABLE_SPONSORS,
   INTERSTITIAL_EVERY_N_LEVELS,
-  INTERSTITIAL_PREP_DELAY_MS,
   STORAGE_PREFIX,
 } from './brand';
 import { consumeUrlInviteCode, syncNeighborReferrals } from './referrals';
 import {
   buildDailyResultShareText,
   buildLandmarkShareText,
+  buildNeighborApprovedShareText,
+  buildNeighborFeaturedShareText,
   shareContent,
   shareLinkWithInvite,
   sharePostcardImageOrText,
 } from './share';
-import { SponsorLockup, useLiveSponsors } from './SponsorLockup';
+import { useLiveSponsors } from './SponsorLockup';
+import { resolveDisplayDifficulty } from './levelDifficulty';
+import { formatCommunityPostcardCredit, sanitizePostcardCounty } from './postcardAttribution';
 import {
-  resolveCountyPostageSponsor,
-  resolvePrizePresenter,
-  resolveSponsoredPuzzleFlight,
-  shouldShowVictorySponsor,
-  type SponsorshipFlight,
-} from './sponsors';
+  commitLevelVictoryIdempotent,
+  createFallbackVictorySnapshot,
+  createVictoryCommitId,
+  resetCommittedVictories,
+  type VictoryCommitSnapshot,
+} from './victoryCommit';
+import {
+  FtueGuide,
+  findFtueHighlightColumn,
+  resolveActiveGameModal,
+  resolveBoosterIntro,
+  resolveFtueStep,
+  type FtueStepId,
+} from './FtueGuide';
+import { analyzeLossState } from './lossDiagnosis';
+import { VictoryReveal } from './VictoryReveal';
+import { VictoryMetaProgressBars } from './DailyMailModal';
+import type { WeeklyRoadTripStopSpec } from './economyConfig';
+import {
+  claimDailyMail,
+  claimDailyMission,
+  claimDailyMissionBonus,
+  claimWeeklyRoadTripStop,
+  loadMetaProgression,
+  markInboxItemsRead,
+  mergeServerClaimKeys,
+  recordMetaGameplayEvent,
+  resetMetaProgression,
+  saveMetaProgression,
+  selectVictoryProgressBars,
+  type MetaProgressionState,
+  type VictoryProgressBar,
+} from './metaProgression';
+import { fetchMyServerMetaClaims, syncMetaRewardClaimToServer } from './metaRewardSync';
 
 // Dev Tools (level picker, overlays) only exist in `npm run dev`; release builds play strictly in order.
 const DEV_TOOLS = import.meta.env.DEV;
-
-function RaccoonIcon({ size = 16 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{ flex: '0 0 auto' }}>
-      <path d="M5.5 9.5 L4.8 3.6 L10.2 6.4 Z" fill="#6f6a64" stroke="#2c221b" strokeWidth="1.2" strokeLinejoin="round" />
-      <path d="M18.5 9.5 L19.2 3.6 L13.8 6.4 Z" fill="#6f6a64" stroke="#2c221b" strokeWidth="1.2" strokeLinejoin="round" />
-      <ellipse cx="12" cy="13.2" rx="8.4" ry="7.2" fill="#9c968e" stroke="#2c221b" strokeWidth="1.3" />
-      <path d="M5.2 14.8 Q12 20.4 18.8 14.8 Q15.5 12.6 12 13.1 Q8.5 12.6 5.2 14.8 Z" fill="#f7f2ea" />
-      <ellipse cx="8.5" cy="12.2" rx="3.2" ry="2.3" transform="rotate(-14 8.5 12.2)" fill="#2d2520" />
-      <ellipse cx="15.5" cy="12.2" rx="3.2" ry="2.3" transform="rotate(14 15.5 12.2)" fill="#2d2520" />
-      <circle cx="8.9" cy="12.1" r="1.2" fill="#ffffff" />
-      <circle cx="15.1" cy="12.1" r="1.2" fill="#ffffff" />
-      <circle cx="9.1" cy="12.2" r="0.65" fill="#17110d" />
-      <circle cx="14.9" cy="12.2" r="0.65" fill="#17110d" />
-      <ellipse cx="12" cy="14.9" rx="1.5" ry="1.05" fill="#1d1510" />
-      <path d="M10.4 16.8 Q12 18.2 13.6 16.8" fill="none" stroke="#2c221b" strokeWidth="1.1" strokeLinecap="round" />
-    </svg>
-  );
-}
 
 function SadRaccoon() {
   return (
@@ -380,33 +435,6 @@ function TestInterstitialAd({
   );
 }
 
-interface WinSummary {
-  breakdown: ScoreBreakdown;
-  /** Active foreground wall-clock clear time (ms) for this run. */
-  elapsedMs?: number;
-  /** Previous best clear time (seconds) for this level before this clear, if any. */
-  prevBestSeconds?: number;
-  /** Updated best clear time (seconds) for this level after this clear. */
-  bestTimeSeconds?: number;
-  /** True when this clear established or beat the player's personal best on this level. */
-  isNewBestTime?: boolean;
-  /** True on the first clear that finishes every level in a county chapter. */
-  countyJustCompleted?: boolean;
-  /** Free booster found on a clean 3-star first-time clear. */
-  bonusBooster?: BoosterId | null;
-  /** Pop Cans (XP) earned on this clear (itemized lines + Prize Board daily cap state). */
-  xpSummary?: XpGrantSummary;
-  /** Active foreground clear time (ms) when Daily Puzzle was beaten 3★ clean (0 boosters, 0 rescues). */
-  dailyCleanMs?: number;
-  /** Best clean 3★ Daily Puzzle clear time (ms) recorded for today in Central Time. */
-  dailyBestCleanMs?: number;
-  /** True when this clear set a new personal best clean Daily time for today. */
-  dailyImprovedBest?: boolean;
-  /** True when today's Daily Puzzle had already been completed earlier today (0 extra Pop Cans). */
-  dailyWasReplay?: boolean;
-}
-
-
 function formatDailyClearMs(ms: number): string {
   const totalSec = Math.max(0.1, ms / 1000);
   if (totalSec < 60) return `${totalSec.toFixed(1)}s`;
@@ -436,8 +464,7 @@ function HudStopwatch({
   clockStarted,
   running,
   pausedByOverlay,
-  elapsedMsRef,
-  tickStartRef,
+  competitiveClockRef,
   isDaily,
   isShowdown = false,
   isCleanRun,
@@ -447,38 +474,33 @@ function HudStopwatch({
   clockStarted: boolean;
   running: boolean;
   pausedByOverlay: boolean;
-  elapsedMsRef: { current: number };
-  tickStartRef: { current: number | null };
+  competitiveClockRef: { current: CompetitiveClockState };
   isDaily: boolean;
   isShowdown?: boolean;
   isCleanRun: boolean;
   bestCleanMs?: number;
 }) {
-  const [displayMs, setDisplayMs] = useState(0);
+  const [displayMs, setDisplayMs] = useState(() =>
+    clockStarted ? competitiveClockRef.current.competitiveTimeMs : 0,
+  );
 
   useEffect(() => {
-    setDisplayMs(0);
-  }, [attempt]);
+    setDisplayMs(clockStarted ? competitiveClockRef.current.competitiveTimeMs : 0);
+  }, [attempt, clockStarted, competitiveClockRef]);
 
   useEffect(() => {
     if (!clockStarted) {
       setDisplayMs(0);
       return undefined;
     }
-    const readCurrentMs = () => {
-      const liveDelta =
-        running && !document.hidden && tickStartRef.current !== null
-          ? Math.min(2000, Math.max(0, performance.now() - tickStartRef.current))
-          : 0;
-      return elapsedMsRef.current + liveDelta;
-    };
+    const readCurrentMs = () => competitiveClockRef.current.competitiveTimeMs;
     setDisplayMs(readCurrentMs());
     if (!running) return undefined;
     const timer = window.setInterval(() => {
       setDisplayMs(readCurrentMs());
     }, isDaily ? 100 : 250);
     return () => window.clearInterval(timer);
-  }, [clockStarted, running, isDaily, attempt, elapsedMsRef, tickStartRef]);
+  }, [clockStarted, running, isDaily, attempt, competitiveClockRef]);
 
   const formatted = formatStopwatchMs(clockStarted ? displayMs : 0, isDaily);
   const showCleanTag = isDaily && !isShowdown;
@@ -683,111 +705,71 @@ function SpeedUpModal({
   );
 }
 
-// `paid` is false for free replays: stars show cleanly without implying extra coins.
-function ClearStars({
-  summary,
-  light = false,
-  paid = true,
-  hideTimePill = false,
-  fallbackBestSec,
-}: {
-  summary: WinSummary;
-  light?: boolean;
-  paid?: boolean;
-  hideTimePill?: boolean;
-  fallbackBestSec?: number;
-}) {
-  const { breakdown, bonusBooster } = summary;
-  const clean = breakdown.stars === 3;
-  const clearSec =
-    summary.elapsedMs !== undefined
-      ? Math.max(1, Math.round(summary.elapsedMs / 1000))
-      : breakdown.clearSeconds;
-  const bestSec = summary.bestTimeSeconds ?? fallbackBestSec;
-  const isNewBest = summary.isNewBestTime ?? (bestSec !== undefined ? clearSec <= bestSec : true);
-  const shavedSec =
-    summary.prevBestSeconds !== undefined && summary.prevBestSeconds > clearSec
-      ? summary.prevBestSeconds - clearSec
-      : 0;
-
-  return (
-    <div className={`clear-stats ${light ? 'clear-stats-light' : ''}`} aria-label={`${breakdown.stars} of 3 stars`}>
-      <span className="star-row" role="img" aria-label={`${breakdown.stars} stars`}>
-        {[1, 2, 3].map((n) => (
-          <Star
-            key={n}
-            size={24}
-            className={`clear-star ${n <= breakdown.stars ? 'is-earned' : 'is-empty'}`}
-            fill={n <= breakdown.stars ? 'currentColor' : 'none'}
-            strokeWidth={2.4}
-          />
-        ))}
-      </span>
-      <span className={`stat-pill ${clean ? 'stat-ribbon-gold' : ''}`}>
-        <Sparkles size={13} />
-        {clean ? <b>Clean Harvest{paid ? ' · +8 bonus' : ''}</b> : <span>Booster used · 2★</span>}
-      </span>
-      {!hideTimePill && (
-        <span className="stat-pill stat-time-pill">
-          <Timer size={13} />
-          <b>Time {formatStopwatchMs(clearSec * 1000, false)}</b>
-          {isNewBest ? (
-            <em className="best-tag">{shavedSec > 0 ? `New Best! −${shavedSec}s` : 'New Best!'}</em>
-          ) : bestSec !== undefined ? (
-            <small>· Best {formatStopwatchMs(bestSec * 1000, false)}</small>
-          ) : null}
-        </span>
-      )}
-      {bonusBooster && (
-        <span className="stat-pill stat-booster-drop">
-          <Gift size={13} />
-          <b>+1 {boosterById(bonusBooster).name}!</b>
-        </span>
-      )}
-    </div>
-  );
-}
-
-function RollingNumber({ value, delayMs = 220 }: { value: number; delayMs?: number }) {
-  const [shown, setShown] = useState(0);
-  useEffect(() => {
-    if (value <= 0) {
-      setShown(0);
-      return undefined;
-    }
-    setShown(0);
-    const duration = sfx.coinCascadeDurationMs(value);
-    let raf = 0;
-    const timer = window.setTimeout(() => {
-      const start = performance.now();
-      const tick = (now: number) => {
-        const t = Math.min(1, (now - start) / duration);
-        const eased = 1 - Math.pow(1 - t, 3);
-        setShown(Math.round(value * eased));
-        if (t < 1) {
-          raf = window.requestAnimationFrame(tick);
-        } else {
-          setShown(value);
-        }
-      };
-      raf = window.requestAnimationFrame(tick);
-    }, delayMs);
-    return () => {
-      window.clearTimeout(timer);
-      window.cancelAnimationFrame(raf);
-    };
-  }, [value, delayMs]);
-  return <>{shown}</>;
-}
-
 /* ---------- app ---------- */
+
+function resolveStartupCheckpoint(seasonalList: SeasonalCollection[]): {
+  checkpoint: ActiveRunCheckpoint;
+  seasonalMatch: { collection: SeasonalCollection; postcard: SeasonalPostcardItem } | null;
+} | null {
+  const cp = loadActiveRunCheckpoint();
+  if (!cp) return null;
+  if (cp.mode === 'campaign') {
+    const lvl = LEVELS.find((item) => item.key === cp.levelKey) ?? levelById(cp.levelId);
+    const expectedBv: 1 | 2 = lvl.boardVersion ?? (lvl.campaignLayout ? 2 : 1);
+    if (lvl.key !== cp.levelKey || cp.boardVersion !== expectedBv) {
+      clearActiveRunCheckpoint();
+      return null;
+    }
+    return { checkpoint: cp, seasonalMatch: null };
+  }
+  if (cp.mode === 'seasonal') {
+    if (!cp.customLevel || !cp.seasonalStopKey) {
+      clearActiveRunCheckpoint();
+      return null;
+    }
+    const [colId, postId] = cp.seasonalStopKey.split(':');
+    const collection = seasonalList.find((c) => c.id === colId);
+    const postcard = collection?.postcards.find((p) => p.id === postId);
+    if (!collection || !postcard) {
+      clearActiveRunCheckpoint();
+      return null;
+    }
+    const expectedBv: 1 | 2 = cp.customLevel.boardVersion ?? (cp.customLevel.campaignLayout ? 2 : 1);
+    if (cp.boardVersion !== expectedBv) {
+      clearActiveRunCheckpoint();
+      return null;
+    }
+    return { checkpoint: cp, seasonalMatch: { collection, postcard } };
+  }
+  if (!cp.customLevel) {
+    clearActiveRunCheckpoint();
+    return null;
+  }
+  const expectedBv: 1 | 2 = cp.customLevel.boardVersion ?? (cp.customLevel.campaignLayout ? 2 : 1);
+  if (cp.boardVersion !== expectedBv) {
+    clearActiveRunCheckpoint();
+    return null;
+  }
+  return { checkpoint: cp, seasonalMatch: null };
+}
 
 function App() {
   const [progress, setProgress] = useState<Progress>(loadProgress);
   const progressRef = useRef(progress);
   progressRef.current = progress;
+  const [seasonalCollections, setSeasonalCollections] = useState<SeasonalCollection[]>(() =>
+    cachedPublishedSeasonalCollections(),
+  );
+  const startupResumeRef = useRef<ReturnType<typeof resolveStartupCheckpoint> | undefined>(undefined);
+  if (startupResumeRef.current === undefined) {
+    startupResumeRef.current = resolveStartupCheckpoint(seasonalCollections);
+  }
+  const startupResume = startupResumeRef.current;
+  const startupCheckpoint = startupResume?.checkpoint ?? null;
   const lastHomeCoinsRef = useRef(progress.coins);
-  const [screen, setScreen] = useState<'home' | 'game'>('home');
+  const [screen, setScreen] = useState<'home' | 'game'>(() => (startupCheckpoint ? 'game' : 'home'));
+  const screenRef = useRef<'home' | 'game'>(screen);
+  screenRef.current = screen;
 
   useEffect(() => {
     sfx.setSettings(progress.settings);
@@ -811,10 +793,43 @@ function App() {
     nextLevelId: number;
   } | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [reward, setReward] = useState(0);
-  const [winSummary, setWinSummary] = useState<WinSummary | null>(null);
+  const [victorySnapshot, setVictorySnapshot] = useState<VictoryCommitSnapshot | null>(null);
+  const [victoryProgressBars, setVictoryProgressBars] = useState<VictoryProgressBar[]>([]);
+  const [meta, setMeta] = useState<MetaProgressionState>(() =>
+    loadMetaProgression(Date.now(), loadProgress().unlockedLevel),
+  );
+  const metaRef = useRef(meta);
+  metaRef.current = meta;
+  const [metaClaiming, setMetaClaiming] = useState(false);
+  const [passportState, setPassportState] = useState<PassportPersistenceState>(() => loadPassportState());
+  const passportRef = useRef<PassportPersistenceState>(passportState);
+  passportRef.current = passportState;
+  const [seasonalProgress, setSeasonalProgress] = useState<SeasonalProgressState>(() =>
+    loadSeasonalProgress(),
+  );
+  const seasonalProgressRef = useRef<SeasonalProgressState>(seasonalProgress);
+  seasonalProgressRef.current = seasonalProgress;
+  const [activeSeasonalPlay, setActiveSeasonalPlay] = useState<{
+    collection: SeasonalCollection;
+    postcard: SeasonalPostcardItem;
+  } | null>(() => startupResume?.seasonalMatch ?? null);
+  const [openSeasonalSignal, setOpenSeasonalSignal] = useState<{
+    collectionId: string;
+    nonce: number;
+  } | null>(null);
+  const [openOffersCountySignal, setOpenOffersCountySignal] = useState<{ county: string; nonce: number } | null>(null);
   const [homeHarvest, setHomeHarvest] = useState<HomeHarvestDrop | null>(null);
   const pendingHarvestRef = useRef<HomeHarvestDrop | null>(null);
+  const attemptCommitIdRef = useRef<string>(
+    createVictoryCommitId(levelById(currentLevelId(loadProgress())).key, 0),
+  );
+  const committedSnapshotsRef = useRef<Map<string, VictoryCommitSnapshot>>(new Map());
+  const committedBarsRef = useRef<Map<string, VictoryProgressBar[]>>(new Map());
+  const committedMetaIdsRef = useRef<Set<string>>(new Set());
+  const committedPassportIdsRef = useRef<Set<string>>(new Set());
+  const committedSeasonalIdsRef = useRef<Set<string>>(new Set());
+  const committedVictoryEffectsRef = useRef<Set<string>>(new Set());
+  const continuingRef = useRef(false);
 
   useEffect(() => {
     if (screen === 'game' && homeHarvest !== null) {
@@ -823,12 +838,29 @@ function App() {
   }, [screen, homeHarvest]);
   const rewardedAttempt = useRef(-1);
   // Diesel (lives): the attempt that already burned a can, so it's never charged twice.
-  const dieselChargedAttempt = useRef(-1);
+  const dieselChargedAttempt = useRef(startupCheckpoint?.dieselCommitted ? 0 : -1);
   const [dieselSheet, setDieselSheet] = useState<'info' | 'out' | null>(null);
   const [leaveIntent, setLeaveIntent] = useState<'restart' | 'home' | null>(null);
-  const [game, dispatch] = useReducer(gameReducer, undefined, () => createGame(currentLevelId(loadProgress())));
-  const [speed, setSpeed] = useState<1 | 2>(1);
+  const [game, dispatch] = useReducer(gameReducer, undefined, () =>
+    startupCheckpoint ? startupCheckpoint.gameStateSnapshot : createGame(currentLevelId(loadProgress())),
+  );
+  const gameRef = useRef<GameState>(game);
+  gameRef.current = game;
+  const [speed, setSpeed] = useState<1 | 2>(() => {
+    const pref = effectiveSpeedSetting(progress);
+    if (startupCheckpoint) {
+      return startupCheckpoint.speed === 2 && progress.speedBoostMs > 0 ? 2 : pref;
+    }
+    return pref;
+  });
+  const speedRef = useRef<1 | 2>(speed);
+  speedRef.current = speed;
   const [speedOfferOpen, setSpeedOfferOpen] = useState(false);
+  const [adPlaying, setAdPlaying] = useState(false);
+  const [appBackgrounded, setAppBackgrounded] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? document.hidden : false,
+  );
+  const [finalHarvestBanner, setFinalHarvestBanner] = useState(false);
   const [adRequest, setAdRequest] = useState<{ placement: AdPlacement; resolve: (result: RewardedResult) => void } | null>(null);
   const [interstitialRequest, setInterstitialRequest] = useState<{
     placement: InterstitialPlacement;
@@ -841,15 +873,37 @@ function App() {
   const activeAttemptRef = useRef(0);
   const [paused, setPaused] = useState(false);
   const [showAccessible, setShowAccessible] = useState(false);
+  const [showRoutingDebug, setShowRoutingDebug] = useState(false);
+  const [selectedDebugCollectorId, setSelectedDebugCollectorId] = useState<number | null>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [dismissedPostcard, setDismissedPostcard] = useState(false);
   // Boosters: an armed booster waits for the player to tap a box; the offer sheet sells more.
   const [armed, setArmed] = useState<BoosterId | null>(null);
   const [boosterOffer, setBoosterOffer] = useState<BoosterId | null>(null);
-  const [usedBooster, setUsedBooster] = useState(false);
-  const [usedRescue, setUsedRescue] = useState(false);
-  const [failStep, setFailStep] = useState<'rescue' | 'failed'>('rescue');
+  const [usedBooster, setUsedBooster] = useState(() => Boolean(startupCheckpoint?.usedBooster));
+  const usedBoosterRef = useRef(usedBooster);
+  usedBoosterRef.current = usedBooster;
+  const [usedRescue, setUsedRescue] = useState(() => Boolean(startupCheckpoint?.usedRescue));
+  const usedRescueRef = useRef(usedRescue);
+  usedRescueRef.current = usedRescue;
+  const [failStep, setFailStep] = useState<'rescue' | 'failed'>(() =>
+    startupCheckpoint?.status === 'jammed'
+      ? startupCheckpoint.usedRescue
+        ? 'failed'
+        : 'rescue'
+      : 'rescue',
+  );
   const [peekingBoard, setPeekingBoard] = useState(false);
+  const [shakingBlockId, setShakingBlockId] = useState<string | null>(null);
+  const shakeTimerRef = useRef<number | null>(null);
+  const [revealedMysteryIds, setRevealedMysteryIds] = useState<ReadonlySet<string>>(() => new Set());
+  const prevMysteryIdsRef = useRef<Set<string>>(new Set());
+  const revealTimersRef = useRef<number[]>([]);
+  const [pulsedKeyId, setPulsedKeyId] = useState<string | null>(null);
+  const pulsedKeyTimerRef = useRef<number | null>(null);
+  const [unlockingBlockIds, setUnlockingBlockIds] = useState<ReadonlySet<string>>(() => new Set());
+  const prevLockedKeyIdsRef = useRef<Set<string>>(new Set());
+  const unlockTimersRef = useRef<number[]>([]);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [popCanHelpOpen, setPopCanHelpOpen] = useState(false);
   const [supporterPromptOpen, setSupporterPromptOpen] = useState(false);
@@ -871,13 +925,23 @@ function App() {
   const [openCountyGallerySignal, setOpenCountyGallerySignal] = useState<{ county: string; nonce: number } | null>(null);
   const [weeklySpotlightPuzzle, setWeeklySpotlightPuzzle] = useState<FeaturedPuzzle | null>(null);
   const [spotlightAuthorDrawer, setSpotlightAuthorDrawer] = useState<{ authorKey?: string; credit: string } | null>(null);
-  const [isArchiveReplay, setIsArchiveReplay] = useState(false);
+  const [isArchiveReplay, setIsArchiveReplay] = useState(() => startupCheckpoint?.mode === 'album');
   const [countyVisitPromptDismissed, setCountyVisitPromptDismissed] = useState(false);
   const [weeklyPromptDismissed, setWeeklyPromptDismissed] = useState(false);
   const showdownSettledAttemptRef = useRef(-1);
-  const activeElapsedMsRef = useRef(0);
-  const activeClockTickRef = useRef<number | null>(null);
+  const competitiveClockRef = useRef<CompetitiveClockState>(
+    createCompetitiveClock(
+      startupCheckpoint?.normalizedElapsedMs ?? 0,
+      startupCheckpoint?.gameStateSnapshot.simSteps ?? 0,
+    ),
+  );
+  const resumedAttemptRef = useRef<number | null>(startupCheckpoint ? 0 : null);
   const failedTrackedAttemptRef = useRef(-1);
+  const levelAttemptCountRef = useRef<{ key: string; count: number }>({ key: '', count: 0 });
+  const boostersUsedCountRef = useRef(startupCheckpoint?.boostersUsedCount ?? 0);
+  const [experimentConfig, setExperimentConfig] = useState<SafeExperimentConfig>(() => getExperimentConfig());
+  const experimentConfigRef = useRef<SafeExperimentConfig>(experimentConfig);
+  experimentConfigRef.current = experimentConfig;
   const sessionWinsRef = useRef(0);
   const [victoryWinCount, setVictoryWinCount] = useState(0);
   const sponsorBundle = useLiveSponsors();
@@ -901,10 +965,27 @@ function App() {
   const weekKey = currentWeekKey();
   const featuredToday = featuredForWeek(featured, weekKey);
   const isFeatured = Boolean(game.customLevel?.key.startsWith('featured-'));
+  const isSeasonal = Boolean(activeSeasonalPlay && game.customLevel?.key.startsWith('seasonal:'));
   // A featured puzzle from an earlier week, replayed from the Neighbors' Postcards album (free, no coins).
   const activeWeekFeaturedKey = featuredToday ? featuredKey(featuredToday.day) : featuredKey(weekKey);
   const isAlbum = isFeatured && game.customLevel?.key !== activeWeekFeaturedKey;
-  const isDaily = isCustom && !isAlbum && !isShowdown;
+  const isDaily = isCustom && !isAlbum && !isShowdown && !isSeasonal;
+  const isShowdownRef = useRef(isShowdown);
+  isShowdownRef.current = isShowdown;
+  const isDailyRef = useRef(isDaily);
+  isDailyRef.current = isDaily;
+  const isAlbumRef = useRef(isAlbum);
+  isAlbumRef.current = isAlbum;
+  const isSeasonalRef = useRef(isSeasonal);
+  isSeasonalRef.current = isSeasonal;
+  const isCustomRef = useRef(isCustom);
+  isCustomRef.current = isCustom;
+  const weekKeyRef = useRef(weekKey);
+  weekKeyRef.current = weekKey;
+  const activeSeasonalPlayRef = useRef(activeSeasonalPlay);
+  activeSeasonalPlayRef.current = activeSeasonalPlay;
+  const attemptRef = useRef(attempt);
+  attemptRef.current = attempt;
   const activeFeaturedDay = isFeatured ? game.customLevel?.key.replace(/^featured-/, '') ?? '' : weekKey;
   const activeFeaturedItem = isFeatured ? featured.find((f) => f.day === activeFeaturedDay) ?? null : null;
   const isSponsoredPuzzle = Boolean(
@@ -915,9 +996,12 @@ function App() {
   const isNeighborWeekly = Boolean(isDaily && isFeatured && activeFeaturedItem && !isSponsoredPuzzle);
   const weeklyNeighborAttribution =
     isNeighborWeekly && activeFeaturedItem
-      ? `Weekly Neighbor Spotlight · ${activeFeaturedItem.county.replace(/\s+County$/i, '')} County, IA · Photo by ${activeFeaturedItem.credit}`
+      ? `Weekly Neighbor Spotlight · ${sanitizePostcardCounty(activeFeaturedItem.county, 'Iowa')}, IA · ${formatCommunityPostcardCredit(activeFeaturedItem.credit).fullText}`
       : null;
   const remaining = totalRemainingTiles(game.board);
+  const remainingUnits = totalRemainingWorkUnits(game.board);
+  const frozenRemaining = remainingFrozenCount(game.board);
+  const prevFrozenRemainingRef = useRef(frozenRemaining);
   const reachable = useMemo(() => {
     const colors = new Set<number>();
     game.board.forEach((row) =>
@@ -931,9 +1015,12 @@ function App() {
   const gameOver = isJam(game);
   const queueEmpty = game.columns.every((column) => column.length === 0);
   const slotsFull = game.slots.length >= game.slotCapacity;
-  const tierClass = level.difficulty.tier.toLowerCase().replace(' ', '-');
+  const displayDifficulty = resolveDisplayDifficulty(level);
+  const tierClass = displayDifficulty.tierClass;
   const [introLevel, setIntroLevel] = useState<number | null>(null);
   const [countyIntroLevel, setCountyIntroLevel] = useState<number | null>(null);
+  const [weeklyTipIdInAttempt, setWeeklyTipIdInAttempt] = useState<string | null>(null);
+  const [weeklyTipFinishedInAttempt, setWeeklyTipFinishedInAttempt] = useState(false);
   const lastCountyIntroRef = useRef<number | null>(null);
   const countyIntroActive = countyIntroLevel !== null && countyIntroLevel === level.id && !isCustom;
   // Anything covering the board (pause menu, feature card, an ad) freezes the level.
@@ -953,26 +1040,178 @@ function App() {
     screen === 'game' &&
     !progress.seenFeatures.includes('hidden-tile') &&
     game.board.some((row) => row.some((tile) => Boolean(tile.isHidden)));
-  // Each booster unlocks once with a "Booster Unlock" pop-up and comes with two free uses (spec §3.6).
-  const boosterIntro: BoosterDef | null =
-    screen === 'game' && !isCustom
-      ? BOOSTERS.find((booster) => level.id >= booster.unlockLevel && !progress.seenFeatures.includes(`booster-${booster.id}`)) ?? null
-      : null;
-  const activeFeatureIntro = isShowdown
-    ? null
-    : boosterIntro
+  // Each booster unlocks once at its exact unlockLevel with a "Booster Unlock" pop-up (never stacked or backlogged).
+  const candidateBoosterIntro: BoosterDef | null = resolveBoosterIntro({
+    boosters: BOOSTERS,
+    levelId: level.id,
+    isCustom,
+    isShowdown,
+    seenFeatures: progress.seenFeatures,
+    screen,
+  });
+  const candidateFeatureIntro =
+    isShowdown || isCustom
       ? null
-      : showHiddenBoxIntro
-        ? 'hidden-box'
-        : showLockedIntro
-          ? 'locked-crate'
-          : showHitchedIntro
-            ? 'hitched-box'
-            : showHiddenTileIntro
-              ? 'hidden-tile'
-              : null;
+      : showLockedIntro
+        ? 'locked-crate'
+        : showHitchedIntro
+          ? 'hitched-box'
+          : showHiddenTileIntro
+            ? 'hidden-tile'
+            : null;
+  const hasAdOverlay = adRequest !== null || interstitialRequest !== null || postLevelAdPrep;
+  const hasVictoryOverlay = (complete && !isShowdown) || showdownResult !== null;
+  const hasUtilityModal =
+    dieselSheet !== null ||
+    speedOfferOpen ||
+    boosterOffer !== null ||
+    popCanHelpOpen ||
+    supporterPromptOpen;
+  const activeGameModal = resolveActiveGameModal({
+    screen,
+    hasAdOverlay,
+    hasVictoryOverlay,
+    hasRoadsideSnapshot: roadsideSnapshot !== null,
+    hasGameOver: gameOver && !isShowdown,
+    hasPauseOrLeave: paused || leaveIntent !== null,
+    hasCountyIntro: countyIntroActive,
+    hasUtilityModal,
+    hasBoosterIntro: candidateBoosterIntro !== null,
+    hasFeatureIntro: candidateFeatureIntro !== null,
+  });
+  const boosterIntro: BoosterDef | null =
+    activeGameModal === 'booster-intro' ? candidateBoosterIntro : null;
+  const activeFeatureIntro =
+    activeGameModal === 'feature-intro' ? candidateFeatureIntro : null;
+  const activeFtueStep =
+    screen === 'game'
+      ? resolveFtueStep({
+          levelId: level.id,
+          isCustom,
+          isShowdown,
+          progress,
+          hasActiveModal: activeGameModal !== null || armed !== null || introLevel !== null,
+          clockStarted: game.clockStarted,
+          gameOver,
+          complete,
+        })
+      : null;
+  const ftueHighlightCol =
+    activeFtueStep?.highlightTarget === 'accessible-piece'
+      ? findFtueHighlightColumn(game.columns, reachable)
+      : null;
+
+  const showKeyLockIntro =
+    screen === 'game' &&
+    !progress.seenFeatures.includes('key-lock') &&
+    game.columns.some((column) => column.some((block) => isBlockKeyLocked(block, lockedKeys)));
+  const showFrozenTileIntro =
+    screen === 'game' &&
+    !progress.seenFeatures.includes('frozen-tile') &&
+    frozenRemaining > 0;
+  type MechanicTip = {
+    id: 'hidden-box' | 'key-lock' | 'frozen-tile' | 'locked-crate' | 'hitched-box' | 'hidden-tile';
+    badge: string;
+    title: string;
+    body: string;
+  };
+  const candidateMechanicTip: MechanicTip | null =
+    screen === 'game' &&
+    !isShowdown &&
+    activeGameModal === null &&
+    !activeFtueStep &&
+    !complete &&
+    !gameOver &&
+    !paused &&
+    armed === null &&
+    introLevel === null
+      ? showKeyLockIntro
+        ? {
+            id: 'key-lock',
+            badge: '🔑',
+            title: 'Key & Lock',
+            body: 'Clear tiles to reach the matching key on the board to unlock this basket!',
+          }
+        : showHiddenBoxIntro
+          ? {
+              id: 'hidden-box',
+              badge: '?',
+              title: 'Mystery Basket',
+              body: 'Clear the basket in front to reveal its true color and number!',
+            }
+          : showFrozenTileIntro
+            ? {
+                id: 'frozen-tile',
+                badge: '❄️',
+                title: 'Frozen Tiles',
+                body: 'Frozen tiles take 2 raccoons: first cracks the frost, second collects the tile!',
+              }
+            : isCustom && showLockedIntro
+              ? {
+                  id: 'locked-crate',
+                  badge: '🔒',
+                  title: 'Padlocked Block',
+                  body: 'When it reaches the top row, dispatch a block from another column (or spin the Windmill) to pop the padlock!',
+                }
+              : isCustom && showHitchedIntro
+                ? {
+                    id: 'hitched-box',
+                    badge: '🔗',
+                    title: 'Hitched Pair',
+                    body: 'Coupled blocks dispatch together — keep 2 holding slots open before tapping!',
+                  }
+                : isCustom && showHiddenTileIntro
+                  ? {
+                      id: 'hidden-tile',
+                      badge: '?',
+                      title: 'Foggy ? Pixels',
+                      body: 'Pixels under "?" reveal their true color as soon as an adjacent tile is harvested!',
+                    }
+                  : null
+      : null;
+
+  // C6: Custom/Weekly puzzles allow strictly at most ONE non-blocking contextual mechanic tip per attempt.
+  const activeMechanicTip: MechanicTip | null =
+    isCustom && (weeklyTipFinishedInAttempt || (weeklyTipIdInAttempt !== null && candidateMechanicTip?.id !== weeklyTipIdInAttempt))
+      ? null
+      : candidateMechanicTip;
+
+  useEffect(() => {
+    if (isCustom && activeMechanicTip && weeklyTipIdInAttempt === null) {
+      setWeeklyTipIdInAttempt(activeMechanicTip.id);
+    }
+  }, [isCustom, activeMechanicTip, weeklyTipIdInAttempt]);
+
+  const dismissMechanicTip = useCallback(
+    (featureId: string) => {
+      if (isCustomRef.current) {
+        setWeeklyTipFinishedInAttempt(true);
+      }
+      const current = progressRef.current;
+      if (current.seenFeatures.includes(featureId)) return;
+      const updated = { ...current, seenFeatures: [...current.seenFeatures, featureId] };
+      progressRef.current = updated;
+      saveProgress(updated);
+      setProgress(updated);
+    },
+    [],
+  );
+  const lossAnalysis = useMemo(
+    () =>
+      gameOver && !isShowdown
+        ? analyzeLossState(game, {
+            rescued: usedRescue,
+            canRescue: !usedRescue,
+            palette: level.palette,
+          })
+        : null,
+    [gameOver, isShowdown, game, usedRescue, level.palette],
+  );
   const frozen =
     paused ||
+    appBackgrounded ||
+    adPlaying ||
+    isAdCurrentlyDisplaying() ||
     countyIntroActive ||
     showdownResult !== null ||
     adRequest !== null ||
@@ -989,53 +1228,87 @@ function App() {
     popCanHelpOpen ||
     supporterPromptOpen;
 
-  // Active foreground wall-clock timer (ms): starts on first player move and pauses whenever backgrounded or any modal/sheet is open.
-  useEffect(() => {
-    const running =
-      screen === 'game' &&
-      game.clockStarted &&
-      !frozen &&
-      !complete &&
-      !gameOver;
-    if (!running) {
-      activeClockTickRef.current = null;
-      return undefined;
+  const saveCheckpointForState = useCallback(
+    (
+      targetState: GameState,
+      overrides?: {
+        usedBooster?: boolean;
+        usedRescue?: boolean;
+        boostersUsedCount?: number;
+        status?: ActiveRunStatus;
+        dieselCommitted?: boolean;
+      },
+    ) => {
+      if (screenRef.current !== 'game' || isShowdownRef.current) return;
+      if (isComplete(targetState)) return;
+      const jammed = isJam(targetState);
+      const hasStarted =
+        targetState.clockStarted || targetState.actionLog.length > 0 || jammed || Boolean(overrides?.usedBooster);
+      if (!hasStarted) return;
+
+      let mode: ResumableRunMode | null = null;
+      if (isSeasonalRef.current) mode = 'seasonal';
+      else if (isAlbumRef.current) mode = 'album';
+      else if (isDailyRef.current) mode = 'daily';
+      else if (!isCustomRef.current) mode = 'campaign';
+      if (!mode) return;
+
+      const lvl = activeLevel(targetState);
+      const boardVersion: 1 | 2 = lvl.boardVersion ?? (lvl.campaignLayout ? 2 : 1);
+      const timingVersion: 1 | 2 = targetState.timingVersion === 1 ? 1 : 2;
+      const status: ActiveRunStatus = overrides?.status ?? (jammed ? 'jammed' : 'active');
+      const seasonalEntry = activeSeasonalPlayRef.current;
+
+      saveActiveRunCheckpoint({
+        mode,
+        levelId: targetState.levelId,
+        levelKey: lvl.key,
+        boardVersion,
+        timingVersion,
+        dailyDateKey: mode === 'daily' ? weekKeyRef.current : undefined,
+        seasonalStopKey:
+          mode === 'seasonal' && seasonalEntry
+            ? `${seasonalEntry.collection.id}:${seasonalEntry.postcard.id}`
+            : undefined,
+        customLevel: targetState.customLevel,
+        status,
+        usedBooster: overrides?.usedBooster ?? usedBoosterRef.current,
+        usedRescue: overrides?.usedRescue ?? usedRescueRef.current,
+        boostersUsedCount: overrides?.boostersUsedCount ?? boostersUsedCountRef.current,
+        dieselCommitted:
+          overrides?.dieselCommitted ?? (dieselChargedAttempt.current === attemptRef.current),
+        normalizedElapsedMs: Math.round(competitiveClockRef.current.competitiveTimeMs),
+        speed: speedRef.current,
+        gameStateSnapshot: targetState,
+      });
+    },
+    [],
+  );
+
+  const commitPlayerAction = (
+    action: GameAction,
+    metaOverride?: {
+      usedBooster?: boolean;
+      usedRescue?: boolean;
+      boostersUsedCount?: number;
+      dieselCommitted?: boolean;
+    },
+  ): boolean => {
+    const prev = gameRef.current;
+    const next = gameReducer(prev, action);
+    if (next === prev) return false;
+    gameRef.current = next;
+    if (!competitiveClockRef.current.started && next.clockStarted) {
+      competitiveClockRef.current = { ...competitiveClockRef.current, started: true };
     }
-    let last = performance.now();
-    activeClockTickRef.current = last;
-    const flushDelta = () => {
-      const now = performance.now();
-      if (!document.hidden && activeClockTickRef.current !== null) {
-        const delta = Math.min(2000, Math.max(0, now - last));
-        activeElapsedMsRef.current += delta;
-      }
-      last = now;
-      activeClockTickRef.current = document.hidden ? null : now;
-    };
-    const timer = window.setInterval(flushDelta, 100);
-    const onVis = () => flushDelta();
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      flushDelta();
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVis);
-      activeClockTickRef.current = null;
-    };
-  }, [screen, game.clockStarted, frozen, complete, gameOver]);
+    dispatch({ type: 'RESTORE', state: next });
+    saveCheckpointForState(next, metaOverride);
+    return true;
+  };
 
+  // Drain 2x Speed Boost time only while actively playing an unpaused non-Showdown level in the foreground.
   useEffect(() => {
-    if (frozen || gameOver || screen !== 'game') return undefined;
-    // Fallback deterministic stepping only while the browser tab is hidden and requestAnimationFrame pauses.
-    // Run at 1x while hidden so backgrounded tabs never burn paid/ad-earned 2x timer minutes.
-    const timer = window.setInterval(() => {
-      if (document.hidden) dispatch({ type: 'STEP', steps: 7 });
-    }, 140);
-    return () => window.clearInterval(timer);
-  }, [frozen, gameOver, screen]);
-
-  // Drain 2x Speed Boost time only while actively playing an unpaused level in the foreground.
-  useEffect(() => {
-    if (screen !== 'game' || speed !== 2 || frozen || complete || gameOver) return undefined;
+    if (screen !== 'game' || isShowdown || speed !== 2 || frozen || complete || gameOver) return undefined;
     let last = performance.now();
     const timer = window.setInterval(() => {
       const now = performance.now();
@@ -1046,59 +1319,72 @@ function App() {
       const delta = Math.min(1500, Math.max(0, now - last));
       last = now;
       if (delta <= 0) return;
-      setProgress((current) => {
-        if (current.speedBoostMs <= 0) return current;
-        const nextMs = Math.max(0, current.speedBoostMs - delta);
-        const next = { ...current, speedBoostMs: nextMs };
-        if (nextMs === 0 || Math.floor(nextMs / 1000) !== Math.floor(current.speedBoostMs / 1000)) {
-          saveProgress(next);
-        }
-        return next;
-      });
+      const current = progressRef.current;
+      if (current.speedBoostMs <= 0) return;
+      const nextMs = Math.max(0, current.speedBoostMs - delta);
+      const next = { ...current, speedBoostMs: nextMs };
+      progressRef.current = next;
+      if (nextMs === 0 || Math.floor(nextMs / 1000) !== Math.floor(current.speedBoostMs / 1000)) {
+        saveProgress(next);
+      }
+      setProgress(next);
     }, 200);
     return () => {
       const elapsed = document.hidden ? 0 : Math.min(1500, Math.max(0, performance.now() - last));
       window.clearInterval(timer);
       if (elapsed > 0) {
-        setProgress((current) => {
-          if (current.speedBoostMs <= 0) return current;
-          const next = { ...current, speedBoostMs: Math.max(0, current.speedBoostMs - elapsed) };
-          saveProgress(next);
-          return next;
-        });
+        const current = progressRef.current;
+        if (current.speedBoostMs <= 0) return;
+        const next = { ...current, speedBoostMs: Math.max(0, current.speedBoostMs - elapsed) };
+        progressRef.current = next;
+        saveProgress(next);
+        setProgress(next);
       }
     };
-  }, [screen, speed, frozen, complete, gameOver]);
+  }, [screen, isShowdown, speed, frozen, complete, gameOver]);
 
   // Automatically drop back to 1x as soon as the 2x timer runs out.
   useEffect(() => {
     if (speed === 2 && progress.speedBoostMs <= 0) {
       setSpeed(1);
+      const current = progressRef.current;
+      if (current.settings.speed !== 1 && current.settings.speed !== undefined) {
+        const next = { ...current, settings: { ...current.settings, speed: 1 as const } };
+        progressRef.current = next;
+        saveProgress(next);
+        setProgress(next);
+      }
       flashToast('2x Speed time is up — tap 2x for more!');
     }
   }, [speed, progress.speedBoostMs]);
 
   const applySupporterPassStatus = (active: boolean) => {
-    let changed = false;
-    let latest: Progress | null = null;
-    setProgress((current) => {
-      if (current.hasSupporterPass === active) return current;
-      changed = true;
+    const current = progressRef.current;
+    if (current.hasSupporterPass !== active) {
       const next = { ...current, hasSupporterPass: active };
-      latest = next;
+      progressRef.current = next;
       saveProgress(next);
-      return next;
-    });
+      setProgress(next);
+      if (!(active && isBillingSimulated())) {
+        void leaderboardService().syncSupporterPass?.(active, next);
+      }
+    }
     if (active) {
       setSupporterPromptOpen(false);
-    }
-    if (changed && latest) {
-      void leaderboardService().syncSupporterPass?.(active, latest);
     }
   };
 
   useEffect(() => {
     initAnalytics();
+    const unsubscribeExperiments = initExperiments((cfg) => {
+      experimentConfigRef.current = cfg;
+      setExperimentConfig(cfg);
+      configureAdFrequency({
+        minLevelsBetween: cfg.interstitial_min_levels,
+        minActiveGameplayGapMs: cfg.interstitial_cooldown_min * 60_000,
+      });
+    });
+    ensureFirstSessionStarted();
     trackAppOpened({
       unlocked_level: progressRef.current.unlockedLevel,
       cleared_count: progressRef.current.cleared.length,
@@ -1122,35 +1408,107 @@ function App() {
           setInterstitialRequest({ placement, resolve });
         }),
     );
+
+    // Track OS backgrounding vs. ad-return backgrounding, pause active clock/sim, and flush active checkpoint.
+    let hiddenAt: number | null = null;
+    const handleBackground = () => {
+      setAppBackgrounded(true);
+      saveCheckpointForState(gameRef.current);
+      if (hiddenAt === null) {
+        hiddenAt = Date.now();
+        trackAppBackgrounded({
+          during_ad_display: isAdCurrentlyDisplaying(),
+          screen: screenRef.current,
+          level_id: screenRef.current === 'game' ? progressRef.current.unlockedLevel : undefined,
+        });
+      }
+    };
+    const handleForeground = () => {
+      setAppBackgrounded(false);
+      if (hiddenAt === null) return;
+      const now = Date.now();
+      const awayMs = Math.max(0, now - hiddenAt);
+      hiddenAt = null;
+      const duringAd = isAdCurrentlyDisplaying();
+      const source = duringAd ? 'ad_return' : 'os_background';
+      if (source === 'os_background' && awayMs >= 1000) {
+        recordOsAppResume(now);
+      }
+      trackGameResumed({
+        source,
+        during_ad_display: duringAd,
+        away_ms: awayMs,
+        screen: screenRef.current,
+      });
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) handleBackground();
+      else handleForeground();
+    };
+    const onPageHide = () => {
+      setAppBackgrounded(true);
+      saveCheckpointForState(gameRef.current);
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+    const appStateListener = Capacitor.isNativePlatform()
+      ? CapApp.addListener('appStateChange', ({ isActive }) => {
+          if (isActive) handleForeground();
+          else handleBackground();
+        })
+      : null;
+
     return () => {
+      unsubscribeExperiments();
       unsubscribeBilling();
       registerAdPresenter(null);
       registerInterstitialPresenter(null);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+      if (appStateListener) {
+        void appStateListener.then((handle) => handle.remove());
+      }
     };
-  }, []);
+  }, [saveCheckpointForState]);
 
   activeAttemptRef.current = screen === 'game' ? attempt : -1;
   const victoryReady = complete && !isShowdown && clearedAdHandledAttempt === attempt;
   const startedAttemptRef = useRef(-1);
   const currentMode: TrackedLevelMode = isShowdown
     ? 'showdown'
-    : isAlbum
-      ? 'album'
-      : isDaily
-        ? 'daily'
-        : isCustom
-          ? 'custom'
-          : 'campaign';
+    : isSeasonal
+      ? 'seasonal'
+      : isAlbum
+        ? 'album'
+        : isDaily
+          ? 'daily'
+          : isCustom
+            ? 'custom'
+            : 'campaign';
 
   useEffect(() => {
     if (screen !== 'game' || startedAttemptRef.current === attempt) return;
     startedAttemptRef.current = attempt;
+    const wasResumed = resumedAttemptRef.current === attempt;
+    if (!wasResumed) {
+      boostersUsedCountRef.current = 0;
+    }
+    if (levelAttemptCountRef.current.key === level.key) {
+      levelAttemptCountRef.current = { key: level.key, count: levelAttemptCountRef.current.count + 1 };
+    } else {
+      levelAttemptCountRef.current = { key: level.key, count: 1 };
+    }
+    const countySlug = getCountyStamp(level.county)?.slug ?? level.county.toLowerCase().replace(/\s+county$/, '').replace(/[^a-z0-9]+/g, '-');
     trackLevelStarted({
       level_key: level.key,
+      level_id: level.id,
+      county_id: countySlug,
       mode: currentMode,
       difficulty: level.difficulty.tier,
+      attempt_number: levelAttemptCountRef.current.count,
+      resumed_checkpoint: wasResumed || undefined,
     });
-  }, [screen, attempt, level.key, level.difficulty.tier, currentMode]);
+  }, [screen, attempt, level.key, level.id, level.county, level.difficulty.tier, currentMode]);
 
   // Pre-load the next native Android interstitial while solving the puzzle so there is zero latency at level end.
   useEffect(() => {
@@ -1178,7 +1536,7 @@ function App() {
   const freshStart = game.undoStack.length === 0 && game.slots.length === 0 && game.collectors.length === 0;
   useEffect(() => {
     // Campaign levels open with the county map intro instead; Daily and other custom boards keep the tier sweep.
-    if (isShowdown || !isCustom || !freshStart || level.difficulty.tier === 'Easy') return undefined;
+    if (isShowdown || !isCustom || !freshStart || displayDifficulty.tag === 'easy') return undefined;
     setIntroLevel(level.id);
     const timer = window.setTimeout(() => setIntroLevel(null), 1700);
     return () => {
@@ -1206,17 +1564,167 @@ function App() {
     window.setTimeout(() => setToastMsg((current) => (current === message ? null : current)), 1900);
   };
 
+  const triggerBlockShake = (blockId: string) => {
+    setShakingBlockId(blockId);
+    if (shakeTimerRef.current !== null) {
+      window.clearTimeout(shakeTimerRef.current);
+    }
+    shakeTimerRef.current = window.setTimeout(() => {
+      setShakingBlockId((cur) => (cur === blockId ? null : cur));
+      shakeTimerRef.current = null;
+    }, 300);
+  };
+
+  const triggerKeyPulse = (keyId: string) => {
+    setPulsedKeyId(keyId);
+    if (pulsedKeyTimerRef.current !== null) {
+      window.clearTimeout(pulsedKeyTimerRef.current);
+    }
+    pulsedKeyTimerRef.current = window.setTimeout(() => {
+      setPulsedKeyId((cur) => (cur === keyId ? null : cur));
+      pulsedKeyTimerRef.current = null;
+    }, 1400);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (shakeTimerRef.current !== null) {
+        window.clearTimeout(shakeTimerRef.current);
+      }
+      if (pulsedKeyTimerRef.current !== null) {
+        window.clearTimeout(pulsedKeyTimerRef.current);
+      }
+      for (const timer of revealTimersRef.current) {
+        window.clearTimeout(timer);
+      }
+      revealTimersRef.current = [];
+      for (const timer of unlockTimersRef.current) {
+        window.clearTimeout(timer);
+      }
+      unlockTimersRef.current = [];
+    };
+  }, []);
+
+  // Project 7: Detect board key collection (`lockedKeys` shrink) and play restrained unlock cue on matching basket.
+  useEffect(() => {
+    const prev = prevLockedKeyIdsRef.current;
+    const newlyCollectedKeys: string[] = [];
+    for (const keyId of prev) {
+      if (!lockedKeys.has(keyId)) {
+        newlyCollectedKeys.push(keyId);
+      }
+    }
+    prevLockedKeyIdsRef.current = new Set(lockedKeys);
+    if (newlyCollectedKeys.length === 0 || screen !== 'game') return;
+
+    if (!progressRef.current.seenFeatures.includes('key-lock')) {
+      dismissMechanicTip('key-lock');
+    }
+    if (pulsedKeyId && newlyCollectedKeys.includes(pulsedKeyId)) {
+      setPulsedKeyId(null);
+    }
+
+    const unlockedBlocks: string[] = [];
+    for (const col of game.columns) {
+      for (const blk of col) {
+        if (blk.lockKeyId && newlyCollectedKeys.includes(blk.lockKeyId)) {
+          unlockedBlocks.push(blk.id);
+        }
+      }
+    }
+    if (unlockedBlocks.length === 0) return;
+
+    if (!progressRef.current.settings.particles) return;
+
+    setUnlockingBlockIds((curr) => {
+      const next = new Set(curr);
+      for (const id of unlockedBlocks) next.add(id);
+      return next;
+    });
+    const timer = window.setTimeout(() => {
+      setUnlockingBlockIds((curr) => {
+        const next = new Set(curr);
+        for (const id of unlockedBlocks) next.delete(id);
+        return next;
+      });
+      unlockTimersRef.current = unlockTimersRef.current.filter((t) => t !== timer);
+    }, 560);
+    unlockTimersRef.current.push(timer);
+  }, [lockedKeys, game.columns, screen, pulsedKeyId, dismissMechanicTip]);
+
+  // Project 8: Auto-dismiss the first-encounter Frozen Tiles tooltip once the player cracks their first frozen tile.
+  useEffect(() => {
+    if (
+      screen === 'game' &&
+      frozenRemaining < prevFrozenRemainingRef.current &&
+      game.simSteps > 0 &&
+      !progressRef.current.seenFeatures.includes('frozen-tile')
+    ) {
+      dismissMechanicTip('frozen-tile');
+    }
+    prevFrozenRemainingRef.current = frozenRemaining;
+  }, [frozenRemaining, screen, game.simSteps, dismissMechanicTip]);
+
+  // Project 6: Detect Mystery Baskets uncovered to row 0 (isMystery: true -> false) and play restrained flip reveal.
+  useEffect(() => {
+    const currentMystery = new Set<string>();
+    const newlyRevealed: string[] = [];
+    for (const column of game.columns) {
+      for (const block of column) {
+        if (block.isMystery) {
+          currentMystery.add(block.id);
+        } else if (prevMysteryIdsRef.current.has(block.id)) {
+          newlyRevealed.push(block.id);
+        }
+      }
+    }
+    prevMysteryIdsRef.current = currentMystery;
+    if (newlyRevealed.length === 0 || screen !== 'game') return;
+
+    if (!progressRef.current.seenFeatures.includes('hidden-box')) {
+      dismissMechanicTip('hidden-box');
+    }
+    sfx.tap(progressRef.current.settings);
+    if (!progressRef.current.settings.particles) return;
+
+    setRevealedMysteryIds((prev) => {
+      const next = new Set(prev);
+      for (const id of newlyRevealed) next.add(id);
+      return next;
+    });
+    const timer = window.setTimeout(() => {
+      setRevealedMysteryIds((prev) => {
+        const next = new Set(prev);
+        for (const id of newlyRevealed) next.delete(id);
+        return next;
+      });
+      revealTimersRef.current = revealTimersRef.current.filter((t) => t !== timer);
+    }, 460);
+    revealTimersRef.current.push(timer);
+  }, [game.columns, screen, dismissMechanicTip]);
+
   const restart = (
     levelId = game.levelId,
     customLevel?: Level,
     showdownMatch: ActiveShowdownMatch | null = null,
-    opts?: { archiveReplay?: boolean },
+    opts?: {
+      archiveReplay?: boolean;
+      seasonalPlay?: { collection: SeasonalCollection; postcard: SeasonalPostcardItem } | null;
+      preserveCheckpoint?: boolean;
+    },
   ) => {
+    // Invalidate any pending/late-loading interstitial so it can never pop up after the next puzzle starts.
+    cancelPendingInterstitial();
+    if (!opts?.preserveCheckpoint) {
+      clearActiveRunCheckpoint();
+    }
+    continuingRef.current = false;
     setHomeHarvest(null);
     pendingHarvestRef.current = null;
     setActiveShowdown(showdownMatch);
     setShowdownResult(null);
     setIsArchiveReplay(Boolean(opts?.archiveReplay));
+    setActiveSeasonalPlay(opts?.seasonalPlay ?? null);
     setCountyVisitPromptDismissed(false);
     setWeeklyPromptDismissed(false);
     setArmed(null);
@@ -1227,17 +1735,33 @@ function App() {
     setSupporterPromptOpen(false);
     setUsedBooster(false);
     setUsedRescue(false);
-    activeElapsedMsRef.current = 0;
-    activeClockTickRef.current = null;
+    setFinalHarvestBanner(false);
+    competitiveClockRef.current = createCompetitiveClock();
+    resumedAttemptRef.current = null;
     setFailStep('rescue');
     setPeekingBoard(false);
+    setShakingBlockId(null);
+    prevMysteryIdsRef.current = new Set();
+    setRevealedMysteryIds(new Set());
+    setPulsedKeyId(null);
+    prevLockedKeyIdsRef.current = new Set();
+    setUnlockingBlockIds(new Set());
     setToastMsg(null);
-    setWinSummary(null);
+    setVictorySnapshot(null);
+    setVictoryProgressBars([]);
     setDismissedPostcard(false);
+    setWeeklyTipIdInAttempt(null);
+    setWeeklyTipFinishedInAttempt(false);
+    setSelectedDebugCollectorId(null);
     setPaused(false);
-    setSpeed((current) => (!showdownMatch && current === 2 && progress.speedBoostMs > 0 ? 2 : 1));
-    setAttempt((value) => value + 1);
-    dispatch({ type: 'RESTART', levelId, customLevel });
+    setSpeed(showdownMatch ? 1 : effectiveSpeedSetting(progressRef.current));
+    const nextAttempt = attempt + 1;
+    const nextKey = customLevel?.key ?? levelById(levelId).key;
+    attemptCommitIdRef.current = createVictoryCommitId(nextKey, nextAttempt);
+    setAttempt(nextAttempt);
+    const freshState = createGame(customLevel ?? levelId);
+    gameRef.current = freshState;
+    dispatch({ type: 'RESTORE', state: freshState });
   };
 
   // Fetch the reveal photo while the level is being played, so it shows instantly on the postcard.
@@ -1250,33 +1774,33 @@ function App() {
   }, [level]);
 
   const upcomingLevel = nextLevelId(game.levelId);
+  const upcomingLevelObj = useMemo(
+    () => (upcomingLevel !== null ? levelById(upcomingLevel) : null),
+    [upcomingLevel],
+  );
   const nextChapter = upcomingLevel !== null ? chapterOf(upcomingLevel) : null;
   const chapter = CHAPTERS[level.chapter];
   const chapterStep = level.chapterStep;
   const chapterDone = chapterStep === chapter.levelIds.length;
-  const enteringNewCounty = Boolean(!isCustom && nextChapter && nextChapter.index !== chapter.index);
-  const upcomingIsPostcard = upcomingLevel !== null && LEVELS.some((item) => item.id === upcomingLevel && item.postcard);
-  const completedCounties = countiesCompleted(progress);
-  const collectedPostcards = postcardsCollected(progress);
 
-  const updateProgress = (updater: (current: Progress) => Progress) => {
-    setProgress((current) => {
-      const updated = updater(current);
-      progressRef.current = updated;
-      saveProgress(updated);
-      return updated;
-    });
+  const updateProgress = (updater: (current: Progress) => Progress): Progress => {
+    const current = progressRef.current;
+    const updated = updater(current);
+    if (updated === current) return current;
+    progressRef.current = updated;
+    saveProgress(updated);
+    setProgress(updated);
+    return updated;
   };
 
   const settleActiveShowdown = (forfeited = false) => {
     if (!activeShowdown || showdownSettledAttemptRef.current === attempt) return;
     showdownSettledAttemptRef.current = attempt;
-    if (activeClockTickRef.current !== null && !document.hidden) {
-      activeElapsedMsRef.current += Math.min(2000, Math.max(0, performance.now() - activeClockTickRef.current));
-      activeClockTickRef.current = null;
-    }
     const devFinished = Boolean(game.devFinished);
-    const rawWallMs = Math.max(600, Math.round(activeElapsedMsRef.current || game.elapsedSeconds * 1000));
+    const rawWallMs = Math.max(
+      600,
+      Math.round(competitiveClockRef.current.competitiveTimeMs || game.elapsedSeconds * 1000),
+    );
     const activeWallMs = devFinished
       ? Math.max(11_000, Math.round(activeShowdown.opponent.elapsedMs * 0.8))
       : rawWallMs;
@@ -1291,29 +1815,20 @@ function App() {
     const opponentResult = ghostRunResult(activeShowdown.board, activeShowdown.opponent);
     const won = !forfeited && didPlayerWinShowdown(playerResult, opponentResult);
     const proof = buildReplayProof(game);
-    let settledProgress: Progress = progressRef.current;
-    let outcome: ShowdownOutcomeSummary | null = null;
-    updateProgress((current) => {
-      const res = recordShowdownOutcome(current, {
-        won,
-        boardSeed: activeShowdown.board.boardSeed,
-        duelRef: activeShowdown.duelId,
-        proof,
-        devFinished,
-      });
-      settledProgress = res.progress;
-      outcome = res.summary;
-      return res.progress;
+    const res = recordShowdownOutcome(progressRef.current, {
+      won,
+      boardSeed: activeShowdown.board.boardSeed,
+      duelRef: activeShowdown.duelId,
+      proof,
+      devFinished,
     });
-    const finalOutcome =
-      outcome ??
-      recordShowdownOutcome(progressRef.current, {
-        won,
-        boardSeed: activeShowdown.board.boardSeed,
-        duelRef: activeShowdown.duelId,
-        proof,
-        devFinished: true,
-      }).summary;
+    const settledProgress = res.progress;
+    const finalOutcome = res.summary;
+    if (settledProgress !== progressRef.current) {
+      progressRef.current = settledProgress;
+      saveProgress(settledProgress);
+      setProgress(settledProgress);
+    }
 
     const audioSettings = progressRef.current.settings;
     if (won) {
@@ -1366,304 +1881,507 @@ function App() {
     }
   }, [isShowdown, screen, complete, gameOver, attempt]);
 
-  // Each win pays coins once per attempt, records 3★/2★ stars, adds the postcard, and unlocks the next level.
+  // Project 1 Locked Rule: Commit level completion & ALL rewards atomically and idempotently
+  // BEFORE the Victory animation runs. NEVER run an interstitial between final tile and reveal.
   useEffect(() => {
-    if (!complete || isShowdown || screen !== 'game' || rewardedAttempt.current === attempt) return;
-    rewardedAttempt.current = attempt;
-    if (activeClockTickRef.current !== null && !document.hidden) {
-      activeElapsedMsRef.current += Math.min(2000, Math.max(0, performance.now() - activeClockTickRef.current));
-      activeClockTickRef.current = null;
-    }
-    const activeWallMs = Math.max(100, Math.round(activeElapsedMsRef.current || game.elapsedSeconds * 1000));
+    if (!complete || isShowdown || screen !== 'game') return;
+
+    const commitId = attemptCommitIdRef.current;
+    const activeWallMs = Math.max(
+      100,
+      Math.round(competitiveClockRef.current.competitiveTimeMs || game.elapsedSeconds * 1000),
+    );
     const breakdown = scoreLevelClear(level, activeWallMs / 1000, usedBooster || usedRescue);
+    const activeWeek = currentWeekKey();
+    const commitMode: 'campaign' | 'daily' | 'album' | 'seasonal' = isSeasonal
+      ? 'seasonal'
+      : isAlbum
+        ? 'album'
+        : isDaily
+          ? 'daily'
+          : 'campaign';
+
+    if (rewardedAttempt.current === attempt || committedVictoryEffectsRef.current.has(commitId)) {
+      if (victorySnapshot === null) {
+        const cachedSnap = committedSnapshotsRef.current.get(commitId);
+        const restoredSnap =
+          cachedSnap ??
+          createFallbackVictorySnapshot(progressRef.current, {
+            commitId,
+            mode: commitMode,
+            level,
+            breakdown,
+            activeWallMs,
+            activeWeek,
+          });
+        committedSnapshotsRef.current.set(commitId, restoredSnap);
+        setVictorySnapshot(restoredSnap);
+        const cachedBars = committedBarsRef.current.get(commitId);
+        if (cachedBars && cachedBars.length > 0) {
+          setVictoryProgressBars(cachedBars);
+        }
+      }
+      if (clearedAdHandledAttempt !== attempt) {
+        setClearedAdHandledAttempt(attempt);
+        setPostLevelAdPrep(false);
+        setPaused(false);
+        setRoadsideSnapshot(null);
+        setDismissedPostcard(false);
+      }
+      return;
+    }
+
+    rewardedAttempt.current = attempt;
+    committedVictoryEffectsRef.current.add(commitId);
+    clearActiveRunCheckpoint();
+    // Track verified active foreground play for the 5-minute active-gameplay interstitial cooldown.
+    recordActiveGameplayMs(activeWallMs);
+
     const proof = buildReplayProof(game);
     const devFinished = Boolean(game.devFinished);
     if (!devFinished) {
+      const countySlug = getCountyStamp(level.county)?.slug ?? level.county.toLowerCase().replace(/\s+county$/, '').replace(/[^a-z0-9]+/g, '-');
       trackLevelCompleted({
         level_key: level.key,
+        level_id: level.id,
+        county_id: countySlug,
+        difficulty: level.difficulty.tier,
         mode: currentMode,
         stars: breakdown.stars,
         used_booster: usedBooster || usedRescue,
+        boosters_used: boostersUsedCountRef.current,
+        rescue_used: usedRescue,
+        attempt_number: Math.max(1, levelAttemptCountRef.current.count),
         elapsed_ms: activeWallMs,
+        normalized_active_time_ms: activeWallMs,
+        timing_version: game.timingVersion ?? 2,
+        final_harvest_triggered: finalHarvestBanner || competitiveClockRef.current.finalHarvestActive,
       });
     }
     sessionWinsRef.current += 1;
     setVictoryWinCount(sessionWinsRef.current);
-    const dueForInterstitial = shouldShowPostLevelInterstitial({
-      levelId: game.levelId,
-      isCustom,
-      hasSupporterPass: progress.hasSupporterPass,
-      levelsSinceInterstitial: progress.levelsSinceInterstitial,
-    });
-    const coinsBefore = progress.coins;
-    const popCansBefore = progress.popCans;
-    const postcardsBefore = postcardsCollected(progress);
-    const dieselBefore = dieselStatus(progress, Date.now()).cans;
-    const wasClearedBefore = progress.cleared.includes(game.levelId);
-    let earnedPopCansForAudio = 0;
-    let hasMilestoneForAudio = Boolean(level.postcard);
-    let earnedBonusBooster: BoosterId | null = null;
-    let countyCompletedNow = false;
-    let settledAfterWin: Progress = progress;
-    const prevRankIdx = rankForPopCans(progress.popCans).index;
 
-    if (isAlbum) {
-      const day = level.key.replace(/^featured-/, '');
-      // Archive "Replay for Fun" never affects active week streak or Prize Board Pop Cans.
-      const xpSummary = devFinished || isArchiveReplay ? undefined : previewNeighborWinXp(progress, day);
-      earnedPopCansForAudio = xpSummary?.rawTotal ?? 0;
-      if (rankForPopCans(progress.popCans + earnedPopCansForAudio).index > prevRankIdx) {
-        hasMilestoneForAudio = true;
-      }
-      const prevBestSeconds = progress.bestTimes[level.key];
-      const isNewBestTime = !devFinished && (prevBestSeconds === undefined || breakdown.clearSeconds < prevBestSeconds);
-      const bestTimeSeconds = devFinished
-        ? prevBestSeconds
-        : prevBestSeconds === undefined
-          ? breakdown.clearSeconds
-          : Math.min(prevBestSeconds, breakdown.clearSeconds);
-      setReward(0);
-      setWinSummary({
-        breakdown,
-        elapsedMs: activeWallMs,
-        prevBestSeconds,
-        bestTimeSeconds,
-        isNewBestTime,
-        xpSummary,
-      });
-      updateProgress((current) => {
-        const next = recordNeighborPostcard(current, day, breakdown.clearSeconds, breakdown.totalPoints, {
-          stars: breakdown.stars,
-          usedBooster: usedBooster || usedRescue,
-          proof,
-          devFinished,
-          awardXp: !isArchiveReplay,
-        });
-        const finalNext = dueForInterstitial ? next : advanceInterstitialCadence(next, false);
-        settledAfterWin = finalNext;
-        return finalNext;
-      });
-    } else if (isDaily) {
-      const activeWeek = currentWeekKey();
-      const alreadyDoneThisWeek = isWeeklyDone(progress, activeWeek);
-      const dailyCoins = alreadyDoneThisWeek ? 0 : DAILY_BONUS_COINS;
-      const xpSummary = devFinished ? undefined : previewDailyWinXp(progress, activeWeek);
-      earnedPopCansForAudio = xpSummary?.rawTotal ?? 0;
-      if (rankForPopCans(progress.popCans + earnedPopCansForAudio).index > prevRankIdx) {
-        hasMilestoneForAudio = true;
-      }
-      const boardTileCount = level.board.reduce(
-        (sum, row) => sum + row.filter((colorId) => colorId !== 0).length,
-        0,
+    const progressBefore = progressRef.current;
+    const prevRankIdx = rankForPopCans(progressBefore.popCans).index;
+
+    // Project 11: Compute idempotent seasonal postcard progress BEFORE committing victory (0 Pop Cans!).
+    let seasonalBarInput: {
+      collectionId: string;
+      collectionTitle: string;
+      beforeCleared: number;
+      afterCleared: number;
+      total: number;
+      rewardHint?: string;
+    } | null = null;
+    let seasonalCoinsAwarded = 0;
+    if (isSeasonal && activeSeasonalPlay && !committedSeasonalIdsRef.current.has(commitId)) {
+      committedSeasonalIdsRef.current.add(commitId);
+      const { collection, postcard } = activeSeasonalPlay;
+      const prevRec = getSeasonalCollectionRecord(seasonalProgressRef.current, collection.id);
+      const beforeCleared = prevRec.clearedPostcardIds.length;
+      const seasonalRes = recordSeasonalPostcardClear(
+        seasonalProgressRef.current,
+        collection,
+        postcard.id,
+        breakdown.stars,
       );
-      const cleanDailyRun = breakdown.stars === 3 && !usedBooster && !usedRescue && !devFinished;
-      const prevBestCleanMs = progress.bestCleanDailyMs[activeWeek];
-      const nextBestCleanMs = cleanDailyRun
-        ? prevBestCleanMs === undefined
-          ? activeWallMs
-          : Math.min(prevBestCleanMs, activeWallMs)
-        : prevBestCleanMs;
-      const improvedBest =
-        cleanDailyRun && (prevBestCleanMs === undefined || activeWallMs < prevBestCleanMs);
-      setReward(dailyCoins);
-      setWinSummary({
-        breakdown,
-        elapsedMs: activeWallMs,
-        xpSummary,
-        dailyCleanMs: cleanDailyRun ? activeWallMs : undefined,
-        dailyBestCleanMs: nextBestCleanMs,
-        dailyImprovedBest: improvedBest,
-        dailyWasReplay: alreadyDoneThisWeek,
-      });
-      let resultingStreak = progress.dailyStreak;
-      updateProgress((current) => {
-        const next = recordDailyWin(current, activeWeek, dailyCoins, breakdown.clearSeconds, breakdown.totalPoints, isFeatured, {
-          stars: breakdown.stars,
-          usedBooster,
-          usedRescue,
-          elapsedMs: activeWallMs,
-          tileCount: boardTileCount,
-          proof,
-          devFinished,
-        });
-        resultingStreak = next.dailyStreak;
-        const finalNext = dueForInterstitial ? next : advanceInterstitialCadence(next, false);
-        settledAfterWin = finalNext;
-        return finalNext;
-      });
+      seasonalCoinsAwarded = devFinished ? 0 : seasonalRes.coinsEarned;
+      seasonalProgressRef.current = seasonalRes.state;
+      saveSeasonalProgress(seasonalRes.state);
+      setSeasonalProgress(seasonalRes.state);
+      seasonalBarInput = {
+        collectionId: collection.id,
+        collectionTitle: collection.title,
+        beforeCleared,
+        afterCleared: seasonalRes.record.clearedPostcardIds.length,
+        total: collection.postcards.length,
+        rewardHint:
+          resolveEffectiveSeasonalStatus(collection) === 'active'
+            ? 'Live Stamp'
+            : 'Archive Stamp',
+      };
       if (!devFinished) {
-        const finalStreak = alreadyDoneThisWeek ? progress.dailyStreak : Math.max(1, resultingStreak);
-        if (!alreadyDoneThisWeek && (finalStreak === 3 || finalStreak === 7 || finalStreak === 14 || finalStreak % 10 === 0)) {
-          hasMilestoneForAudio = true;
+        const effMode = resolveEffectiveSeasonalStatus(collection) === 'active' ? 'live' : 'archive';
+        if (seasonalRes.firstStartOfCollection) {
+          void recordSeasonalCollectionMetric(collection.id, 'start');
         }
-        trackDailyPuzzleCompleted({
-          date_ct: activeWeek,
+        if (seasonalRes.firstClearOfPostcard) {
+          void recordSeasonalCollectionMetric(collection.id, 'postcard_clear');
+        }
+        trackSeasonalPostcardCleared({
+          collection_id: collection.id,
+          postcard_id: postcard.id,
           stars: breakdown.stars,
-          streak: finalStreak,
-          elapsed_ms: activeWallMs,
-          is_replay: alreadyDoneThisWeek,
+          mode: effMode,
         });
-      }
-    } else {
-      const alreadyCleared = progress.cleared.includes(game.levelId);
-      const prevStars = levelStars(progress, level);
-      // First clear pays full formula; replaying a 2★ clear cleanly pays the +8 clean-harvest bonus.
-      const earnedCoins = !alreadyCleared ? breakdown.totalCoins : prevStars === 2 && breakdown.stars === 3 ? 8 : 0;
-      const countyJustCompleted = willCompleteChapter(progress, game.levelId);
-      const bonusBooster = rollCleanBoosterDrop(progress, game.levelId, usedBooster || usedRescue);
-      countyCompletedNow = countyJustCompleted;
-      earnedBonusBooster = bonusBooster ?? null;
-      const xpSummary = devFinished
-        ? undefined
-        : previewCampaignWinXp(progress, level, breakdown.stars, usedBooster || usedRescue);
-      earnedPopCansForAudio = xpSummary?.rawTotal ?? 0;
-      if (countyJustCompleted || rankForPopCans(progress.popCans + earnedPopCansForAudio).index > prevRankIdx) {
-        hasMilestoneForAudio = true;
-      }
-      const prevBestSeconds = progress.bestTimes[level.key];
-      const isNewBestTime = !devFinished && (prevBestSeconds === undefined || breakdown.clearSeconds < prevBestSeconds);
-      const bestTimeSeconds = devFinished
-        ? prevBestSeconds
-        : prevBestSeconds === undefined
-          ? breakdown.clearSeconds
-          : Math.min(prevBestSeconds, breakdown.clearSeconds);
-      setReward(earnedCoins);
-      setWinSummary({
-        breakdown,
-        elapsedMs: activeWallMs,
-        prevBestSeconds,
-        bestTimeSeconds,
-        isNewBestTime,
-        countyJustCompleted,
-        bonusBooster,
-        xpSummary,
-      });
-      let unlockedReferralNow = false;
-      let latestAfterWin: Progress | null = null;
-      updateProgress((current) => {
-        const next = recordWin(
-          current,
-          game.levelId,
-          earnedCoins,
-          breakdown.clearSeconds,
-          breakdown.totalPoints,
-          breakdown.stars,
-          bonusBooster,
-          { usedBooster: usedBooster || usedRescue, proof, devFinished },
-        );
-        if (!current.referredRewardClaimed && next.referredRewardClaimed) {
-          unlockedReferralNow = true;
-        }
-        const finalNext = dueForInterstitial ? next : advanceInterstitialCadence(next, false);
-        latestAfterWin = finalNext;
-        settledAfterWin = finalNext;
-        return finalNext;
-      });
-      if (unlockedReferralNow) {
-        flashToast(`Neighbor Invite Unlocked! +${REFERRAL_REWARD_COINS} Coins`);
-        if (latestAfterWin) {
-          void syncNeighborReferrals(latestAfterWin).catch(() => undefined);
+        if (seasonalRes.justCompletedCollection && seasonalRes.awardedMode) {
+          void recordSeasonalCollectionMetric(
+            collection.id,
+            seasonalRes.awardedMode === 'live' ? 'live_complete' : 'archive_complete',
+          );
+          trackSeasonalCollectionCompleted({
+            collection_id: collection.id,
+            completion_mode: seasonalRes.awardedMode,
+            stamp_id: collection.stampId,
+            cosmetic_id: seasonalRes.unlockedCosmeticId,
+          });
+          if (seasonalRes.unlockedCosmeticId) {
+            const nextP = unlockSeasonalCosmetic(passportRef.current, seasonalRes.unlockedCosmeticId);
+            if (nextP !== passportRef.current) {
+              passportRef.current = nextP;
+              savePassportState(nextP);
+              setPassportState(nextP);
+            }
+          }
+          flashToast(
+            seasonalRes.awardedMode === 'live'
+              ? `Live Event Stamp Earned: ${collection.stampTitle}!`
+              : `Archive Stamp Earned: ${collection.stampTitle}!`,
+          );
         }
       }
     }
 
-    const currentAttempt = attempt;
-    const showVictoryCard = () => {
-      if (activeAttemptRef.current !== currentAttempt) return;
-      setClearedAdHandledAttempt(currentAttempt);
-      setPostLevelAdPrep(false);
-      setPaused(false);
-      setRoadsideSnapshot(null);
-      const latest = progressRef.current.coins >= settledAfterWin.coins ? progressRef.current : settledAfterWin;
-      const unlockedPostcardLevel = !isCustom && level.postcard && !wasClearedBefore ? level : null;
-      const levelTitle = isDaily
-        ? 'Weekly Puzzle Clear!'
-        : isAlbum
-          ? 'Snapshot Clear!'
-          : countyCompletedNow
-            ? `${chapter.county.replace(/ County$/, '')} County Clear!`
-            : unlockedPostcardLevel
-              ? 'Postcard Unlocked!'
-              : `Level ${level.id} Clear!`;
-      // Show the victory / postcard card first; the coin and Pop Can fly-in plays when the player heads home.
-      pendingHarvestRef.current = {
-        id: currentAttempt + 1,
-        levelTitle,
-        stars: breakdown.stars === 2 ? 2 : 3,
-        coinsBefore,
-        coinsEarned: Math.max(0, latest.coins - coinsBefore),
-        popCansBefore,
-        popCansEarned: Math.max(0, latest.popCans - popCansBefore),
-        postcardsBefore,
-        postcardsEarned: Math.max(0, postcardsCollected(latest) - postcardsBefore),
-        dieselBefore,
-        dieselEarned: Math.max(0, dieselStatus(latest, Date.now()).cans - dieselBefore),
-        bonusBooster: earnedBonusBooster,
-        unlockedPostcardLevel,
-        milestone: hasMilestoneForAudio,
-      };
-      setDismissedPostcard(false);
-      if (level.postcard) sfx.celebrate(progress.settings);
+    const commitInput = {
+      commitId,
+      mode: commitMode,
+      level,
+      breakdown,
+      activeWallMs,
+      usedBooster,
+      usedRescue,
+      devFinished,
+      proof,
+      activeWeek,
+      isFeatured,
+      isArchiveReplay,
+      seasonalCoinsAwarded,
+      persist: true,
+    } as const;
+
+    // Synchronously compute and persist Victory progress BEFORE updating React state with a pure value.
+    const commitResult = commitLevelVictoryIdempotent(progressBefore, commitInput);
+    const settledAfterWin = commitResult.progress;
+    if (settledAfterWin !== progressRef.current) {
+      progressRef.current = settledAfterWin;
+      setProgress(settledAfterWin);
+    }
+
+    const snap: VictoryCommitSnapshot =
+      commitResult.snapshot ??
+      committedSnapshotsRef.current.get(commitId) ??
+      createFallbackVictorySnapshot(settledAfterWin, commitInput, {
+        wasClearedBefore: progressBefore.cleared.includes(level.id),
+        countyJustCompleted: !isCustom && willCompleteChapter(progressBefore, level.id),
+      });
+    committedSnapshotsRef.current.set(commitId, snap);
+    setVictorySnapshot(snap);
+
+    // Project 9: Auto-track Complementary Daily Missions + Great Iowa Road Trip (all eligible play modes,
+    // including post-100 replays & Weekly Puzzles) and compute up to 2 highest-priority Victory progress bars.
+    const boardTilesCount = level.board.reduce(
+      (sum, row) => sum + row.filter((colorId) => colorId !== 0).length,
+      0,
+    );
+    const distinctColorsCount = Object.keys(level.palette).length;
+    const cratesDispatchedCount = Math.max(
+      1,
+      game.actionLog.filter((entry) => entry.t === 'S').length,
+    );
+    const countyClearedAfter = chapter.levelIds.filter((id) =>
+      settledAfterWin.cleared.includes(id),
+    ).length;
+    const countyClearedBefore = Math.max(
+      0,
+      countyClearedAfter - (!isCustom && !snap.wasClearedBefore ? 1 : 0),
+    );
+    const beforeMeta = metaRef.current;
+    let afterMeta = beforeMeta;
+    if (!committedMetaIdsRef.current.has(commitId) && !commitResult.duplicate) {
+      committedMetaIdsRef.current.add(commitId);
+      afterMeta = recordMetaGameplayEvent(
+        beforeMeta,
+        {
+          tilesCollected: boardTilesCount,
+          starsEarned: snap.stars,
+          cleanClear: snap.stars === 3 && !usedBooster && !usedRescue,
+          colorsCleared: distinctColorsCount,
+          cratesDispatched: cratesDispatchedCount,
+          mode: commitMode,
+          devFinished,
+        },
+        {
+          unlockedLevel: settledAfterWin.unlockedLevel,
+          missionCount: experimentConfigRef.current.daily_mission_count,
+        },
+      );
+      if (afterMeta !== beforeMeta) {
+        metaRef.current = afterMeta;
+        saveMetaProgression(afterMeta);
+        setMeta(afterMeta);
+      }
+    }
+
+    const bars =
+      committedBarsRef.current.get(commitId) ??
+      selectVictoryProgressBars({
+        beforeMeta,
+        afterMeta,
+        chapter,
+        countyClearedBefore,
+        countyClearedAfter,
+        isCustom,
+        includeWeeklyRoadTrip: experimentConfigRef.current.weekly_progress_surface !== 'mailbox_only',
+        seasonalProgressBar: seasonalBarInput,
+      });
+    committedBarsRef.current.set(commitId, bars);
+    setVictoryProgressBars(bars);
+
+    if (!devFinished && !commitResult.duplicate) {
+      if (snap.coinsEarned > 0) {
+        trackCurrencyEarned({
+          currency: 'coins',
+          amount: snap.coinsEarned,
+          source: `level_${commitMode}`,
+          balance_after: settledAfterWin.coins,
+        });
+      }
+      if (snap.sweetCornEarned > 0) {
+        trackCurrencyEarned({
+          currency: 'sweet_corn',
+          amount: snap.sweetCornEarned,
+          source: snap.countyJustCompleted ? 'county_complete' : `level_${commitMode}`,
+        });
+      }
+      if (snap.bonusBooster) {
+        trackCurrencyEarned({
+          currency: 'boosters',
+          amount: 1,
+          source: 'clean_clear_drop',
+        });
+      }
+    }
+
+    // Project 10: Record authentic county completion timestamp (never fabricated for legacy clears)
+    // and update permanent Passport grand seals cleanly.
+    if (!isCustom && !committedPassportIdsRef.current.has(commitId)) {
+      committedPassportIdsRef.current.add(commitId);
+      const updatedOverview = computePassportOverview({
+        progress: settledAfterWin,
+        chapters: CHAPTERS,
+        levels: LEVELS,
+        countyCompletedAt: passportRef.current.countyCompletedAt,
+        seasonalStampIds: afterMeta.collectedStamps.map((s) => s.id),
+        permanentSeals: passportRef.current.permanentSeals,
+      });
+      let nextPassport = passportRef.current;
+      if (snap.countyJustCompleted) {
+        nextPassport = recordCountyCompletionTimestamp(nextPassport, chapter.county);
+      }
+      if (updatedOverview.iowaRoadTripChampion) {
+        nextPassport = recordPermanentSeal(nextPassport, 'iowa_road_trip_champion');
+      }
+      if (updatedOverview.goldenIowaPassport) {
+        nextPassport = recordPermanentSeal(nextPassport, 'golden_iowa_passport');
+      }
+      if (nextPassport !== passportRef.current) {
+        passportRef.current = nextPassport;
+        savePassportState(nextPassport);
+        setPassportState(nextPassport);
+      }
+      if (snap.countyJustCompleted) {
+        const countyStarsTotal = chapter.levelIds.reduce((sum, id) => {
+          const lvl = LEVELS.find((item) => item.id === id);
+          return sum + (lvl ? Math.max(2, settledAfterWin.stars[lvl.key] ?? 2) : 0);
+        }, 0);
+        const maxCountyStars = chapter.levelIds.length * 3;
+        trackCountyFinaleCompleted({
+          county: chapter.county,
+          mastery_tier: computeMasteryTier(
+            chapter.levelIds.length,
+            chapter.levelIds.length,
+            countyStarsTotal,
+          ),
+          stars_earned: countyStarsTotal,
+          max_stars: maxCountyStars,
+        });
+      }
+    }
+
+    if (snap.unlockedReferralNow) {
+      flashToast(`Neighbor Invite Unlocked! +${REFERRAL_REWARD_COINS} Coins`);
+      void syncNeighborReferrals(settledAfterWin).catch(() => undefined);
+    }
+    if (commitMode === 'daily' && !devFinished && !commitResult.duplicate) {
+      trackDailyPuzzleCompleted({
+        date_ct: activeWeek,
+        stars: breakdown.stars,
+        streak: Math.max(1, snap.resultingStreak),
+        elapsed_ms: activeWallMs,
+        is_replay: Boolean(snap.dailyWasReplay),
+      });
+    }
+
+    const unlockedPostcardLevel = !isCustom && level.postcard && !snap.wasClearedBefore ? level : null;
+    const levelTitle = isDaily
+      ? 'Weekly Puzzle Clear!'
+      : isAlbum
+        ? 'Snapshot Clear!'
+        : snap.countyJustCompleted
+          ? `${chapter.county.replace(/ County$/, '')} County Clear!`
+          : unlockedPostcardLevel
+            ? 'Postcard Unlocked!'
+            : `Level ${level.id} Clear!`;
+    const hasMilestoneForAudio =
+      Boolean(level.postcard) ||
+      snap.countyJustCompleted ||
+      rankForPopCans(settledAfterWin.popCans).index > prevRankIdx ||
+      (commitMode === 'daily' &&
+        !snap.dailyWasReplay &&
+        (snap.resultingStreak === 3 ||
+          snap.resultingStreak === 7 ||
+          snap.resultingStreak === 14 ||
+          snap.resultingStreak % 10 === 0));
+
+    pendingHarvestRef.current = {
+      id: attempt + 1,
+      levelTitle,
+      stars: snap.stars,
+      coinsBefore: snap.coinsBefore,
+      coinsEarned: snap.coinsEarned,
+      popCansBefore: snap.popCansBefore,
+      popCansEarned: snap.popCansEarned,
+      postcardsBefore: snap.postcardsBefore,
+      postcardsEarned: snap.postcardsEarned,
+      dieselBefore: snap.dieselBefore,
+      dieselEarned: snap.sweetCornEarned,
+      bonusBooster: snap.bonusBooster,
+      unlockedPostcardLevel,
+      milestone: hasMilestoneForAudio,
     };
 
-    sfx.playVictoryFanfare(progress.settings);
-    if (!dueForInterstitial) {
-      showVictoryCard();
+    // Immediately transition into the continuous progressive Victory Reveal — NEVER gate behind an ad!
+    setClearedAdHandledAttempt(attempt);
+    setPostLevelAdPrep(false);
+    setPaused(false);
+    setRoadsideSnapshot(null);
+    setDismissedPostcard(false);
+    sfx.playVictoryFanfare(progressRef.current.settings);
+    if (level.postcard || snap.countyJustCompleted) {
+      sfx.celebrate(progressRef.current.settings);
+    }
+  }, [complete, attempt, screen, isShowdown, isCustom, isDaily, isAlbum, isSeasonal, isFeatured, isArchiveReplay, activeSeasonalPlay, currentMode, level, chapter, game, usedBooster, usedRescue, finalHarvestBanner, victorySnapshot, clearedAdHandledAttempt]);
+
+  // Auto-dismiss Level 1 FTUE cleanly once the player makes their first tap/progress.
+  useEffect(() => {
+    if (
+      screen !== 'game' ||
+      isCustom ||
+      isShowdown ||
+      level.id !== 1 ||
+      !game.clockStarted ||
+      progress.seenFeatures.includes('ftue-lv1') ||
+      progress.unlockedLevel > 10 ||
+      progress.cleared.length > 5
+    ) {
       return;
     }
+    updateProgress((current) =>
+      current.seenFeatures.includes('ftue-lv1')
+        ? current
+        : { ...current, seenFeatures: [...current.seenFeatures, 'ftue-lv1'] },
+    );
+  }, [
+    screen,
+    isCustom,
+    isShowdown,
+    level.id,
+    game.clockStarted,
+    progress.seenFeatures,
+    progress.unlockedLevel,
+    progress.cleared.length,
+  ]);
 
-    const supporterPass = progress.hasSupporterPass;
-    setPostLevelAdPrep(true);
-    void (async () => {
-      await new Promise<void>((resolve) => {
-        window.setTimeout(resolve, INTERSTITIAL_PREP_DELAY_MS);
-      });
-      if (activeAttemptRef.current !== currentAttempt) return;
-      let adOutcome: InterstitialResult;
-      try {
-        adOutcome = await showInterstitial('post-level', { hasSupporterPass: supporterPass });
-      } catch (error) {
-        console.error('Post-level interstitial failed', error);
-        if (activeAttemptRef.current !== currentAttempt) return;
-        flashToast('Ad could not open. Your harvest is saved!');
-        showVictoryCard();
-        return;
-      }
-      if (activeAttemptRef.current !== currentAttempt) return;
-      if (adOutcome === 'shown') {
-        updateProgress((current) => advanceInterstitialCadence(current, true));
-      }
-      if (adOutcome === 'unavailable') {
-        flashToast('Ad unavailable. Your harvest is saved!');
-      }
-      showVictoryCard();
-    })();
-  }, [complete, attempt, screen, isCustom, isDaily, isAlbum, isFeatured, currentMode, level, game.levelId, game.elapsedSeconds, progress, usedBooster, usedRescue]);
+  // Mark the active level's FTUE tip as seen once the level is cleared so seenFeatures stays consistent.
+  useEffect(() => {
+    if (screen !== 'game' || isCustom || isShowdown || !complete) return;
+    if (level.id < 1 || level.id > 5) return;
+    const ftueKey = `ftue-lv${level.id}`;
+    if (progress.seenFeatures.includes(ftueKey)) return;
+    updateProgress((current) =>
+      current.seenFeatures.includes(ftueKey)
+        ? current
+        : { ...current, seenFeatures: [...current.seenFeatures, ftueKey] },
+    );
+  }, [screen, isCustom, isShowdown, complete, level.id, progress.seenFeatures]);
+
+  const dismissFtueStep = (stepId: FtueStepId) => {
+    sfx.tap(progress.settings);
+    updateProgress((current) =>
+      current.seenFeatures.includes(stepId)
+        ? current
+        : { ...current, seenFeatures: [...current.seenFeatures, stepId] },
+    );
+  };
 
   useEffect(() => {
     if (gameOver && !isShowdown && screen === 'game') {
-      setFailStep('rescue');
+      setFailStep(usedRescue ? 'failed' : 'rescue');
       setPeekingBoard(false);
+      saveCheckpointForState(gameRef.current, { status: 'jammed' });
       sfx.fail(progress.settings);
       if (failedTrackedAttemptRef.current !== attempt) {
         failedTrackedAttemptRef.current = attempt;
+        const analysis = analyzeLossState(game, {
+          rescued: usedRescue,
+          canRescue: !usedRescue,
+          palette: level.palette,
+        });
+        const countySlug = getCountyStamp(level.county)?.slug ?? level.county.toLowerCase().replace(/\s+county$/, '').replace(/[^a-z0-9]+/g, '-');
         trackLevelFailed({
           level_key: level.key,
+          level_id: level.id,
+          county_id: countySlug,
+          difficulty: level.difficulty.tier,
           mode: currentMode,
-          tiles_remaining: remaining,
+          tiles_remaining: analysis.remainingTiles,
+          attempt_number: Math.max(1, levelAttemptCountRef.current.count),
+          failure_reason: analysis.diagnosisCode,
+          percent_cleared: analysis.pctCollected,
+          pct_collected: analysis.pctCollected,
+          remaining_tiles: analysis.remainingTiles,
+          diagnosis_code: analysis.diagnosisCode,
+          rescue_available: analysis.canOfferRescue,
         });
       }
     }
-  }, [gameOver, isShowdown, screen, attempt, progress.settings, level.key, currentMode, remaining]);
+  }, [gameOver, isShowdown, screen, attempt, progress.settings, level.key, level.id, level.county, level.difficulty.tier, level.palette, currentMode, game, usedRescue]);
 
-  const boosterUnlocked = (booster: BoosterDef) => !isShowdown && (isCustom || level.id >= booster.unlockLevel);
+  const boosterUnlocked = (booster: BoosterDef) =>
+    !isShowdown &&
+    (isCustom ? currentLevelId(progress) >= booster.unlockLevel : level.id >= booster.unlockLevel);
   const visibleRows = 3;
   const hasPitchableSlot = game.slots.some((slot) => canPickUpSlot(game, slot.boxIndex));
 
   const spendBooster = (id: BoosterId) => {
+    boostersUsedCountRef.current += 1;
     updateProgress((current) => ({ ...current, boosters: { ...current.boosters, [id]: Math.max(0, current.boosters[id] - 1) } }));
+    trackCurrencySpent({
+      currency: 'boosters',
+      amount: 1,
+      source: `puzzle_${id}`,
+    });
     setUsedBooster(true);
     sfx.pick(progress.settings);
+  };
+
+  const runRewardedAd = async (placement: AdPlacement): Promise<RewardedResult> => {
+    setAdPlaying(true);
+    try {
+      return await showRewarded(placement);
+    } finally {
+      setAdPlaying(false);
+    }
   };
 
   const tapBooster = (booster: BoosterDef) => {
@@ -1679,11 +2397,20 @@ function App() {
     }
     if (booster.id === 'extraSlot') {
       if (game.slotCapacity >= MAX_SLOTS) return;
-      dispatch({ type: 'ADD_SLOT' });
-      spendBooster('extraSlot');
+      const nextCount = boostersUsedCountRef.current + 1;
+      if (commitPlayerAction({ type: 'ADD_SLOT' }, { usedBooster: true, boostersUsedCount: nextCount })) {
+        spendBooster('extraSlot');
+      }
     } else if (booster.id === 'shuffle') {
-      dispatch({ type: 'SHUFFLE', seed: Math.floor(Math.random() * 1e9) });
-      spendBooster('shuffle');
+      const nextCount = boostersUsedCountRef.current + 1;
+      if (
+        commitPlayerAction(
+          { type: 'SHUFFLE', seed: Math.floor(Math.random() * 1e9) },
+          { usedBooster: true, boostersUsedCount: nextCount },
+        )
+      ) {
+        spendBooster('shuffle');
+      }
     } else if (booster.id === 'pickUp') {
       if (!hasPitchableSlot) {
         flashToast('Put a box into a holding slot first to pitch it back!');
@@ -1699,9 +2426,16 @@ function App() {
   const applySlotBooster = (boxIndex: number, colorId: number) => {
     if (armed === 'pickUp') {
       if (!canPickUpSlot(game, boxIndex)) return;
-      dispatch({ type: 'PICK_UP_SLOT', slotIndex: boxIndex });
-      spendBooster('pickUp');
-      setArmed(null);
+      const nextCount = boostersUsedCountRef.current + 1;
+      if (
+        commitPlayerAction(
+          { type: 'PICK_UP_SLOT', slotIndex: boxIndex },
+          { usedBooster: true, boostersUsedCount: nextCount },
+        )
+      ) {
+        spendBooster('pickUp');
+        setArmed(null);
+      }
     } else if (armed === 'combine') {
       applyTrayCombine(colorId);
     }
@@ -1713,9 +2447,16 @@ function App() {
       flashToast('Collect the marked flowers to unseal this color before harvesting it.');
       return;
     }
-    dispatch({ type: 'CLEAR_COLOR', colorId });
-    spendBooster('combine');
-    setArmed(null);
+    const nextCount = boostersUsedCountRef.current + 1;
+    if (
+      commitPlayerAction(
+        { type: 'CLEAR_COLOR', colorId },
+        { usedBooster: true, boostersUsedCount: nextCount },
+      )
+    ) {
+      spendBooster('combine');
+      setArmed(null);
+    }
   };
 
   const grantBooster = (id: BoosterId) => {
@@ -1725,25 +2466,34 @@ function App() {
   };
 
   const buyBoosterWithAd = async (id: BoosterId) => {
-    if ((await showRewarded('booster')) === 'rewarded') {
+    if ((await runRewardedAd('booster')) === 'rewarded') {
       grantBooster(id);
+      trackCurrencyEarned({ currency: 'boosters', amount: 1, source: `rewarded_ad_${id}` });
     }
   };
 
   const buyBoosterWithCoins = (id: BoosterId) => {
     const cost = boosterById(id).coinCost;
     if (progress.coins < cost) return;
+    const nextCoins = Math.max(0, progress.coins - cost);
     updateProgress((current) => ({ ...current, coins: current.coins - cost }));
+    trackCurrencySpent({ currency: 'coins', amount: cost, source: `buy_booster_${id}`, balance_after: nextCoins });
+    trackCurrencyEarned({ currency: 'boosters', amount: 1, source: `buy_booster_${id}` });
     grantBooster(id);
   };
 
   const claimBoosterIntro = (booster: BoosterDef) => {
     sfx.tap(progress.settings);
-    updateProgress((current) => ({
-      ...current,
-      seenFeatures: [...current.seenFeatures, `booster-${booster.id}`],
-      boosters: { ...current.boosters, [booster.id]: current.boosters[booster.id] + BOOSTER_UNLOCK_GRANT },
-    }));
+    const featureKey = `booster-${booster.id}`;
+    updateProgress((current) =>
+      current.seenFeatures.includes(featureKey)
+        ? current
+        : {
+            ...current,
+            seenFeatures: [...current.seenFeatures, featureKey],
+            boosters: { ...current.boosters, [booster.id]: current.boosters[booster.id] + BOOSTER_UNLOCK_GRANT },
+          },
+    );
   };
 
   // Out of Slots rescue: clear 2 jammed slots back to the queue (via ad or coins), Pitchfork 1 box, or Hitch a Hay Wagon.
@@ -1753,8 +2503,11 @@ function App() {
   const canPickUpRescue = gameOver && boosterUnlocked(pickUpDef) && hasPitchableSlot && progress.boosters.pickUp > 0;
 
   const reviveWithAd = async () => {
-    if ((await showRewarded('continue')) === 'rewarded') {
-      dispatch({ type: 'REVIVE_CLEAR_SLOTS', count: 2 });
+    if ((await runRewardedAd('continue')) === 'rewarded') {
+      commitPlayerAction(
+        { type: 'REVIVE_CLEAR_SLOTS', count: 2 },
+        { usedBooster: true, usedRescue: true },
+      );
       setUsedBooster(true);
       setUsedRescue(true);
       sfx.win(progress.settings);
@@ -1764,8 +2517,13 @@ function App() {
 
   const reviveWithCoins = () => {
     if (progress.coins < REVIVE_COIN_COST) return;
+    const nextCoins = Math.max(0, progress.coins - REVIVE_COIN_COST);
     updateProgress((current) => ({ ...current, coins: current.coins - REVIVE_COIN_COST }));
-    dispatch({ type: 'REVIVE_CLEAR_SLOTS', count: 2 });
+    trackCurrencySpent({ currency: 'coins', amount: REVIVE_COIN_COST, source: 'revive_slots', balance_after: nextCoins });
+    commitPlayerAction(
+      { type: 'REVIVE_CLEAR_SLOTS', count: 2 },
+      { usedBooster: true, usedRescue: true },
+    );
     setUsedBooster(true);
     setUsedRescue(true);
     sfx.win(progress.settings);
@@ -1774,20 +2532,34 @@ function App() {
 
   const rescueWithExtraSlot = () => {
     if (!canExtraSlotRescue) return;
-    dispatch({ type: 'ADD_SLOT' });
-    setUsedRescue(true);
-    spendBooster('extraSlot');
-    trackEvent('rescue_used', { level_id: level.id, method: 'extra_slot_booster' });
+    const nextCount = boostersUsedCountRef.current + 1;
+    if (
+      commitPlayerAction(
+        { type: 'ADD_SLOT' },
+        { usedBooster: true, usedRescue: true, boostersUsedCount: nextCount },
+      )
+    ) {
+      setUsedRescue(true);
+      spendBooster('extraSlot');
+      trackEvent('rescue_used', { level_id: level.id, method: 'extra_slot_booster' });
+    }
   };
 
   const rescueWithPickUp = () => {
     if (!canPickUpRescue) return;
     const last = [...game.slots].reverse().find((slot) => canPickUpSlot(game, slot.boxIndex));
     if (!last) return;
-    dispatch({ type: 'PICK_UP_SLOT', slotIndex: last.boxIndex });
-    setUsedRescue(true);
-    spendBooster('pickUp');
-    trackEvent('rescue_used', { level_id: level.id, method: 'pickup_booster' });
+    const nextCount = boostersUsedCountRef.current + 1;
+    if (
+      commitPlayerAction(
+        { type: 'PICK_UP_SLOT', slotIndex: last.boxIndex },
+        { usedBooster: true, usedRescue: true, boostersUsedCount: nextCount },
+      )
+    ) {
+      setUsedRescue(true);
+      spendBooster('pickUp');
+      trackEvent('rescue_used', { level_id: level.id, method: 'pickup_booster' });
+    }
   };
 
   /* ---------- Diesel (lives) ---------- */
@@ -1802,12 +2574,12 @@ function App() {
   // Refills that land while the app is open (the pill shows the countdown; this banks the can).
   useEffect(() => {
     const timer = window.setInterval(() => {
-      setProgress((current) => {
-        const settled = settleDiesel(current);
-        if (settled === current) return current;
-        saveProgress(settled);
-        return settled;
-      });
+      const current = progressRef.current;
+      const settled = settleDiesel(current);
+      if (settled === current) return;
+      progressRef.current = settled;
+      saveProgress(settled);
+      setProgress(settled);
     }, 5000);
     return () => window.clearInterval(timer);
   }, []);
@@ -1816,14 +2588,43 @@ function App() {
     if (isCustom || dieselChargedAttempt.current === attempt) return;
     dieselChargedAttempt.current = attempt;
     updateProgress((current) => spendDiesel(current));
+    saveCheckpointForState(gameRef.current, { status: 'jammed', dieselCommitted: true });
+    trackCurrencySpent({ currency: 'sweet_corn', amount: 1, source: 'level_loss' });
   };
 
-  // A lost level (the player declined the rescue) burns one can.
-  useEffect(() => {
-    if (gameOver && failStep === 'failed' && screen === 'game') burnDiesel();
-  }, [gameOver, failStep, screen, attempt]);
+  // Sweet Corn fairness: defer burning 1 Sweet Corn until the player explicitly commits Try Again or Return to Home,
+  // so choosing secondary Use Rescue from the Failure Screen does not penalize a player who rescues and wins.
+  const commitFailureAndRestart = () => {
+    if (!isCustom) {
+      const currentTank = progressRef.current;
+      const alreadyCharged = dieselChargedAttempt.current === attempt;
+      if (alreadyCharged) {
+        if (!ensureDiesel(currentTank)) return;
+      } else {
+        if (!hasUnlimitedDiesel(currentTank) && currentTank.diesel <= 0) {
+          setDieselSheet('out');
+          return;
+        }
+        const tankAfter = spendDiesel(currentTank);
+        burnDiesel();
+        if (!ensureDiesel(tankAfter)) return;
+      }
+    }
+    clearActiveRunCheckpoint();
+    restart(game.levelId, game.customLevel);
+  };
+
+  const commitFailureAndGoHome = () => {
+    if (!isCustom) {
+      burnDiesel();
+    }
+    clearActiveRunCheckpoint();
+    goHome();
+  };
 
   const goHome = () => {
+    cancelPendingInterstitial();
+    continuingRef.current = false;
     sfx.playUiPop(progress.settings);
     sfx.playTransitionWhoosh(progress.settings);
     setPaused(false);
@@ -1839,6 +2640,8 @@ function App() {
   };
 
   const backToShowdownTab = () => {
+    cancelPendingInterstitial();
+    continuingRef.current = false;
     sfx.playUiPop(progress.settings);
     sfx.playTransitionWhoosh(progress.settings);
     setPaused(false);
@@ -1889,7 +2692,7 @@ function App() {
   };
 
   const watchAdForShowdownTicket = async (): Promise<boolean> => {
-    const res = await showRewarded('showdown-ticket');
+    const res = await runRewardedAd('showdown-ticket');
     if (res !== 'rewarded') {
       if (res === 'unavailable') {
         flashToast('Video ad unavailable right now — try again in a moment.');
@@ -1923,6 +2726,7 @@ function App() {
   /** `tank` is the progress to check, e.g. right after burning a can for quitting. */
   const doLeave = (kind: 'restart' | 'home', tank: Progress = progress) => {
     setLeaveIntent(null);
+    clearActiveRunCheckpoint();
     if (kind === 'home') goHome();
     else if (isCustom || ensureDiesel(tank)) restart(game.levelId, game.customLevel);
     // Empty tank: back to the farm, where the Fuel Stop is already open.
@@ -2019,10 +2823,10 @@ function App() {
       return;
     }
     if (gameOver) {
-      if (failStep === 'rescue') {
+      if (failStep === 'rescue' && !usedRescue) {
         setFailStep('failed');
       } else {
-        goHome();
+        commitFailureAndGoHome();
       }
       return;
     }
@@ -2042,41 +2846,129 @@ function App() {
   const dieselWithAd = async () => {
     if ((await showRewarded('diesel')) !== 'rewarded') return;
     updateProgress((current) => addDiesel(current, 1));
+    trackCurrencyEarned({ currency: 'sweet_corn', amount: 1, source: 'rewarded_ad_diesel' });
     sfx.win(progress.settings);
   };
 
   const fillTankWithCoins = () => {
     if (progress.coins < DIESEL_TANK_COST) return;
+    const nextCoins = Math.max(0, progress.coins - DIESEL_TANK_COST);
     updateProgress((current) => addDiesel({ ...current, coins: current.coins - DIESEL_TANK_COST }, MAX_DIESEL));
+    trackCurrencySpent({ currency: 'coins', amount: DIESEL_TANK_COST, source: 'refill_sweet_corn', balance_after: nextCoins });
+    trackCurrencyEarned({ currency: 'sweet_corn', amount: MAX_DIESEL, source: 'coin_refill' });
     sfx.win(progress.settings);
   };
 
   const dieselNow = dieselStatus(progress, Date.now());
 
-  const startNext = () => {
-    sfx.playUiPop(progress.settings);
+  /**
+   * Project 1 Post-Continue Level Transition:
+   * Evaluates geographically relevant Roadside Postcards and hardened Interstitial frequency caps
+   * STRICTLY AFTER the player taps Continue on the Victory screen, never stacking both between two levels,
+   * and failing open cleanly if an ad is unavailable or cancelled.
+   */
+  const startNext = async () => {
+    if (continuingRef.current) return;
+    sfx.playUiPop(progressRef.current.settings);
     if (isCustom) {
+      if (isSeasonal && activeSeasonalPlay) {
+        const { collection, postcard } = activeSeasonalPlay;
+        const rec = getSeasonalCollectionRecord(seasonalProgressRef.current, collection.id);
+        const ordered = [...collection.postcards].sort((a, b) => a.order - b.order);
+        const nextUnfinished = ordered.find(
+          (p) => p.id !== postcard.id && !rec.clearedPostcardIds.includes(p.id),
+        );
+        if (nextUnfinished) {
+          playSeasonalPostcard(collection, nextUnfinished);
+          return;
+        }
+        setOpenSeasonalSignal({ collectionId: collection.id, nonce: Date.now() });
+      }
       goHome();
       return;
     }
     const targetLevelId = upcomingLevel ?? LEVELS[0].id;
-    if (!ensureDiesel()) return;
-    if (tryRoadsideSnapshot(level.id, targetLevelId)) return;
-    sfx.playTransitionWhoosh(progress.settings);
-    restart(targetLevelId);
+    if (!ensureDiesel(progressRef.current)) return;
+
+    // 1. Geographically relevant Roadside Postcard (current or bordering county only).
+    // Never stack a forced interstitial with a Roadside Postcard between the same two levels.
+    if (tryRoadsideSnapshot(level.id, targetLevelId)) {
+      updateProgress((current) => advanceInterstitialCadence(current, false));
+      return;
+    }
+
+    // 2. Hardened post-Continue interstitial check (zero ads on Lv 1-5, first-session 5m grace,
+    // 2-level + 5m active play cooldown, rolling hourly cap 4, zero ads on County Finale / failure / rewarded / OS resume).
+    const currentAttempt = attempt;
+    const latestProgress = progressRef.current;
+    const adEval = evaluatePostLevelInterstitial({
+      levelId: level.id,
+      isCustom,
+      hasSupporterPass: latestProgress.hasSupporterPass,
+      levelsSinceInterstitial: latestProgress.levelsSinceInterstitial,
+      isCountyFinale: chapterDone,
+      levelFailed: false,
+      willShowRoadsidePostcard: false,
+    });
+
+    continuingRef.current = true;
+    let hadInterstitial = false;
+    try {
+      if (adEval.eligible) {
+        const transitionToken = beginAdTransitionToken();
+        let adOutcome: InterstitialResult = 'unavailable';
+        try {
+          adOutcome = await showInterstitial('post-level', {
+            hasSupporterPass: latestProgress.hasSupporterPass,
+            transitionToken,
+          });
+        } catch {
+          adOutcome = 'unavailable';
+        }
+        // If player left to Home or started another level while ad was resolving, abort cleanly.
+        if (activeAttemptRef.current !== currentAttempt || screenRef.current !== 'game') {
+          return;
+        }
+        if (adOutcome === 'shown') {
+          hadInterstitial = true;
+          updateProgress((current) => advanceInterstitialCadence(current, true));
+        } else {
+          // Fail-open immediately: advance to next level without blocking or re-prompting.
+          updateProgress((current) => advanceInterstitialCadence(current, false));
+        }
+      } else {
+        updateProgress((current) => advanceInterstitialCadence(current, false));
+      }
+
+      if (activeAttemptRef.current !== currentAttempt || screenRef.current !== 'game') {
+        return;
+      }
+
+      trackNextLevelStarted({
+        from_level_key: level.key,
+        to_level_id: targetLevelId,
+        county: chapterOf(targetLevelId)?.county ?? chapter.county,
+        had_interstitial: hadInterstitial,
+        had_roadside_postcard: false,
+      });
+      sfx.playTransitionWhoosh(progressRef.current.settings);
+      restart(targetLevelId);
+    } finally {
+      continuingRef.current = false;
+    }
   };
 
-  /** Shows a neighbor's Roadside Postcard before `targetLevelId` when one is due; returns true if shown. */
+  /** Shows a geographically relevant Neighbor Roadside Postcard before `targetLevelId` when due; returns true if shown. */
   const tryRoadsideSnapshot = (clearedLevelId: number, targetLevelId: number): boolean => {
     if (roadsideSnapshot) return false;
-    const hasUnseenRoadside = communityPhotos.some(
-      (item) => item.showBetweenLevels && !progress.seenRoadsidePhotos.includes(item.id),
-    );
-    if (!shouldShowRoadsideSnapshot(progress, clearedLevelId, hasUnseenRoadside)) return false;
     const targetCounty = chapterOf(targetLevelId)?.county ?? null;
-    const match = pickRoadsideSnapshot(communityPhotos, targetCounty, progress.seenRoadsidePhotos);
+    const match = pickRoadsideSnapshot(communityPhotos, targetCounty, progressRef.current.seenRoadsidePhotos, {
+      allowStatewideFallback: false,
+    });
     if (!match) return false;
-    sfx.playMilestonePop(progress.settings);
+    const hasUnseenRelevant = !progressRef.current.seenRoadsidePhotos.includes(match.photo.id);
+    if (!shouldShowRoadsideSnapshot(progressRef.current, clearedLevelId, hasUnseenRelevant)) return false;
+    sfx.playMilestonePop(progressRef.current.settings);
     setRoadsideSnapshot({ match, nextLevelId: targetLevelId });
     updateProgress((current) => markRoadsideSnapshotShown(current, match.photo.id));
     return true;
@@ -2088,6 +2980,13 @@ function App() {
     if (!ensureDiesel()) return;
     const target = roadsideSnapshot.nextLevelId;
     setRoadsideSnapshot(null);
+    trackNextLevelStarted({
+      from_level_key: level.key,
+      to_level_id: target,
+      county: chapterOf(target)?.county ?? chapter.county,
+      had_interstitial: false,
+      had_roadside_postcard: true,
+    });
     sfx.playTransitionWhoosh(progress.settings);
     restart(target);
   };
@@ -2155,6 +3054,30 @@ function App() {
     setScreen('game');
   };
 
+  const playSeasonalPostcard = (
+    collection: SeasonalCollection,
+    postcard: SeasonalPostcardItem,
+  ) => {
+    const built = buildSeasonalPlayableLevel(collection, postcard);
+    if (!built) {
+      flashToast('This seasonal postcard board is unavailable.');
+      return;
+    }
+    const prevRec = getSeasonalCollectionRecord(seasonalProgressRef.current, collection.id);
+    if (!prevRec.startedAtIso) {
+      void recordSeasonalCollectionMetric(collection.id, 'start');
+      trackSeasonalCollectionStarted({
+        collection_id: collection.id,
+        mode: resolveEffectiveSeasonalStatus(collection) === 'active' ? 'live' : 'archive',
+        source: 'album',
+      });
+    }
+    sfx.playUiPop(progressRef.current.settings);
+    sfx.playTransitionWhoosh(progressRef.current.settings);
+    restart(built.id, built, null, { seasonalPlay: { collection, postcard } });
+    setScreen('game');
+  };
+
   // Auto-show "Neighbor of the Week" spotlight card once per America/Chicago week when a neighbor photo is live.
   useEffect(() => {
     if (screen !== 'home' || !featuredToday || !featuredToday.photo) return;
@@ -2183,20 +3106,17 @@ function App() {
     const today = todayDateKey();
     const coins = photoSubmissionReward(progress, today, false);
     updateProgress((current) => recordPhotoSubmission(current, today, false));
+    if (coins > 0) {
+      trackCurrencyEarned({ currency: 'coins', amount: coins, source: 'photo_submission_daily' });
+    }
     return coins;
   };
 
   const saveLeaderboardProfile = (profile: LeaderboardProfile) => {
-    let nextSnap: Progress | null = null;
-    updateProgress((current) => {
-      nextSnap = { ...current, leaderboardProfile: profile };
-      return nextSnap;
-    });
-    if (nextSnap) {
-      void syncNeighborReferrals(nextSnap).catch(() => undefined);
-      if (progressRef.current.hasSupporterPass) {
-        void leaderboardService().syncSupporterPass?.(true, nextSnap);
-      }
+    const nextSnap = updateProgress((current) => ({ ...current, leaderboardProfile: profile }));
+    void syncNeighborReferrals(nextSnap).catch(() => undefined);
+    if (nextSnap.hasSupporterPass && !isBillingSimulated()) {
+      void leaderboardService().syncSupporterPass?.(true, nextSnap);
     }
     void initBilling(profile.playerId);
     sfx.win(progress.settings);
@@ -2211,25 +3131,28 @@ function App() {
       const now = Date.now();
       if (!force && now - lastRefreshAt < 4000) return;
       lastRefreshAt = now;
-      void Promise.all([loadFeatured(todayDateKey()), loadCommunityPhotos()]).then(
-        ([featuredItems, communityItems]) => {
-          if (cancelled) return;
-          setFeatured(featuredItems);
-          setRawCommunityPhotos(communityItems);
-          if (featuredItems.length > 0 || communityItems.length > 0) {
-            const validIds = new Set<string>();
-            for (const p of communityItems) {
-              validIds.add(p.id);
-              if (p.submissionId) validIds.add(`featured-sub-${p.submissionId}`);
-            }
-            for (const f of featuredItems) {
-              validIds.add(`featured-${f.day}`);
-              if (f.submissionId) validIds.add(`featured-sub-${f.submissionId}`);
-            }
-            pruneStaleFavorites(validIds);
+      void Promise.all([
+        loadFeatured(todayDateKey()),
+        loadCommunityPhotos(),
+        loadPublishedSeasonalCollections(),
+      ]).then(([featuredItems, communityItems, seasonalItems]) => {
+        if (cancelled) return;
+        setFeatured(featuredItems);
+        setRawCommunityPhotos(communityItems);
+        setSeasonalCollections(seasonalItems);
+        if (featuredItems.length > 0 || communityItems.length > 0) {
+          const validIds = new Set<string>();
+          for (const p of communityItems) {
+            validIds.add(p.id);
+            if (p.submissionId) validIds.add(`featured-sub-${p.submissionId}`);
           }
-        },
-      );
+          for (const f of featuredItems) {
+            validIds.add(`featured-${f.day}`);
+            if (f.submissionId) validIds.add(`featured-sub-${f.submissionId}`);
+          }
+          pruneStaleFavorites(validIds);
+        }
+      });
     };
 
     const syncPendingSubmissions = () => {
@@ -2267,6 +3190,18 @@ function App() {
     }
 
     if (screen === 'home') {
+      void fetchMyServerMetaClaims()
+        .then((serverClaims) => {
+          if (cancelled || serverClaims.length === 0) return;
+          const merged = mergeServerClaimKeys(metaRef.current, serverClaims);
+          if (merged !== metaRef.current) {
+            metaRef.current = merged;
+            saveMetaProgression(merged);
+            setMeta(merged);
+          }
+        })
+        .catch(() => undefined);
+
       void syncNeighborReferrals(progressRef.current)
         .then((res) => {
           if (cancelled || res.verifiedReferralIds.length === 0) return;
@@ -2328,12 +3263,14 @@ function App() {
     if (!progress.leaderboardProfile || progress.pendingXpQueue.length === 0) return undefined;
     let cancelled = false;
     const timer = window.setTimeout(() => {
+      const current = progressRef.current;
       void leaderboardService()
-        .syncPendingXp(progress)
+        .syncPendingXp(current)
         .then((synced) => {
-          if (!cancelled && synced !== progress) {
-            setProgress(synced);
+          if (!cancelled && synced !== progressRef.current) {
+            progressRef.current = synced;
             saveProgress(synced);
+            setProgress(synced);
           }
         });
     }, 400);
@@ -2343,26 +3280,34 @@ function App() {
     };
   }, [progress.leaderboardProfile, progress.pendingXpQueue.length]);
 
-  // Timed 2x Speed Boost: toggles on/off (pausing the clock) while time remains; opens Speed Up modal when 0:00.
+  // Timed 2x Speed Boost: toggles on/off smoothly & persists preference while time remains; opens Speed Up modal when 0:00.
   const toggleSpeed = () => {
     if (isShowdown) return;
     sfx.tap(progress.settings);
     if (progress.speedBoostMs <= 0) {
       setSpeed(1);
+      updateProgress((current) => ({ ...current, settings: { ...current.settings, speed: 1 } }));
       setSpeedOfferOpen(true);
       return;
     }
-    setSpeed((current) => (current === 2 ? 1 : 2));
+    const nextSpeed: 1 | 2 = speed === 2 ? 1 : 2;
+    setSpeed(nextSpeed);
+    speedRef.current = nextSpeed;
+    updateProgress((current) => ({ ...current, settings: { ...current.settings, speed: nextSpeed } }));
+    saveCheckpointForState(gameRef.current);
   };
 
   const speedWithAd = async () => {
-    if ((await showRewarded('speed-boost')) !== 'rewarded') return;
+    if ((await runRewardedAd('speed-boost')) !== 'rewarded') return;
     updateProgress((current) => ({
       ...current,
       speedBoostMs: current.speedBoostMs + SPEED_AD_TOPUP_MS,
+      settings: { ...current.settings, speed: 2 },
     }));
     setSpeedOfferOpen(false);
     setSpeed(2);
+    speedRef.current = 2;
+    saveCheckpointForState(gameRef.current);
     sfx.win(progress.settings);
   };
 
@@ -2372,9 +3317,12 @@ function App() {
       ...current,
       coins: current.coins - SPEED_COIN_COST,
       speedBoostMs: current.speedBoostMs + SPEED_COIN_TOPUP_MS,
+      settings: { ...current.settings, speed: 2 },
     }));
     setSpeedOfferOpen(false);
     setSpeed(2);
+    speedRef.current = 2;
+    saveCheckpointForState(gameRef.current);
     sfx.win(progress.settings);
   };
 
@@ -2387,10 +3335,30 @@ function App() {
   const resetProgress = () => {
     void deleteRemotePlayerData();
     resetAnalyticsIdentity();
+    resetExperimentCache();
+    resetAdFrequencyState({ resetConfig: false });
+    resetCommittedVictories();
+    resetMetaProgression();
+    committedSnapshotsRef.current.clear();
+    committedBarsRef.current.clear();
+    committedMetaIdsRef.current.clear();
+    committedPassportIdsRef.current.clear();
+    committedSeasonalIdsRef.current.clear();
+    committedVictoryEffectsRef.current.clear();
+    const freshPassport = resetPassportState();
+    passportRef.current = freshPassport;
+    setPassportState(freshPassport);
+    const freshSeasonal = resetSeasonalProgress();
+    seasonalProgressRef.current = freshSeasonal;
+    setSeasonalProgress(freshSeasonal);
     clearProgress();
-    const fresh = defaultProgress();
-    setProgress({ ...fresh, settings: progress.settings });
-    saveProgress({ ...fresh, settings: progress.settings });
+    const fresh = { ...defaultProgress(), settings: progressRef.current.settings };
+    progressRef.current = fresh;
+    saveProgress(fresh);
+    setProgress(fresh);
+    const freshMeta = loadMetaProgression(Date.now(), fresh.unlockedLevel);
+    metaRef.current = freshMeta;
+    setMeta(freshMeta);
     restart(LEVELS[0].id);
   };
 
@@ -2432,6 +3400,275 @@ function App() {
       flashToast(`Neighbor Invite Unlocked! +${res.unlockedCoins} Coins`);
     }
     return { ok: true, unlockedCoins: res.unlockedCoins };
+  };
+
+  const persistMeta = (updater: (current: MetaProgressionState) => MetaProgressionState) => {
+    const current = metaRef.current;
+    const updated = updater(current);
+    if (updated === current) return;
+    metaRef.current = updated;
+    saveMetaProgression(updated);
+    setMeta(updated);
+  };
+
+  const handleClaimDailyMail = async () => {
+    if (metaClaiming) return;
+    setMetaClaiming(true);
+    try {
+      const preview = claimDailyMail(metaRef.current, progressRef.current);
+      if (!preview.claimed || !preview.descriptor || !preview.payout) return;
+      const serverCheck = await syncMetaRewardClaimToServer(preview.descriptor);
+      if (serverCheck.alreadyClaimed) {
+        persistMeta((current) =>
+          mergeServerClaimKeys(current, [
+            {
+              claimKey: preview.descriptor!.claimKey,
+              category: preview.descriptor!.category,
+              periodKey: preview.descriptor!.periodKey,
+            },
+          ]),
+        );
+        flashToast('Today’s Daily Mail was already collected on your account.');
+        return;
+      }
+      if (!serverCheck.allowed) return;
+      persistMeta(() => preview.meta);
+      updateProgress(() => preview.progress);
+      sfx.win(progressRef.current.settings);
+      trackDailyMailClaimed({
+        day_number: ((metaRef.current.dailyMail.cycleDayIndex + 6) % 7) + 1,
+        cycle_number: preview.meta.dailyMail.cycleNumber,
+        coins: preview.payout.coins,
+        boosters: preview.payout.boosters,
+        sweet_corn: preview.payout.sweetCorn,
+        stamp_id: preview.payout.stampId,
+      });
+      if (preview.payout.coins > 0) {
+        trackCurrencyEarned({ currency: 'coins', amount: preview.payout.coins, source: 'daily_mail', balance_after: preview.progress.coins });
+      }
+      if (preview.payout.boosters > 0) {
+        trackCurrencyEarned({ currency: 'boosters', amount: preview.payout.boosters, source: 'daily_mail' });
+      }
+      if (preview.payout.sweetCorn > 0) {
+        trackCurrencyEarned({ currency: 'sweet_corn', amount: preview.payout.sweetCorn, source: 'daily_mail' });
+      }
+      const labelParts: string[] = [];
+      if (preview.payout.coins > 0) labelParts.push(`+${preview.payout.coins} Coins`);
+      if (preview.grantedBooster) labelParts.push(`+1 ${boosterById(preview.grantedBooster).name}`);
+      if (preview.payout.sweetCorn > 0) labelParts.push(`+${preview.payout.sweetCorn} Sweet Corn`);
+      if (preview.payout.stampId) labelParts.push('Commemorative Stamp!');
+      flashToast(`Daily Mail collected: ${labelParts.join(' · ')}`);
+    } finally {
+      setMetaClaiming(false);
+    }
+  };
+
+  const handleClaimDailyMission = async (missionId: string) => {
+    if (metaClaiming) return;
+    setMetaClaiming(true);
+    try {
+      const target = metaRef.current.dailyMissions.missions.find((m) => m.id === missionId);
+      const res = claimDailyMission(metaRef.current, progressRef.current, missionId);
+      if (!res.claimed || !res.descriptor || !res.payout) return;
+      const serverCheck = await syncMetaRewardClaimToServer(res.descriptor);
+      if (serverCheck.alreadyClaimed) {
+        persistMeta((current) =>
+          mergeServerClaimKeys(current, [
+            {
+              claimKey: res.descriptor!.claimKey,
+              category: res.descriptor!.category,
+              periodKey: res.descriptor!.periodKey,
+            },
+          ]),
+        );
+        return;
+      }
+      if (!serverCheck.allowed) return;
+      persistMeta(() => res.meta);
+      updateProgress(() => res.progress);
+      sfx.win(progressRef.current.settings);
+      trackDailyMissionClaimed({
+        mission_id: missionId,
+        mission_kind: target?.kind ?? 'complete_levels',
+        coins: res.payout.coins,
+      });
+      if (res.payout.coins > 0) {
+        trackCurrencyEarned({ currency: 'coins', amount: res.payout.coins, source: 'daily_mission', balance_after: res.progress.coins });
+      }
+      flashToast(`Mission complete! +${res.payout.coins} Coins`);
+    } finally {
+      setMetaClaiming(false);
+    }
+  };
+
+  const handleClaimDailyMissionBonus = async () => {
+    if (metaClaiming) return;
+    setMetaClaiming(true);
+    try {
+      const res = claimDailyMissionBonus(metaRef.current, progressRef.current);
+      if (!res.claimed || !res.descriptor || !res.payout) return;
+      const serverCheck = await syncMetaRewardClaimToServer(res.descriptor);
+      if (serverCheck.alreadyClaimed) {
+        persistMeta((current) =>
+          mergeServerClaimKeys(current, [
+            {
+              claimKey: res.descriptor!.claimKey,
+              category: res.descriptor!.category,
+              periodKey: res.descriptor!.periodKey,
+            },
+          ]),
+        );
+        return;
+      }
+      if (!serverCheck.allowed) return;
+      persistMeta(() => res.meta);
+      updateProgress(() => res.progress);
+      sfx.win(progressRef.current.settings);
+      trackDailyMissionClaimed({
+        mission_id: 'all_3_bonus',
+        mission_kind: 'daily_bonus',
+        coins: res.payout.coins,
+        is_all_complete_bonus: true,
+      });
+      if (res.payout.coins > 0) {
+        trackCurrencyEarned({ currency: 'coins', amount: res.payout.coins, source: 'daily_mission_bonus', balance_after: res.progress.coins });
+      }
+      flashToast(`Daily Road Trip Bonus! +${res.payout.coins} Coins`);
+    } finally {
+      setMetaClaiming(false);
+    }
+  };
+
+  const handleClaimWeeklyStop = async (stopId: WeeklyRoadTripStopSpec['id']) => {
+    if (metaClaiming) return;
+    setMetaClaiming(true);
+    try {
+      const res = claimWeeklyRoadTripStop(metaRef.current, progressRef.current, stopId);
+      if (!res.claimed || !res.descriptor || !res.payout) return;
+      const serverCheck = await syncMetaRewardClaimToServer(res.descriptor);
+      if (serverCheck.alreadyClaimed) {
+        persistMeta((current) =>
+          mergeServerClaimKeys(current, [
+            {
+              claimKey: res.descriptor!.claimKey,
+              category: res.descriptor!.category,
+              periodKey: res.descriptor!.periodKey,
+            },
+          ]),
+        );
+        return;
+      }
+      if (!serverCheck.allowed) return;
+      persistMeta(() => res.meta);
+      updateProgress(() => res.progress);
+      sfx.win(progressRef.current.settings);
+      trackWeeklyRoadTripClaimed({
+        stop_id: stopId,
+        levels_required: res.meta.weeklyRoadTrip.levelsCompleted,
+        coins: res.payout.coins,
+        boosters: res.payout.boosters,
+        sweet_corn: res.payout.sweetCorn,
+        stamp_id: res.payout.stampId,
+      });
+      if (res.payout.coins > 0) {
+        trackCurrencyEarned({ currency: 'coins', amount: res.payout.coins, source: 'weekly_roadtrip', balance_after: res.progress.coins });
+      }
+      if (res.payout.boosters > 0) {
+        trackCurrencyEarned({ currency: 'boosters', amount: res.payout.boosters, source: 'weekly_roadtrip' });
+      }
+      if (res.payout.sweetCorn > 0) {
+        trackCurrencyEarned({ currency: 'sweet_corn', amount: res.payout.sweetCorn, source: 'weekly_roadtrip' });
+      }
+      const labelParts: string[] = [];
+      if (res.payout.coins > 0) labelParts.push(`+${res.payout.coins} Coins`);
+      if (res.grantedBooster) labelParts.push(`+1 ${boosterById(res.grantedBooster).name}`);
+      if (res.payout.sweetCorn > 0) labelParts.push(`+${res.payout.sweetCorn} Sweet Corn`);
+      if (res.payout.stampId) labelParts.push('Permanent Weekly Stamp!');
+      flashToast(`Road Trip Stop Claimed: ${labelParts.join(' · ')}`);
+    } finally {
+      setMetaClaiming(false);
+    }
+  };
+
+  const handleMarkInboxRead = (ids: string[]) => {
+    if (ids.length === 0) return;
+    persistMeta((current) => markInboxItemsRead(current, ids));
+  };
+
+  const passportSummary = useMemo(
+    () =>
+      computePassportOverview({
+        progress,
+        chapters: CHAPTERS,
+        levels: LEVELS,
+        countyCompletedAt: passportState.countyCompletedAt,
+        seasonalStampIds: [
+          ...meta.collectedStamps.map((s) => s.id),
+          ...earnedSeasonalStampIds(seasonalProgress),
+        ],
+        permanentSeals: passportState.permanentSeals,
+      }),
+    [progress, passportState, meta.collectedStamps, seasonalProgress],
+  );
+
+  const effectiveWardrobe = useMemo(
+    () =>
+      resolveEffectiveWardrobe(passportState, {
+        countiesCompleted: passportSummary.countiesCompleted,
+        goldCounties: passportSummary.goldCounties,
+        unlockedSeasonalIds: passportState.unlockedSeasonalIds,
+      }),
+    [passportState, passportSummary.countiesCompleted, passportSummary.goldCounties],
+  );
+
+  const handleEquipWardrobeItem = (itemId: string) => {
+    const spec = RACCOON_WARDROBE_CATALOG.find((i) => i.id === itemId);
+    if (!spec) return;
+    const current = passportRef.current;
+    const next = equipWardrobeItem(current, itemId, {
+      countiesCompleted: passportSummary.countiesCompleted,
+      goldCounties: passportSummary.goldCounties,
+      unlockedSeasonalIds: current.unlockedSeasonalIds,
+    });
+    if (next !== current) {
+      passportRef.current = next;
+      savePassportState(next);
+      setPassportState(next);
+      trackWardrobeEquipped({ slot: spec.slot, item_id: spec.id });
+    }
+  };
+
+  const handleEquipChampionOutfit = () => {
+    const current = passportRef.current;
+    const next = equipIowaChampionOutfit(current, {
+      countiesCompleted: passportSummary.countiesCompleted,
+      goldCounties: passportSummary.goldCounties,
+      unlockedSeasonalIds: current.unlockedSeasonalIds,
+    });
+    if (next !== current) {
+      passportRef.current = next;
+      savePassportState(next);
+      setPassportState(next);
+      trackWardrobeEquipped({ slot: 'champion_set', item_id: 'iowa_champion_outfit' });
+      flashToast('Iowa Champion Outfit equipped!');
+    }
+  };
+
+  const handleSharePhotoNotice = async (notice: PhotoXpNotice) => {
+    const invite = activeInviteCode(progressRef.current);
+    const isFeat = notice.kind === 'featured';
+    const shortCounty = notice.county.replace(/\s+County$/i, '').trim() || 'Iowa';
+    const text = isFeat
+      ? buildNeighborFeaturedShareText({ title: notice.title, county: notice.county, inviteCode: invite })
+      : buildNeighborApprovedShareText({ title: notice.title, county: notice.county, inviteCode: invite });
+    const outcome = await shareContent({
+      title: isFeat ? "I'm This Week's Featured Neighbor!" : `My ${shortCounty} postcard is live!`,
+      text,
+      url: shareLinkWithInvite(invite),
+      dialogTitle: isFeat ? 'Share Featured Neighbor Spotlight' : 'Share Live Postcard',
+      surface: isFeat ? 'photo_featured' : 'photo_approved',
+    });
+    if (outcome === 'copied') flashToast('Postcard news copied to clipboard!');
   };
 
   const handleDailyRewardsShown = () => {
@@ -2496,7 +3733,7 @@ function App() {
     const invite = activeInviteCode(progress);
     const text = buildDailyResultShareText({
       dateLabel: formatWeekRange(weekKey, { withPrefix: false }),
-      stars: winSummary?.breakdown.stars === 2 ? 2 : 3,
+      stars: victorySnapshot?.stars === 2 ? 2 : 3,
       usedBooster,
       streak: progress.dailyStreak,
       inviteCode: invite,
@@ -2636,7 +3873,24 @@ function App() {
             lastDailyBooster={lastDailyBooster}
             onClaimDailyReward={() => void claimDailyReward()}
             onDailyRewardsShown={handleDailyRewardsShown}
+            meta={meta}
+            metaClaiming={metaClaiming}
+            passportState={passportState}
+            wardrobe={effectiveWardrobe}
+            seasonalCollections={seasonalCollections}
+            seasonalProgress={seasonalProgress}
+            onPlaySeasonalPostcard={playSeasonalPostcard}
+            openSeasonalSignal={openSeasonalSignal}
+            onEquipWardrobeItem={handleEquipWardrobeItem}
+            onEquipChampionOutfit={handleEquipChampionOutfit}
+            onClaimDailyMail={() => void handleClaimDailyMail()}
+            onClaimDailyMission={(missionId) => void handleClaimDailyMission(missionId)}
+            onClaimDailyMissionBonus={() => void handleClaimDailyMissionBonus()}
+            onClaimWeeklyStop={(stopId) => void handleClaimWeeklyStop(stopId)}
+            onMarkInboxRead={handleMarkInboxRead}
+            onSharePhotoNotice={(notice) => void handleSharePhotoNotice(notice)}
             openRanksSignal={openRanksSignal}
+            openOffersCountySignal={openOffersCountySignal}
             onStartShowdown={() => void startShowdownDuel()}
             showdownMatching={showdownMatching}
             onWatchAdShowdownTicket={() => void watchAdForShowdownTicket()}
@@ -2816,40 +4070,50 @@ function App() {
             <h1>
               {isShowdown
                 ? 'Iowa Showdown'
-                : isSponsoredPuzzle
-                  ? 'Sponsored Weekly'
-                  : isAlbum
-                    ? "Neighbor's Postcard"
-                    : isDaily
-                      ? 'Weekly Puzzle'
-                      : `Level ${game.levelId}`}
+                : isSeasonal && activeSeasonalPlay
+                  ? activeSeasonalPlay.collection.title
+                  : isSponsoredPuzzle
+                    ? 'Sponsored Weekly'
+                    : isAlbum
+                      ? "Neighbor's Postcard"
+                      : isDaily
+                        ? 'Weekly Puzzle'
+                        : `Level ${game.levelId}`}
             </h1>
             {weeklyNeighborAttribution && (
               <p className="hud-neighbor-attribution">{weeklyNeighborAttribution}</p>
             )}
             <div className="hud-meta">
-              <span className={`tier-badge tier-${tierClass}`}>{level.difficulty.tier}</span>
+              <span className={`tier-badge tier-${tierClass}`}>{displayDifficulty.label}</span>
               <span className="hud-county">
                 <MapPin size={11} />{' '}
                 {isShowdown
                   ? `Duel #${(activeShowdown?.board.duelIndex ?? 0) + 1} · ${level.county}`
-                  : isFeatured
-                    ? level.county
-                    : isDaily
-                      ? formatWeekRange(weekKey, { withPrefix: false })
-                      : `${chapter.county} · ${chapterStep}/${chapter.levelIds.length}`}
+                  : isSeasonal && activeSeasonalPlay
+                    ? `${activeSeasonalPlay.postcard.county} · #${activeSeasonalPlay.postcard.order}/${activeSeasonalPlay.collection.postcards.length}`
+                    : isFeatured
+                      ? level.county
+                      : isDaily
+                        ? formatWeekRange(weekKey, { withPrefix: false })
+                        : `${chapter.county} · ${chapterStep}/${chapter.levelIds.length}`}
               </span>
               <span className="hud-stats-pair">
-                <span className="hud-tiles" aria-label={`${remaining} tiles remaining`}>
-                  {remaining} left
+                <span
+                  className="hud-tiles"
+                  aria-label={
+                    frozenRemaining > 0
+                      ? `${remainingUnits} hits remaining (${remaining} tiles, ${frozenRemaining} frozen)`
+                      : `${remaining} tiles remaining`
+                  }
+                >
+                  {remainingUnits} left
                 </span>
                 <HudStopwatch
                   attempt={attempt}
                   clockStarted={game.clockStarted}
                   running={screen === 'game' && game.clockStarted && !frozen && !complete && !gameOver}
                   pausedByOverlay={game.clockStarted && frozen && !complete && !gameOver}
-                  elapsedMsRef={activeElapsedMsRef}
-                  tickStartRef={activeClockTickRef}
+                  competitiveClockRef={competitiveClockRef}
                   isDaily={isDaily || isShowdown}
                   isShowdown={isShowdown}
                   isCleanRun={!usedBooster && !usedRescue}
@@ -2867,6 +4131,7 @@ function App() {
               <button
                 className={`hud-speed ${speed === 2 ? 'is-fast' : ''} ${progress.speedBoostMs <= 0 ? 'is-empty' : ''}`}
                 onClick={toggleSpeed}
+                aria-pressed={speed === 2}
                 aria-label={
                   progress.speedBoostMs <= 0
                     ? '2x Speed Boost out of time. Tap to get more 2x time.'
@@ -2877,7 +4142,7 @@ function App() {
               >
                 <span className="hud-speed-top">
                   <FastForward size={14} fill="currentColor" />
-                  <span>2x</span>
+                  <span>{speed === 2 ? '2x' : '1x · 2x'}</span>
                 </span>
                 <span
                   className={`speed-timer ${
@@ -2921,21 +4186,78 @@ function App() {
           <GameBoard
             game={game}
             showAccessible={showAccessible}
+            showRoutingDebug={DEV_TOOLS && showRoutingDebug}
+            selectedDebugCollectorId={DEV_TOOLS ? selectedDebugCollectorId : null}
+            onSelectDebugCollector={DEV_TOOLS ? setSelectedDebugCollectorId : undefined}
             hasSupporterPass={progress.hasSupporterPass}
+            particlesEnabled={progress.settings.particles}
+            pulsedKeyId={pulsedKeyId}
             speed={isShowdown ? 1 : speed}
             paused={frozen}
+            competitiveClockRef={competitiveClockRef}
+            gameRef={gameRef}
+            isShowdown={isShowdown}
+            onFinalHarvestChange={setFinalHarvestBanner}
             dispatch={dispatch}
           />
+          {screen === 'game' && !isShowdown && !complete && !gameOver && !paused && finalHarvestBanner && (
+            <div className="final-harvest-banner" role="status" aria-live="polite">
+              <Sparkles size={14} />
+              <span>Final Harvest!</span>
+            </div>
+          )}
+          {activeFtueStep && (
+            <FtueGuide step={activeFtueStep} onDismiss={dismissFtueStep} />
+          )}
+          {activeMechanicTip && (
+            <aside
+              className="ftue-guide mechanic-tip-banner"
+              data-mechanic-tip={activeMechanicTip.id}
+              role="region"
+              aria-label={`${activeMechanicTip.title}. ${activeMechanicTip.body}`}
+            >
+              <div className="ftue-guide-badge mechanic-tip-badge" aria-hidden="true">
+                {activeMechanicTip.badge}
+              </div>
+              <div className="ftue-guide-copy">
+                <strong className="ftue-guide-title">{activeMechanicTip.title}</strong>
+                <p className="ftue-guide-body">{activeMechanicTip.body}</p>
+              </div>
+              <button
+                type="button"
+                className="ftue-guide-dismiss"
+                onClick={() => dismissMechanicTip(activeMechanicTip.id)}
+                aria-label={`Dismiss ${activeMechanicTip.title} tip`}
+              >
+                <X size={18} strokeWidth={2.8} />
+              </button>
+            </aside>
+          )}
         </section>
 
         <section
           ref={slotsRef}
           data-slots={game.slotCapacity}
-          className={`slots ${armed === 'combine' || armed === 'pickUp' ? 'slots-armed' : ''}`}
+          className={`slots ${armed === 'combine' || armed === 'pickUp' ? 'slots-armed' : ''} ${!complete && !gameOver && game.slots.length > 0 && game.slots.length >= game.slotCapacity - 1 ? 'is-slot-tension' : ''} ${activeFtueStep?.highlightTarget === 'holding-slots' ? 'is-ftue-highlight' : ''}`}
           style={{ '--slots': game.slotCapacity } as CSSProperties}
           aria-label="Holding slots"
         >
-          <SlotTornadoLayer game={game} palette={level.palette} />
+          {!complete &&
+            !gameOver &&
+            !paused &&
+            game.slots.length > 0 &&
+            game.slotCapacity - game.slots.length <= 1 && (
+              <span className="slots-concerned-raccoon" aria-hidden="true">
+                <RaccoonCompanion
+                  variant="mini"
+                  mood="concerned"
+                  wardrobe={effectiveWardrobe}
+                  hasSupporterPass={progress.hasSupporterPass}
+                  size={38}
+                />
+              </span>
+            )}
+          <SlotTornadoLayer game={game} palette={level.palette} particlesEnabled={progress.settings.particles} />
           <HitchLinks rootRef={slotsRef} watch={game.slots} palette={level.palette} />
           {Array.from({ length: game.slotCapacity }, (_, index) => {
             const slot = game.slots.find((item) => item.boxIndex === index);
@@ -3014,37 +4336,72 @@ function App() {
                         : armed === 'pickUp'
                           ? false
                           : rowIndex === 0 && !locked && !slotsFull;
+                    const ftueBlockClass =
+                      activeFtueStep?.highlightTarget === 'accessible-piece' &&
+                      rowIndex === 0 &&
+                      columnIndex === ftueHighlightCol
+                        ? 'is-ftue-highlight'
+                        : activeFtueStep?.highlightTarget === 'numbered-pieces' &&
+                            rowIndex === 0 &&
+                            selectable
+                          ? 'is-ftue-highlight is-ftue-numbers'
+                          : activeFtueStep?.highlightTarget === 'front-vs-back'
+                            ? rowIndex === 0 && selectable
+                              ? 'is-ftue-highlight'
+                              : rowIndex > 0
+                                ? 'is-ftue-obstructed'
+                                : ''
+                            : '';
                     return (
                       <button
                         type="button"
                         key={block.id}
                         data-link-id={hasPartner ? block.linkId : undefined}
                         data-link-color={hasPartner ? (hidden || locked ? '#b58958' : level.palette[block.colorId]) : undefined}
-                        disabled={!selectable && !(rowIndex === 0 && locked && !armed)}
-                        className={`tray-block row-${rowIndex} ${hasPartner ? 'is-hitched' : ''} ${locked ? 'is-locked' : ''} ${block.pollenCache ? 'is-field-cache' : ''}`}
+                        disabled={armed ? !selectable : false}
+                        aria-disabled={!selectable}
+                        className={`tray-block row-${rowIndex} ${selectable ? 'is-selectable' : 'is-obstructed'} ${shakingBlockId === block.id ? 'is-shaking' : ''} ${hasPartner ? 'is-hitched' : ''} ${locked ? 'is-locked' : ''} ${block.pollenCache ? 'is-field-cache' : ''} ${ftueBlockClass}`}
                         onClick={() => {
                           if (armed === 'combine') {
                             if (!hidden && !locked) applyTrayCombine(block.colorId);
                             return;
                           }
+                          if (armed === 'pickUp') {
+                            return;
+                          }
                           if (locked) {
-                            sfx.fail(progress.settings);
+                            triggerBlockShake(block.id);
+                            if (keyLocked && block.lockKeyId) {
+                              triggerKeyPulse(block.lockKeyId);
+                            }
+                            sfx.playObstructedTap(progress.settings);
                             flashToast(
                               keyLocked
-                                ? 'Locked! Carve a path to the matching colored key on the board to unlock this crate.'
+                                ? 'Locked! Clear tiles to reach the matching colored key on the board.'
                                 : sealedCache
                                   ? 'Field Cache: clear the marked flowers to unlock this supply.'
                                   : 'Padlocked! Dispatch a block from another column (or Farm Windmill) to pop it open.',
                             );
                             return;
                           }
+                          if (rowIndex > 0) {
+                            triggerBlockShake(block.id);
+                            sfx.playObstructedTap(progress.settings);
+                            return;
+                          }
+                          if (slotsFull) {
+                            triggerBlockShake(block.id);
+                            sfx.playObstructedTap(progress.settings);
+                            return;
+                          }
                           if (hasPartner && game.slots.length + bundleSize > game.slotCapacity) {
-                            sfx.fail(progress.settings);
+                            triggerBlockShake(block.id);
+                            sfx.playObstructedTap(progress.settings);
                             flashToast(bundleSize === 3 ? 'Barn-Quilt Bundle needs 3 open holding slots!' : 'Hitched pair needs 2 open holding slots!');
                             return;
                           }
                           sfx.pick(progress.settings);
-                          dispatch({ type: 'SELECT', column: columnIndex });
+                          commitPlayerAction({ type: 'SELECT', column: columnIndex });
                         }}
                         aria-label={
                           keyLocked
@@ -3054,7 +4411,7 @@ function App() {
                               : locked
                                 ? 'Padlocked block: play another column or use Farm Windmill to unlock'
                                 : hidden
-                                  ? `Mystery block${selectable ? ', tap to reveal in a slot' : ''}`
+                                  ? 'Mystery Basket: clear the basket in front to reveal its color and number'
                                   : selectable
                                     ? `Send ${block.count} collectors${hasPartner ? ` (linked bundle, uses ${bundleSize} slots)` : ''}`
                                     : `Queued block with ${block.count} tiles`
@@ -3064,6 +4421,8 @@ function App() {
                           color={level.palette[block.colorId]}
                           count={block.count}
                           mystery={hidden}
+                          revealing={!hidden && revealedMysteryIds.has(block.id)}
+                          unlocking={!locked && unlockingBlockIds.has(block.id)}
                           locked={locked}
                           lockColor={keyLocked ? block.lockHex : undefined}
                           reachable={reachable.has(block.colorId)}
@@ -3145,6 +4504,8 @@ function App() {
                     <Eye size={14} /> Accessible tiles
                   </span>
                   <input
+                    id="dev-accessible-tiles"
+                    name="dev-accessible-tiles"
                     type="checkbox"
                     className="toggle"
                     checked={showAccessible}
@@ -3152,8 +4513,44 @@ function App() {
                   />
                 </label>
                 <label className="dev-row">
+                  <span>
+                    <Eye size={14} /> Routing overlay
+                  </span>
+                  <input
+                    id="dev-routing-overlay"
+                    name="dev-routing-overlay"
+                    type="checkbox"
+                    className="toggle"
+                    checked={showRoutingDebug}
+                    onChange={(event) => {
+                      setShowRoutingDebug(event.target.checked);
+                      if (!event.target.checked) setSelectedDebugCollectorId(null);
+                    }}
+                  />
+                </label>
+                {showRoutingDebug && (
+                  <label className="dev-row">
+                    <span>Inspect raccoon</span>
+                    <select
+                      id="dev-routing-collector"
+                      name="dev-routing-collector"
+                      value={selectedDebugCollectorId === null ? 'all' : String(selectedDebugCollectorId)}
+                      onChange={(event) =>
+                        setSelectedDebugCollectorId(event.target.value === 'all' ? null : Number(event.target.value))
+                      }
+                    >
+                      <option value="all">All active ({game.collectors.length})</option>
+                      {game.collectors.map((c) => (
+                        <option key={c.id} value={String(c.id)}>
+                          #{c.id} · {c.phase} · ({c.target.x},{c.target.y})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <label className="dev-row">
                   <span>Level</span>
-                  <select value={game.levelId} onChange={(event) => restart(Number(event.target.value))}>
+                  <select id="dev-level-select" name="dev-level-select" value={game.levelId} onChange={(event) => restart(Number(event.target.value))}>
                     {LEVELS.map((item) => (
                       <option key={item.id} value={item.id}>
                         {item.id}. {item.name}
@@ -3208,6 +4605,7 @@ function App() {
                         nextLevelId: targetLevelId,
                         match: {
                           countyMatched: true,
+                          matchScope: 'same_county',
                           photo: {
                             id: 'dev-preview-snapshot',
                             photo: photoUrl(level) ?? '/postcards/roseman-bridge.jpg',
@@ -3295,7 +4693,7 @@ function App() {
 
         {introLevel === level.id && (
           <div className={`tier-intro tier-${tierClass}`} aria-live="polite">
-            <span className="tier-intro-label">{level.difficulty.tier} Level</span>
+            <span className="tier-intro-label">{displayDifficulty.label} Level</span>
             <span className="tier-intro-name">{level.name}</span>
           </div>
         )}
@@ -3306,6 +4704,7 @@ function App() {
             county={chapter.county}
             stopName={level.name}
             tier={level.difficulty.tier}
+            difficultyTag={displayDifficulty.tag}
             chapterStep={chapterStep}
             chapterLength={chapter.levelIds.length}
             photo={photoUrl(level) ?? undefined}
@@ -3365,20 +4764,6 @@ function App() {
               <h2 id="feature-title" className="feature-head">
                 Feature Unlock
               </h2>
-              {activeFeatureIntro === 'hidden-box' && (
-                <>
-                  <div className="feature-art">
-                    <span className="cube cube-mystery feature-cube" style={cubeVars('#7d8796')}>
-                      <span className="cube-question">?</span>
-                    </span>
-                    <b>Mystery Box</b>
-                  </div>
-                  <p className="feature-text">
-                    Color and count stay secret until you tap it into a holding slot! Keep at least 2 slots open before
-                    taking a chance.
-                  </p>
-                </>
-              )}
               {activeFeatureIntro === 'locked-crate' && (
                 <>
                   <div className="feature-art">
@@ -3431,10 +4816,14 @@ function App() {
                 className="chunky chunky-green feature-claim"
                 onClick={() => {
                   sfx.tap(progress.settings);
-                  updateProgress((current) => ({
-                    ...current,
-                    seenFeatures: [...current.seenFeatures, activeFeatureIntro],
-                  }));
+                  updateProgress((current) =>
+                    current.seenFeatures.includes(activeFeatureIntro)
+                      ? current
+                      : {
+                          ...current,
+                          seenFeatures: [...current.seenFeatures, activeFeatureIntro],
+                        },
+                  );
                 }}
               >
                 Got it!
@@ -3541,7 +4930,7 @@ function App() {
           const justWonStep = outcome.won ? outcome.milestoneStep : null;
           return (
             <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="showdown-result-title">
-              {outcome.won && (
+              {outcome.won && progress.settings.particles && (
                 <div className="confetti" aria-hidden="true">
                   {Array.from({ length: outcome.completedFullLadder ? 32 : 18 }, (_, idx) => (
                     <i key={idx} style={{ '--i': idx } as CSSProperties} />
@@ -3693,7 +5082,7 @@ function App() {
           );
         })()}
 
-        {gameOver && !isShowdown && failStep === 'rescue' && (
+        {gameOver && !isShowdown && !usedRescue && failStep === 'rescue' && (
           <div
             className={`overlay overlay-rescue ${peekingBoard ? 'is-peeking' : ''}`}
             role="alertdialog"
@@ -3768,30 +5157,62 @@ function App() {
           </div>
         )}
 
-        {gameOver && !isShowdown && failStep === 'failed' && (
+        {gameOver && !isShowdown && failStep === 'failed' && lossAnalysis && (
           <div className="overlay overlay-failed" role="alertdialog" aria-modal="true" aria-labelledby="failed-title">
             <div className="failed-card">
+              <div className="postcard-airmail" aria-hidden="true" />
               <h2 id="failed-title" className="failed-title">
-                Level Failed
+                {lossAnalysis.header}
               </h2>
               <SadRaccoon />
-              <p className="failed-sub">Raccoons got boxed in — give it another spin!</p>
+              <div className="failed-progress-wrap">
+                <p className="failed-progress">{lossAnalysis.progressText}</p>
+                <div className="failed-progress-bar" aria-hidden="true">
+                  <span style={{ width: `${lossAnalysis.pctCollected}%` }} />
+                </div>
+              </div>
+              {lossAnalysis.closeCallText && (
+                <p className="failed-close-call">{lossAnalysis.closeCallText}</p>
+              )}
+              <p className="failed-diagnosis">{lossAnalysis.diagnosis}</p>
               {!isCustom && (
                 <p className={`failed-diesel ${dieselNow.cans === 0 && !dieselNow.unlimited ? 'is-empty' : ''}`}>
-                  <DieselCan count={dieselNow.unlimited ? '∞' : dieselNow.cans} size={26} />
-                  {dieselNow.unlimited
-                    ? 'Unlimited Sweet Corn: none used'
-                    : dieselNow.cans === 0
-                      ? `Out of Sweet Corn · next ear in ${formatCountdown(dieselNow.nextMs)}`
-                      : `−1 Sweet Corn · ${dieselNow.cans} left`}
+                  <DieselCan count={dieselNow.unlimited ? '∞' : dieselNow.cans} size={22} />
+                  <span>
+                    {dieselNow.unlimited
+                      ? 'Unlimited Sweet Corn: none used'
+                      : dieselNow.cans === 0
+                        ? `Out of Sweet Corn · next ear in ${formatCountdown(dieselNow.nextMs)}`
+                        : `Retrying or leaving uses 1 Sweet Corn · ${dieselNow.cans} left`}
+                  </span>
                 </p>
               )}
               <div className="failed-actions">
-                <button className="chunky chunky-blue" onClick={goHome}>
-                  <HomeIcon size={18} /> Home
-                </button>
-                <button className="chunky chunky-green" onClick={() => doLeave('restart')}>
+                <button
+                  type="button"
+                  className="chunky chunky-green failed-btn failed-btn-primary"
+                  onClick={commitFailureAndRestart}
+                >
                   <RotateCcw size={18} /> Try Again
+                </button>
+                {lossAnalysis.canOfferRescue && (
+                  <button
+                    type="button"
+                    className="chunky chunky-orange failed-btn failed-btn-secondary"
+                    onClick={() => {
+                      sfx.tap(progress.settings);
+                      setFailStep('rescue');
+                    }}
+                  >
+                    <Sparkles size={18} /> Use Rescue
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="chunky chunky-blue failed-btn failed-btn-tertiary"
+                  onClick={commitFailureAndGoHome}
+                >
+                  <HomeIcon size={18} /> Return to Home
                 </button>
               </div>
             </div>
@@ -3828,599 +5249,66 @@ function App() {
           </button>
         )}
 
-        {victoryReady && !dismissedPostcard && !roadsideSnapshot && !level.postcard && (
-          <div className="overlay overlay-victory" role="dialog" aria-modal="true" aria-labelledby="victory-title">
-            <div className="confetti" aria-hidden="true">
-              {Array.from({ length: 22 }, (_, index) => (
-                <i key={index} style={{ '--i': index } as CSSProperties} />
-              ))}
-            </div>
-            <div className="victory">
-              <p className="victory-level">
-                {isSponsoredPuzzle ? 'Sponsored Weekly Puzzle' : isDaily ? 'Weekly Puzzle' : `Level ${level.id}`}
-              </p>
-              <h2 id="victory-title" className="victory-title">
-                Victory!
-              </h2>
-              <div className="victory-picture victory-photo victory-photo-compact">
-                <PostcardPhoto key={level.key} level={level} />
-                <span className="victory-pixel" aria-hidden="true">
-                  <PixelPostcard level={level} />
-                </span>
-              </div>
-              <p className="victory-name">{level.name}</p>
-              <div className="victory-fact">
-                <b>Did you know?</b>
-                <span>{level.history}</span>
-              </div>
-              <p className="victory-chapter">
-                {isDaily ? (
-                  <>
-                    <Flame size={13} style={{ display: 'inline', verticalAlign: '-2px' }} /> {progress.dailyStreak} week
-                    harvest streak!
-                  </>
-                ) : (
-                  <>
-                    <span>
-                      {chapter.county}: {chapterStep} of {chapter.levelIds.length}
-                    </span>
-                    {upcomingIsPostcard && (
-                      <span className="victory-postcard-next">
-                        <Sparkles size={12} /> County Postcard Next!
-                      </span>
-                    )}
-                  </>
-                )}
-              </p>
-              {winSummary && (
-                <ClearStars
-                  summary={winSummary}
-                  light
-                  paid={reward > 0}
-                  hideTimePill={isDaily}
-                  fallbackBestSec={progress.bestTimes[level.key]}
-                />
-              )}
-              {isDaily && winSummary && (
-                <div className="daily-speed-badge" role="status">
-                  {winSummary.dailyCleanMs !== undefined ? (
-                    <>
-                      <span>
-                        ⏱ Clean 3★ Time: <b>{formatDailyClearMs(winSummary.dailyCleanMs)}</b>
-                      </span>
-                      {winSummary.dailyImprovedBest ? (
-                        <span className="daily-speed-pb">New Best!</span>
-                      ) : (
-                        winSummary.dailyBestCleanMs !== undefined && (
-                          <span className="daily-speed-best">
-                            Best this week: {formatDailyClearMs(winSummary.dailyBestCleanMs)}
-                          </span>
-                        )
-                      )}
-                    </>
-                  ) : (
-                    <span>
-                      ⏱ Clear Time:{' '}
-                      <b>{formatDailyClearMs(winSummary.elapsedMs ?? winSummary.breakdown.clearSeconds * 1000)}</b> (2★) ·
-                      Replay clean (3★, 0 boosters/rescues) to post a tiebreaker time!
-                    </span>
-                  )}
-                </div>
-              )}
-              {winSummary?.xpSummary && (
-                <PopCanRewardPill summary={winSummary.xpSummary} light onHelp={() => setPopCanHelpOpen(true)} />
-              )}
-              {isDaily && (
-                <button
-                  type="button"
-                  className="chunky chunky-blue victory-share-btn"
-                  onClick={() => void shareDailyResult()}
-                >
-                  <Share2 size={17} /> Share Result
-                </button>
-              )}
-              {isDaily && (
-                <button
-                  type="button"
-                  className="chunky chunky-orange victory-replay-daily-btn"
-                  onClick={playDaily}
-                >
-                  <RotateCcw size={16} /> Replay for Faster Time (0 Pop Cans)
-                </button>
-              )}
-              <button className="victory-coins chunky chunky-green" onClick={startNext}>
-                {reward > 0 && <span className="coin-dot" />}
-                {reward > 0 ? (
-                  <>
-                    +<RollingNumber value={reward} /> ·{' '}
-                  </>
-                ) : (
-                  ''
-                )}
-                {isDaily ? 'Back to the farm' : upcomingIsPostcard ? 'Play Postcard Level' : 'Next'} <ArrowRight size={18} />
-              </button>
-              {!isDaily && (
-                <button className="link-button link-light" onClick={goHome}>
-                  <HomeIcon size={15} /> Back to the farm
-                </button>
-              )}
-              {ENABLE_SPONSORS && shouldShowVictorySponsor(victoryWinCount) && (
-                <SponsorLockup
-                  flight={resolvePrizePresenter(sponsorBundle, 'week')}
-                  surface="victory_footer"
-                  variant="quiet-line"
-                />
-              )}
-            </div>
-          </div>
-        )}
-
-        {victoryReady && !dismissedPostcard && !roadsideSnapshot && level.postcard && (
-          <div className="overlay overlay-celebrate" role="dialog" aria-modal="true" aria-labelledby="celebrate-heading">
-            <div className="celebrate-rays" aria-hidden="true" />
-            <div className="confetti confetti-grand" aria-hidden="true">
-              {Array.from({ length: 42 }, (_, index) => (
-                <i key={index} style={{ '--i': index } as CSSProperties} />
-              ))}
-            </div>
-            <div className="celebrate-stage">
-              <div className="celebrate-banner">
-                <span className="celebrate-eyebrow">
-                  {!isCustom && chapterDone ? (
-                    <>
-                      <Award size={13} /> County #{chapter.index + 1} of {CHAPTERS.length} · Chapter One
-                    </>
-                  ) : isNeighborWeekly ? (
-                    <>
-                      <Sparkles size={13} /> Weekly Neighbor Spotlight
-                    </>
-                  ) : isFeatured ? (
-                    <>
-                      <Sparkles size={13} /> Neighbor&apos;s Postcard
-                    </>
-                  ) : isDaily ? (
-                    <>
-                      <Sparkles size={13} /> Weekly Puzzle · Iowa Classics
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles size={13} /> {chapter.county} Landmark
-                    </>
-                  )}
-                </span>
-                <h2 id="celebrate-heading" className="celebrate-title">
-                  {!isCustom && chapterDone
-                    ? `${chapter.county} Complete!`
-                    : isDaily
-                      ? 'Weekly Postcard Stamped!'
-                      : 'New Postcard Collected!'}
-                </h2>
-                <p className="celebrate-sub">
-                  {!isCustom && chapterDone
-                    ? 'Postcard stamped & added to your Chapter One map'
-                    : isFeatured
-                      ? 'Stamped & saved to Neighbors’ Postcards'
-                      : isDaily
-                        ? `${formatWeekRange(weekKey)} · Iowa Classics`
-                        : 'Landmark postcard stamped & added to your album'}
-                </p>
-              </div>
-
-              <div className="postcard">
-                <div className="postcard-airmail" aria-hidden="true" />
-                <button className="sheet-close" onClick={() => setDismissedPostcard(true)} aria-label="Close postcard">
-                  <X size={18} />
-                </button>
-                {isFeatured && activeFeaturedItem && !isSponsoredPuzzle ? (
-                  <NeighborPostcardCard
-                    photo={{
-                      id: activeFeaturedItem.submissionId
-                        ? `featured-sub-${activeFeaturedItem.submissionId}`
-                        : `featured-${activeFeaturedItem.day}`,
-                      submissionId: activeFeaturedItem.submissionId,
-                      title: activeFeaturedItem.title,
-                      town: activeFeaturedItem.town,
-                      county: formatCommunityCountyLabel(activeFeaturedItem.county),
-                      story: activeFeaturedItem.story,
-                      credit: activeFeaturedItem.credit,
-                      photo: activeFeaturedItem.photo,
-                      width: 1080,
-                      height: 810,
-                      showOnHome: true,
-                      showBetweenLevels: true,
-                      publishedAt: `${activeFeaturedItem.day}T12:00:00.000Z`,
-                      thanksCount: activeFeaturedItem.thanksCount ?? 0,
-                      capturedSeason: activeFeaturedItem.capturedSeason,
-                      authorKey: activeFeaturedItem.authorKey,
-                      featuredDay: activeFeaturedItem.day,
-                    }}
-                    titleId="celebrate-neighbor-title"
-                    eyebrow={isArchiveReplay ? 'Past Weekly Spotlight' : 'Neighbor Postcard Unlocked'}
-                    stampSublabel="STAMPED ★"
-                    className="celebrate-neighbor-flip"
-                    badge={highestBadgeForPublicAuthor(
-                      activeFeaturedItem.authorKey,
-                      activeFeaturedItem.credit,
-                      communityPhotos,
-                      featured,
-                    )}
-                    thanksTargetKind="featured_puzzle"
-                    thanksTargetKey={activeFeaturedItem.day}
-                    thanksLocalKey={
-                      activeFeaturedItem.submissionId
-                        ? `sub:${activeFeaturedItem.submissionId}`
-                        : `featured:${activeFeaturedItem.day}`
-                    }
-                    inviteCode={activeInviteCode(progress)}
-                    onTap={() => sfx.tap(progress.settings)}
-                  />
-                ) : (
-                  <div className="postcard-photo">
-                    <PostcardPhoto key={level.id} level={level} />
-                    <PostmarkStamp town={level.location} countyNumber={!isCustom ? chapter.index + 1 : undefined} />
-                  </div>
-                )}
-                <div className="postcard-body">
-                  {!(isFeatured && activeFeaturedItem && !isSponsoredPuzzle) && (
-                    <>
-                      <h3 className="postcard-landmark-title">{level.name}</h3>
-                      <p className="postcard-place">
-                        <MapPin size={14} /> {level.location} · {level.county}
-                      </p>
-                      <p className="postcard-history">{level.history}</p>
-                    </>
-                  )}
-                  {winSummary && (
-                    <ClearStars
-                      summary={winSummary}
-                      paid={reward > 0}
-                      hideTimePill={isDaily}
-                      fallbackBestSec={progress.bestTimes[level.key]}
-                    />
-                  )}
-                  {winSummary?.xpSummary && (
-                    <PopCanRewardPill summary={winSummary.xpSummary} onHelp={() => setPopCanHelpOpen(true)} />
-                  )}
-                  {!isCustom && (
-                    <div className="celebrate-milestones" aria-label="Road trip progress">
-                      <span className="milestone-chip">
-                        <MapPin size={13} />
-                        <b>
-                          {completedCounties}/{CHAPTERS.length}
-                        </b>{' '}
-                        Chapter One
-                      </span>
-                      <span className="milestone-chip">
-                        <Sparkles size={13} />
-                        <b>
-                          {collectedPostcards}/{POSTCARD_LEVELS.length}
-                        </b>{' '}
-                        Postcards
-                      </span>
-                    </div>
-                  )}
-                  {winSummary?.countyJustCompleted ? (
-                    <>
-                      <div className="county-bonus-card" aria-label="County completion bonus">
-                        <span className="county-bonus-label">County Complete Bonus</span>
-                        <div className="county-bonus-items">
-                          <span className="county-bonus-pill">
-                            <span className="coin-dot" /> +{COUNTY_BONUS_COINS} bonus
-                            {reward > 0 ? ` (+${reward} level)` : ''}
-                          </span>
-                          <span className="county-bonus-pill county-bonus-diesel">
-                            <DieselCan count={`+${COUNTY_BONUS_DIESEL}`} size={18} /> +{COUNTY_BONUS_DIESEL} Sweet Corn
-                          </span>
-                          <span className="county-bonus-pill">
-                            <PopCan size={15} /> +300 Pop Cans
-                          </span>
-                        </div>
-                      </div>
-                      {(() => {
-                        const countyPhotos = photosForCounty(communityPhotos, chapter.county);
-                        const shortName = chapter.county.replace(/ County$/i, '');
-                        return (
-                          <div className="county-complete-neighbors" aria-label={`Neighbor postcards in ${chapter.county}`}>
-                            {countyPhotos.length > 0 ? (
-                              <>
-                                <p className="county-complete-neighbors-title">
-                                  Look what your neighbors shared in <b>{chapter.county}</b>!
-                                </p>
-                                <div className="county-complete-thumbs">
-                                  {countyPhotos.slice(0, 3).map((item) => (
-                                    <div key={item.id} className="county-complete-thumb-card">
-                                      <span
-                                        className="county-complete-thumb-img"
-                                        style={{ backgroundImage: `url(${item.photo})` }}
-                                      />
-                                      <b>{item.title}</b>
-                                      <small>{item.credit}</small>
-                                    </div>
-                                  ))}
-                                </div>
-                                <button
-                                  type="button"
-                                  className="county-complete-explore-btn"
-                                  onClick={() => {
-                                    sfx.tap(progress.settings);
-                                    trackCommunityCountyGalleryOpened({
-                                      county: chapter.county,
-                                      photo_count: countyPhotos.length,
-                                      source: 'county_complete',
-                                    });
-                                    setOpenCountyGallerySignal({ county: chapter.county, nonce: Date.now() });
-                                    goHome();
-                                  }}
-                                >
-                                  <MapPin size={14} /> Explore {shortName} Postcards
-                                </button>
-                              </>
-                            ) : (
-                              <>
-                                <p className="county-complete-neighbors-empty">
-                                  No neighbor postcards from <b>{chapter.county}</b> yet — be the first to put it on
-                                  the map!
-                                </p>
-                                <button
-                                  type="button"
-                                  className="county-complete-add-btn"
-                                  onClick={() => {
-                                    sfx.tap(progress.settings);
-                                    trackCommunityPhotoPromptTapped({
-                                      moment: 'county_complete',
-                                      county: chapter.county,
-                                    });
-                                    dismissCommunityPrompt('county_complete', normalizeCommunityCountyKey(chapter.county));
-                                    setOpenSubmitRequest({
-                                      county: chapter.county,
-                                      context: `You just finished ${chapter.county}! Be the first to put it on the Iowa map.`,
-                                      nonce: Date.now(),
-                                    });
-                                    goHome();
-                                  }}
-                                >
-                                  <Camera size={14} /> + Add {shortName} Photo
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        );
-                      })()}
-                    </>
-                  ) : (
-                    reward > 0 && (
-                      <p className="coin-reward">
-                        <span className="coin-dot" /> +{reward} coins
-                      </p>
-                    )
-                  )}
-                  {!isCustom &&
-                    !winSummary?.countyJustCompleted &&
-                    !countyVisitPromptDismissed &&
-                    level.chapterStep === 1 &&
-                    (() => {
-                      const cKey = normalizeCommunityCountyKey(chapter.county);
-                      const isFirstVisit = markCountyVisited(cKey);
-                      const lowCoverage = photosForCounty(communityPhotos, chapter.county).length < 3;
-                      if (!isFirstVisit && !lowCoverage) return null;
-                      if (!canShowCommunityPrompt('county_first_visit', cKey)) return null;
-                      const shortCounty = chapter.county.replace(/ County$/i, '');
-                      return (
-                        <div className="victory-community-nudge" role="status">
-                          <span>Welcome to {chapter.county}! Got a favorite photo from around here?</span>
-                          <div className="victory-community-nudge-btns">
-                            <button
-                              type="button"
-                              className="community-nudge-cta"
-                              onClick={() => {
-                                sfx.tap(progress.settings);
-                                trackCommunityPhotoPromptTapped({
-                                  moment: 'county_first_visit',
-                                  county: chapter.county,
-                                });
-                                dismissCommunityPrompt('county_first_visit', cKey);
-                                setOpenSubmitRequest({
-                                  county: chapter.county,
-                                  context: `Just arrived in ${chapter.county}? Share a local postcard!`,
-                                  nonce: Date.now(),
-                                });
-                                goHome();
-                              }}
-                            >
-                              <Camera size={13} /> + Add {shortCounty} Photo
-                            </button>
-                            <button
-                              type="button"
-                              className="community-nudge-dismiss"
-                              onClick={() => {
-                                dismissCommunityPrompt('county_first_visit', cKey);
-                                setCountyVisitPromptDismissed(true);
-                              }}
-                            >
-                              Not now
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })()}
-                  {isDaily && (
-                    <p className="victory-chapter postcard-streak">
-                      <Flame size={13} style={{ display: 'inline', verticalAlign: '-2px' }} /> {progress.dailyStreak} week streak
-                      {isFeatured ? " · saved to Neighbors' Postcards" : ''}
-                    </p>
-                  )}
-                  {isDaily && winSummary && (
-                    <div className="daily-speed-badge daily-speed-badge-card" role="status">
-                      {winSummary.dailyCleanMs !== undefined ? (
-                        <>
-                          <span>
-                            ⏱ Clean 3★ Time: <b>{formatDailyClearMs(winSummary.dailyCleanMs)}</b>
-                          </span>
-                          {winSummary.dailyImprovedBest ? (
-                            <span className="daily-speed-pb">New Best!</span>
-                          ) : (
-                            winSummary.dailyBestCleanMs !== undefined && (
-                              <span className="daily-speed-best">
-                                Best today: {formatDailyClearMs(winSummary.dailyBestCleanMs)}
-                              </span>
-                            )
-                          )}
-                        </>
-                      ) : (
-                        <span>
-                          ⏱ Clear Time:{' '}
-                          <b>{formatDailyClearMs(winSummary.elapsedMs ?? winSummary.breakdown.clearSeconds * 1000)}</b> (2★) ·
-                          Replay clean (3★) to record a tiebreaker time!
-                        </span>
-                      )}
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    className="chunky chunky-blue celebrate-share-btn"
-                    onClick={() => void shareCelebrationPostcard()}
-                  >
-                    <Share2 size={17} /> {isDaily ? 'Share Weekly Postcard' : 'Send Postcard'}
-                  </button>
-                  {isDaily && (
-                    <button
-                      type="button"
-                      className="link-button celebrate-share-daily-link"
-                      onClick={() => void shareDailyResult()}
-                    >
-                      <Share2 size={14} /> Share Spoiler-Free Weekly Result
-                    </button>
-                  )}
-                  {isDaily && (
-                    <button
-                      type="button"
-                      className="chunky chunky-orange celebrate-replay-daily-btn"
-                      onClick={() => launchWeeklyPuzzleNow()}
-                    >
-                      <RotateCcw size={16} /> Replay for Faster Time (0 Pop Cans)
-                    </button>
-                  )}
-                  {isDaily &&
-                    isFeatured &&
-                    !isSponsoredPuzzle &&
-                    !weeklyPromptDismissed &&
-                    canShowCommunityPrompt('weekly_puzzle_complete', weekKey) && (
-                      <div className="victory-community-nudge" role="status">
-                        <span>Loved playing a neighbor&apos;s Iowa photo? Send yours for a future Weekly Spotlight!</span>
-                        <div className="victory-community-nudge-btns">
-                          <button
-                            type="button"
-                            className="community-nudge-cta"
-                            onClick={() => {
-                              sfx.tap(progress.settings);
-                              trackCommunityPhotoPromptTapped({
-                                moment: 'weekly_puzzle_complete',
-                                county: level.county,
-                              });
-                              dismissCommunityPrompt('weekly_puzzle_complete', weekKey);
-                              setOpenSubmitRequest({
-                                context: 'Submit a photo for a chance to be featured as the Weekly Neighbor Puzzle!',
-                                nonce: Date.now(),
-                              });
-                              goHome();
-                            }}
-                          >
-                            <Camera size={13} /> Share Your Own Iowa
-                          </button>
-                          <button
-                            type="button"
-                            className="community-nudge-dismiss"
-                            onClick={() => {
-                              dismissCommunityPrompt('weekly_puzzle_complete', weekKey);
-                              setWeeklyPromptDismissed(true);
-                            }}
-                          >
-                            Later
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  {ENABLE_SPONSORS && !isCustom && chapterDone && (
-                    <SponsorLockup
-                      flight={resolveCountyPostageSponsor(sponsorBundle, chapter.county)}
-                      surface="county_postage"
-                      variant="postage"
-                    />
-                  )}
-                  {ENABLE_SPONSORS &&
-                    isFeatured &&
-                    (() => {
-                      const puzzleDay = level.key.replace(/^featured-/, '');
-                      const matchedPuzzle = featured.find((f) => f.day === puzzleDay);
-                      const hasAttribution = Boolean(
-                        matchedPuzzle &&
-                          (matchedPuzzle.sponsorName || matchedPuzzle.sponsorshipId || matchedPuzzle.sponsorId),
-                      );
-                      if (!hasAttribution) return null;
-                      const liveFlight = resolveSponsoredPuzzleFlight(sponsorBundle, puzzleDay);
-                      const flight: SponsorshipFlight | null =
-                        liveFlight ??
-                        (matchedPuzzle?.sponsorName
-                          ? {
-                              id: matchedPuzzle.sponsorshipId ?? `sp-puz-${puzzleDay}`,
-                              sponsorId: matchedPuzzle.sponsorId ?? `sp-puz-${puzzleDay}`,
-                              sponsorName: matchedPuzzle.sponsorName,
-                              sponsorTagline: matchedPuzzle.sponsorTagline ?? '',
-                              sponsorLogoUrl: matchedPuzzle.sponsorLogoUrl,
-                              sponsorUrl: matchedPuzzle.sponsorUrl,
-                              category: 'other_local',
-                              brandColor: '#b85a1a',
-                              homeTown: matchedPuzzle.town,
-                              homeCounty: matchedPuzzle.county,
-                              placement: 'sponsored_puzzle',
-                              startsOn: puzzleDay,
-                              endsOn: puzzleDay,
-                              status: 'live',
-                              creative: { headline: matchedPuzzle.sponsorTagline },
-                            }
-                          : null);
-                      const hasRealFlightId = Boolean(liveFlight || matchedPuzzle?.sponsorshipId);
-                      return flight ? (
-                        <SponsorLockup
-                          flight={flight}
-                          surface="sponsored_puzzle"
-                          variant="postage"
-                          previewMode={!hasRealFlightId}
-                          prefixLabel="Sponsored Puzzle by"
-                        />
-                      ) : null;
-                    })()}
-                  {isCustom ? (
-                    <button className="chunky chunky-green" onClick={goHome}>
-                      <HomeIcon size={18} /> Back to the farm
-                    </button>
-                  ) : enteringNewCounty && nextChapter ? (
-                    <button className="chunky chunky-green celebrate-drive-btn" onClick={startNext}>
-                      <RaccoonIcon size={19} /> Head to {nextChapter.county} <ArrowRight size={18} />
-                    </button>
-                  ) : upcomingLevel ? (
-                    <button className="chunky chunky-green" onClick={startNext}>
-                      Continue {chapter.county} <ArrowRight size={18} />
-                    </button>
-                  ) : (
-                    <>
-                      <p className="postcard-soon">
-                        You&apos;ve completed Chapter One: 10 Iowa Counties! Tap any gray county on the Iowa Map to send a photo for future chapters.
-                      </p>
-                      <button className="chunky chunky-green" onClick={startNext}>
-                        Play From Level 1 <RotateCcw size={18} />
-                      </button>
-                    </>
-                  )}
-                  {!isCustom && (
-                    <button className="link-button" onClick={goHome}>
-                      <HomeIcon size={15} /> Back to the farm
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
+        {victoryReady && !dismissedPostcard && !roadsideSnapshot && victorySnapshot && (
+          <VictoryReveal
+            level={level}
+            mode={currentMode}
+            chapter={chapter}
+            nextChapter={nextChapter}
+            upcomingLevel={upcomingLevelObj}
+            progress={progress}
+            snapshot={victorySnapshot}
+            isCustom={isCustom}
+            isDaily={isDaily}
+            isFeatured={isFeatured}
+            isNeighborWeekly={isNeighborWeekly}
+            isSponsoredPuzzle={isSponsoredPuzzle}
+            isArchiveReplay={isArchiveReplay}
+            weekKey={weekKey}
+            activeFeaturedItem={activeFeaturedItem}
+            communityPhotos={communityPhotos}
+            featured={featured}
+            sponsorBundle={sponsorBundle}
+            victoryWinCount={victoryWinCount}
+            inviteCode={activeInviteCode(progress)}
+            occluded={Boolean(roadsideSnapshot) || supporterPromptOpen || popCanHelpOpen}
+            countyVisitPromptDismissed={countyVisitPromptDismissed}
+            weeklyPromptDismissed={weeklyPromptDismissed}
+            metaProgressSlot={
+              victoryProgressBars.length > 0 ? (
+                <VictoryMetaProgressBars bars={victoryProgressBars} />
+              ) : undefined
+            }
+            wardrobe={effectiveWardrobe}
+            victoryAnimMs={experimentConfig.victory_anim_ms}
+            mysteryCluesEnabled={experimentConfig.mystery_clues_enabled}
+            countyCompletedAtIso={(() => {
+              const stamp = getCountyStamp(chapter.county);
+              return stamp ? passportState.countyCompletedAt[stamp.id] ?? null : null;
+            })()}
+            onOpenLocalPerk={(county) => {
+              setOpenOffersCountySignal({ county, nonce: Date.now() });
+              goHome();
+            }}
+            onContinue={() => void startNext()}
+            onGoHome={goHome}
+            onDismissToBoard={() => setDismissedPostcard(true)}
+            onReplayWeekly={() => launchWeeklyPuzzleNow()}
+            onShareDailyResult={() => void shareDailyResult()}
+            onFallbackShare={() => void shareCelebrationPostcard()}
+            onOpenPopCanHelp={() => setPopCanHelpOpen(true)}
+            onOpenCountyGallery={(county) => {
+              setOpenCountyGallerySignal({ county, nonce: Date.now() });
+              goHome();
+            }}
+            onOpenSubmitPhoto={(county, context) => {
+              setOpenSubmitRequest({ county, context, nonce: Date.now() });
+              goHome();
+            }}
+            onDismissCountyVisitPrompt={() => setCountyVisitPromptDismissed(true)}
+            onDismissWeeklyPrompt={() => setWeeklyPromptDismissed(true)}
+            onTap={() => sfx.tap(progress.settings)}
+          />
         )}
         {roadsideSnapshot && (
           <div
@@ -4433,9 +5321,11 @@ function App() {
               photo={roadsideSnapshot.match.photo}
               titleId="roadside-snapshot-title"
               eyebrow={
-                roadsideSnapshot.match.countyMatched
+                roadsideSnapshot.match.matchScope === 'same_county'
                   ? `Spotted in ${roadsideSnapshot.match.photo.county}`
-                  : 'Roadside Postcard · Iowa Road Trip'
+                  : roadsideSnapshot.match.matchScope === 'neighboring_county'
+                    ? `Nearby County · ${roadsideSnapshot.match.photo.county}`
+                    : `Statewide Discovery · ${roadsideSnapshot.match.photo.county}`
               }
               stampSublabel="ROADSIDE"
               className="roadside-snapshot-card"

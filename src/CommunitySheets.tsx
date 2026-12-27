@@ -63,7 +63,10 @@ import {
   type NotificationPrefs,
 } from './notificationPrefs';
 import { NeighborPostcardCard } from './Postcard';
+import { ENABLE_SPONSORS } from './brand';
 import { todayDateKey } from './progress';
+import { SponsorLockup, useLiveSponsors } from './SponsorLockup';
+import { resolveScreenPresentingSponsor } from './sponsors';
 import { sharePostcardImageOrText } from './share';
 import { IOWA_COUNTIES } from './SubmitPhotoModal';
 import {
@@ -179,6 +182,8 @@ export function HomeCountyPickerCard({
         </span>
       </div>
       <select
+        id="community-home-county"
+        name="homeCounty"
         className="home-county-select"
         aria-label="Choose your voluntary Iowa Home County"
         value={cleanSelected}
@@ -299,6 +304,8 @@ export function NotificationPrefsPanel({ onTap }: { onTap?: () => void }) {
           <small>Know when your photo joins the album or Weekly Puzzle</small>
         </span>
         <input
+          id="notif-postcard-status"
+          name="postcardStatusAlerts"
           type="checkbox"
           checked={prefs.postcardStatusAlerts}
           onChange={() => void toggle('postcardStatusAlerts')}
@@ -311,6 +318,8 @@ export function NotificationPrefsPanel({ onTap }: { onTap?: () => void }) {
           <small>Celebrate at 5, 10, 25 &amp; 50 neighbor hearts (not every tap)</small>
         </span>
         <input
+          id="notif-thanks-milestone"
+          name="thanksMilestoneDigests"
           type="checkbox"
           checked={prefs.thanksMilestoneDigests}
           onChange={() => void toggle('thanksMilestoneDigests')}
@@ -323,6 +332,8 @@ export function NotificationPrefsPanel({ onTap }: { onTap?: () => void }) {
           <small>Optional Monday morning note for the new Weekly Puzzle</small>
         </span>
         <input
+          id="notif-weekly-drop"
+          name="weeklyNeighborDrop"
           type="checkbox"
           checked={prefs.weeklyNeighborDrop}
           onChange={() => void toggle('weeklyNeighborDrop')}
@@ -728,6 +739,17 @@ export function CountyGalleryModal({
 
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [lowPromptDismissed, setLowPromptDismissed] = useState(false);
+  const sponsorBundle = useLiveSponsors();
+  const countyPresentingFlight = useMemo(
+    () =>
+      ENABLE_SPONSORS
+        ? resolveScreenPresentingSponsor(sponsorBundle, {
+            screen: 'county_gallery',
+            county: fullCounty,
+          }).flight
+        : null,
+    [sponsorBundle, fullCounty],
+  );
 
   useEffect(() => {
     trackCommunityCountyGalleryOpened({
@@ -766,6 +788,18 @@ export function CountyGalleryModal({
             {photos.length} {photos.length === 1 ? 'neighbor postcard' : 'neighbor postcards'}
           </span>
         </div>
+
+        {ENABLE_SPONSORS && countyPresentingFlight && (
+          <div className="hometown-sponsor-wrap" style={{ marginBottom: 10 }}>
+            <SponsorLockup
+              flight={countyPresentingFlight}
+              surface="county_gallery"
+              variant="postage"
+              occluded={selectedIndex !== null}
+              prefixLabel={`${shortCounty} County presented by`}
+            />
+          </div>
+        )}
 
         {isPlayableChapter && onJumpToChapter && (
           <button

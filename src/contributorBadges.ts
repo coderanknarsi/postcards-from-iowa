@@ -8,6 +8,7 @@ import { STORAGE_PREFIX } from './brand';
 import type { CommunityPhoto } from './communityPhotos';
 import { normalizeCommunityCountyKey } from './communityPhotos';
 import type { FeaturedPuzzle } from './featured';
+import { isOfficialCredit } from './postcardAttribution';
 import type { PhotoSubmission } from './submissions';
 
 export const CONTRIBUTOR_BADGES_STORAGE_KEY = `${STORAGE_PREFIX}:contributor-badges:v1`;
@@ -157,7 +158,8 @@ export function highestBadgeForPublicAuthor(
   const cleanKey = (authorKey ?? '').trim();
   const cleanCredit = (credit ?? '').trim().toLowerCase();
   if (!cleanKey && !cleanCredit) return null;
-  if (/^(?:travel iowa|wikimedia|public domain|iowa dnr|postcards from)/i.test(cleanCredit)) {
+  // Strictly reserve Featured Neighbor & community contributor badges for real community contributors.
+  if (isOfficialCredit(credit)) {
     return null;
   }
 

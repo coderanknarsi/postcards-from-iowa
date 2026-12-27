@@ -12,7 +12,9 @@
  * Sandbox. Release builds without Supabase return `[]` (never serving fictional neighbor photos).
  */
 import { STORAGE_PREFIX } from './brand';
+import { getBorderingCounties } from './countyRegions';
 import type { FeaturedPuzzle } from './featured';
+import { formatCommunityPostcardCredit, sanitizePostcardCounty } from './postcardAttribution';
 import { GALLERY_STORE, withStore } from './submissions';
 import { getSupabase, supabaseConfigured, withTimeout } from './supabase';
 
@@ -75,12 +77,7 @@ export function normalizeCommunityCountyKey(county: string | null | undefined): 
 }
 
 export function formatCommunityCountyLabel(county: string): string {
-  const trimmed = county.trim();
-  if (!trimmed) return 'Iowa';
-  if (/county$/i.test(trimmed) || /^iowa$/i.test(trimmed) || /outside iowa/i.test(trimmed)) {
-    return trimmed;
-  }
-  return `${trimmed} County`;
+  return sanitizePostcardCounty(county, 'Iowa');
 }
 
 /**
@@ -114,10 +111,16 @@ class LocalCommunitySource implements CommunitySource {
       );
       return all
         .filter((item) => item.active !== false && Boolean(item.photo))
-        .map((item) => ({
-          ...item,
-          title: formatCommunityPhotoTitle(item.title, item.town, item.county),
-        }))
+        .map((item) => {
+          const county = formatCommunityCountyLabel(item.county);
+          const formattedCredit = formatCommunityPostcardCredit(item.credit);
+          return {
+            ...item,
+            county,
+            credit: formattedCredit.label,
+            title: formatCommunityPhotoTitle(item.title, item.town, county),
+          };
+        })
         .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
     } catch {
       return [];
@@ -129,6 +132,7 @@ class SupabaseCommunitySource implements CommunitySource {
   private async toPhoto(row: CommunityRow): Promise<CommunityPhoto> {
     const supabase = await getSupabase();
     const county = formatCommunityCountyLabel(row.county);
+    const formattedCredit = formatCommunityPostcardCredit(row.credit);
     return {
       id: row.id,
       submissionId: row.submission_id ?? undefined,
@@ -136,7 +140,7 @@ class SupabaseCommunitySource implements CommunitySource {
       town: row.town,
       county,
       story: row.story,
-      credit: row.credit,
+      credit: formattedCredit.label,
       photo: supabase.storage.from('featured').getPublicUrl(row.photo_path).data.publicUrl,
       width: row.width || 1080,
       height: row.height || 1080,
@@ -151,34 +155,52 @@ class SupabaseCommunitySource implements CommunitySource {
 
   async list(): Promise<CommunityPhoto[]> {
     const supabase = await getSupabase();
-    const publicColumns =
-      'id, submission_id, title, town, county, story, credit, photo_path, width, height, show_on_home, show_between_levels, active, published_at, thanks_count, captured_season, author_key';
-    const coreColumns =
-      'id, submission_id, title, town, county, story, credit, photo_path, width, height, show_on_home, show_between_levels, active, published_at';
+    const coreColumns = [
+      'id',
+      'submission_id',
+      'title',
+      'town',
+      'county',
+      'story',
+      'credit',
+      'photo_path',
+      'width',
+      'height',
+      'show_on_home',
+      'show_between_levels',
+      'active',
+      'published_at',
+    ];
+    let remainingOptional = ['thanks_count', 'captured_season', 'author_key'];
 
-    const firstRes = await withTimeout(
-      supabase
-        .from('community_photos')
-        .select(publicColumns)
-        .eq('active', true)
-        .order('published_at', { ascending: false })
-        .limit(120),
-    );
     let rows: CommunityRow[] = [];
-    if (firstRes.error && /column|schema cache/i.test(firstRes.error.message)) {
-      const fallbackRes = await withTimeout(
+    for (let attempt = 0; attempt <= 4; attempt += 1) {
+      const selectCols = [...coreColumns, ...remainingOptional].join(', ');
+      const res = await withTimeout(
         supabase
           .from('community_photos')
-          .select(coreColumns)
+          .select(selectCols)
           .eq('active', true)
           .order('published_at', { ascending: false })
           .limit(120),
       );
-      if (fallbackRes.error) throw new Error(fallbackRes.error.message);
-      rows = (fallbackRes.data ?? []) as unknown as CommunityRow[];
-    } else {
-      if (firstRes.error) throw new Error(firstRes.error.message);
-      rows = (firstRes.data ?? []) as unknown as CommunityRow[];
+      if (!res.error) {
+        rows = (res.data ?? []) as unknown as CommunityRow[];
+        break;
+      }
+      const msg = res.error.message ?? '';
+      const isColErr = /column|schema cache/i.test(msg) || res.error.code === '42703' || res.error.code === 'PGRST204';
+      if (!isColErr || remainingOptional.length === 0) {
+        throw new Error(msg);
+      }
+      const namedMissing = remainingOptional.filter((col) => new RegExp(`\\b${col}\\b`, 'i').test(msg));
+      if (namedMissing.length > 0) {
+        remainingOptional = remainingOptional.filter((col) => !namedMissing.includes(col));
+      } else if (remainingOptional.includes('captured_season') || remainingOptional.includes('author_key')) {
+        remainingOptional = remainingOptional.filter((col) => col !== 'captured_season' && col !== 'author_key');
+      } else {
+        remainingOptional = remainingOptional.slice(0, -1);
+      }
     }
     return Promise.all(rows.map((row) => this.toPhoto(row)));
   }
@@ -280,7 +302,7 @@ export function mergeCommunityWithFeatured(
       town: puzzle.town,
       county: formatCommunityCountyLabel(puzzle.county),
       story: puzzle.story,
-      credit: puzzle.credit,
+      credit: formatCommunityPostcardCredit(puzzle.credit).label,
       photo: puzzle.photo,
       width: 1080,
       height: 1080,
@@ -380,19 +402,26 @@ export function homeCommunityPhotos(allPhotos: CommunityPhoto[], seenIds: string
 export interface RoadsideSnapshotMatch {
   photo: CommunityPhoto;
   countyMatched: boolean;
+  /** Geographic scope of this match so UI frames neighboring/statewide postcards honestly. */
+  matchScope: 'same_county' | 'neighboring_county' | 'statewide_discovery';
 }
 
 /**
- * Picks the best Between-Levels "Roadside Snapshot" for the county the player is currently touring:
- * 1. Unseen photo from `touringCounty`
- * 2. Unseen photo from anywhere in Iowa
- * 3. Least-recently-seen photo from `touringCounty`
- * 4. Least-recently-seen photo from anywhere in Iowa
+ * Picks the best geographically relevant Between-Levels "Roadside Snapshot" for the touring county:
+ * 1. Unseen photo from `touringCounty` (`same_county`)
+ * 2. Unseen photo from a bordering Iowa county (`neighboring_county`)
+ * 3. Least-recently-seen photo from `touringCounty` (`same_county`)
+ * 4. Least-recently-seen photo from a bordering Iowa county (`neighboring_county`)
+ *
+ * Project 1 Attribution & Relevance Rule:
+ * By default (`allowStatewideFallback = false`), NEVER automatically pushes an unrelated county's
+ * community postcard between levels when neither the touring county nor a bordering county has one.
  */
 export function pickRoadsideSnapshot(
   allPhotos: CommunityPhoto[],
   touringCounty: string | null | undefined,
   seenIds: string[] = [],
+  opts: { allowStatewideFallback?: boolean } = {},
 ): RoadsideSnapshotMatch | null {
   const pool = allPhotos.filter((photo) => photo.showBetweenLevels);
   if (pool.length === 0) return null;
@@ -404,8 +433,36 @@ export function pickRoadsideSnapshot(
     const countyPool = pool.filter((photo) => normalizeCommunityCountyKey(photo.county) === targetCountyKey);
     const unseenCounty = countyPool.find((photo) => !seenSet.has(photo.id));
     if (unseenCounty) {
-      return { photo: unseenCounty, countyMatched: true };
+      return { photo: unseenCounty, countyMatched: true, matchScope: 'same_county' };
     }
+
+    const borderingKeys = new Set(
+      getBorderingCounties(touringCounty ?? '').map((c) => normalizeCommunityCountyKey(c.label)),
+    );
+    const neighboringPool =
+      borderingKeys.size > 0
+        ? pool.filter((photo) => borderingKeys.has(normalizeCommunityCountyKey(photo.county)))
+        : [];
+    const unseenNeighbor = neighboringPool.find((photo) => !seenSet.has(photo.id));
+    if (unseenNeighbor) {
+      return { photo: unseenNeighbor, countyMatched: false, matchScope: 'neighboring_county' };
+    }
+
+    if (countyPool.length > 0) {
+      const orderedCounty = orderByUnseenFirst(countyPool, seenIds);
+      return { photo: orderedCounty[0], countyMatched: true, matchScope: 'same_county' };
+    }
+
+    if (neighboringPool.length > 0) {
+      const orderedNeighbor = orderByUnseenFirst(neighboringPool, seenIds);
+      return { photo: orderedNeighbor[0], countyMatched: false, matchScope: 'neighboring_county' };
+    }
+
+    if (!opts.allowStatewideFallback) {
+      return null;
+    }
+  } else if (!opts.allowStatewideFallback) {
+    return null;
   }
 
   const unseenStatewide = pool.find((photo) => !seenSet.has(photo.id));
@@ -414,15 +471,8 @@ export function pickRoadsideSnapshot(
       photo: unseenStatewide,
       countyMatched:
         Boolean(targetCountyKey) && normalizeCommunityCountyKey(unseenStatewide.county) === targetCountyKey,
+      matchScope: 'statewide_discovery',
     };
-  }
-
-  if (targetCountyKey) {
-    const countyPool = pool.filter((photo) => normalizeCommunityCountyKey(photo.county) === targetCountyKey);
-    if (countyPool.length > 0) {
-      const orderedCounty = orderByUnseenFirst(countyPool, seenIds);
-      return { photo: orderedCounty[0], countyMatched: true };
-    }
   }
 
   const orderedAll = orderByUnseenFirst(pool, seenIds);
@@ -430,5 +480,6 @@ export function pickRoadsideSnapshot(
   return {
     photo: chosen,
     countyMatched: Boolean(targetCountyKey) && normalizeCommunityCountyKey(chosen.county) === targetCountyKey,
+    matchScope: 'statewide_discovery',
   };
 }

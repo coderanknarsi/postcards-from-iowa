@@ -7,37 +7,69 @@ import {
   Mail,
   Send,
   ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
 import { CONTACT_EMAIL, SiteFooter, SiteHeader } from './SiteChrome';
 
 const BUSINESS_CATEGORIES = [
-  'Coffee Shop or Roaster',
-  'Bakery, Creamery or Diner',
-  'Orchard, Farmstead or Market',
-  'Museum, Park or Attraction',
-  'Main Street Shop or Retail',
-  'County Fair, Festival or Chamber',
-  'Hardware, Garden or Country Store',
-  'Other Local Midwest Business',
+  'Banks & Credit Unions',
+  'Insurance Agencies',
+  'Automotive Sales & Service',
+  'Agriculture & Cooperatives',
+  'Restaurants, Coffee & Bakeries',
+  'Grocery & Convenience',
+  'Retail & Main Street',
+  'Hotels, Resorts & Campgrounds',
+  'Tourism & Chambers of Commerce',
+  'Attractions & Fairs',
+  'Healthcare & Wellness',
+  'Professional Services',
+  'Other',
 ] as const;
 
 const SPONSORSHIP_INTERESTS = [
-  'Just exploring options',
-  'County Postcard Sponsorship',
-  'Free-to-Earn Neighbor Perk',
-  'Weekly Spotlight Sponsorship',
-  'Multi-County or Seasonal Flight',
+  { value: 'weekly-community', label: 'Weekly Community Sponsor (Puzzle + $50 Prize)' },
+  { value: 'championship-prize', label: 'Monthly or Annual Championship Prize Sponsor' },
+  { value: 'county-seasonal', label: 'County Presenting or Seasonal Sponsor' },
+  { value: 'neighbor-perk', label: 'Free Neighbor Perk Listing' },
+  { value: 'regional-statewide', label: 'Regional or Statewide Partnership' },
+  { value: 'exploring', label: 'Just Exploring Options' },
 ] as const;
+
+type InterestKey = (typeof SPONSORSHIP_INTERESTS)[number]['value'];
+
+const INTEREST_LABEL_BY_KEY: Readonly<Record<InterestKey, string>> = Object.fromEntries(
+  SPONSORSHIP_INTERESTS.map((opt) => [opt.value, opt.label]),
+) as Record<InterestKey, string>;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
+function readInitialInterest(): { interest: InterestKey; isFounding: boolean } {
+  if (typeof window === 'undefined') {
+    return { interest: 'exploring', isFounding: false };
+  }
+  const param = new URLSearchParams(window.location.search).get('interest')?.trim().toLowerCase() ?? '';
+  if (param === 'founding') {
+    return { interest: 'county-seasonal', isFounding: true };
+  }
+  if (param in INTEREST_LABEL_BY_KEY) {
+    return { interest: param as InterestKey, isFounding: false };
+  }
+  return { interest: 'exploring', isFounding: false };
+}
+
 export function PartnerContactPage() {
+  const initial = readInitialInterest();
+
   const [name, setName] = useState('');
   const [businessName, setBusinessName] = useState('');
   const [email, setEmail] = useState('');
   const [location, setLocation] = useState('');
+  const [serviceArea, setServiceArea] = useState('');
+  const [timing, setTiming] = useState('');
   const [category, setCategory] = useState<string>('');
-  const [interest, setInterest] = useState<string>(SPONSORSHIP_INTERESTS[0]);
+  const [interest, setInterest] = useState<InterestKey>(initial.interest);
+  const [isFounding] = useState<boolean>(initial.isFounding);
   const [message, setMessage] = useState('');
   const [website, setWebsite] = useState(''); // invisible honeypot
   const [status, setStatus] = useState<'idle' | 'submitting' | 'sent'>('idle');
@@ -45,17 +77,23 @@ export function PartnerContactPage() {
   const [fallbackMailto, setFallbackMailto] = useState<string | null>(null);
 
   const buildMailtoHref = () => {
+    const interestLabel = INTEREST_LABEL_BY_KEY[interest] ?? interest;
     const subject = encodeURIComponent(
-      `Local Business Partnership — ${businessName.trim() || 'Postcards from the Midwest'}`,
+      `${isFounding ? 'Founding Iowa Partner Inquiry' : 'Local Business Partnership'} — ${
+        businessName.trim() || 'Postcards from the Midwest'
+      }`,
     );
     const body = encodeURIComponent(
       [
         `Name: ${name.trim()}`,
         `Business: ${businessName.trim()}`,
         `Email: ${email.trim()}`,
-        location.trim() ? `Town / County: ${location.trim()}` : null,
+        location.trim() ? `Town & State: ${location.trim()}` : null,
+        serviceArea.trim() ? `County / Service Area: ${serviceArea.trim()}` : null,
+        timing.trim() ? `Preferred Season / Timing: ${timing.trim()}` : null,
         category ? `Category: ${category}` : null,
-        interest ? `Interested in: ${interest}` : null,
+        `Interested in: ${interestLabel}`,
+        isFounding ? 'Founding Iowa Partner Access: Yes' : null,
         '',
         message.trim(),
       ]
@@ -87,7 +125,7 @@ export function PartnerContactPage() {
       return;
     }
     if (cleanMessage.length < 10) {
-      setError('Tell us a little about your business and what timing or county you have in mind.');
+      setError('Tell us a little about your business and what county or timing you have in mind.');
       return;
     }
 
@@ -104,8 +142,11 @@ export function PartnerContactPage() {
           businessName: cleanBusiness,
           email: cleanEmail,
           location: location.trim(),
+          serviceArea: serviceArea.trim(),
+          timing: timing.trim(),
           category,
           interest,
+          foundingPartner: isFounding,
           message: cleanMessage,
           website,
         }),
@@ -139,8 +180,10 @@ export function PartnerContactPage() {
     setBusinessName('');
     setEmail('');
     setLocation('');
+    setServiceArea('');
+    setTiming('');
     setCategory('');
-    setInterest(SPONSORSHIP_INTERESTS[0]);
+    setInterest(initial.interest);
     setMessage('');
     setWebsite('');
     setError(null);
@@ -167,11 +210,18 @@ export function PartnerContactPage() {
             <div className="site-contact-page-grid">
               <div className="site-contact-form-card">
                 <div className="site-hero-airmail-bar" aria-hidden="true" />
-                <span className="site-kicker">SPONSOR &amp; PARTNER INQUIRIES</span>
-                <h1>Let’s put your Midwest business on the road trip.</h1>
+                <div className="site-contact-kicker-row">
+                  <span className="site-kicker">SPONSOR &amp; PARTNER INQUIRIES</span>
+                  {isFounding && (
+                    <span className="site-founding-badge">
+                      <Sparkles size={13} aria-hidden="true" /> Applying for Founding Iowa Partner Access
+                    </span>
+                  )}
+                </div>
+                <h1>Let’s put your business on Iowa’s map.</h1>
                 <p className="site-contact-intro">
-                  Tell us about your shop, town, and the season you have in mind. Every inquiry goes straight to our
-                  founder — no ad brokers or sales call loops.
+                  Tell us about your business, the communities you serve, and the season you have in mind. Every note
+                  goes directly to Ankit in Spencer, IA — no ad brokers or sales portals.
                 </p>
 
                 {status === 'sent' ? (
@@ -241,7 +291,7 @@ export function PartnerContactPage() {
                           required
                           maxLength={120}
                           autoComplete="organization"
-                          placeholder="Covered Bridge Coffee Co."
+                          placeholder="Hometown Community Bank"
                           value={businessName}
                           onChange={(e) => {
                             setBusinessName(e.target.value);
@@ -264,7 +314,7 @@ export function PartnerContactPage() {
                           maxLength={160}
                           autoComplete="email"
                           inputMode="email"
-                          placeholder="sarah@yourshop.com"
+                          placeholder="sarah@yourbusiness.com"
                           value={email}
                           onChange={(e) => {
                             setEmail(e.target.value);
@@ -274,17 +324,33 @@ export function PartnerContactPage() {
                       </div>
 
                       <div className="site-form-field">
-                        <label htmlFor="partner-location">Town, County &amp; State</label>
+                        <label htmlFor="partner-location">Town &amp; State</label>
                         <input
                           id="partner-location"
                           name="location"
                           type="text"
                           maxLength={120}
-                          placeholder="Winterset, Madison County, IA"
+                          placeholder="Spencer, IA"
                           value={location}
                           onChange={(e) => setLocation(e.target.value)}
                         />
                       </div>
+                    </div>
+
+                    <div className="site-form-field">
+                      <label htmlFor="partner-interest">Partnership Interest</label>
+                      <select
+                        id="partner-interest"
+                        name="interest"
+                        value={interest}
+                        onChange={(e) => setInterest(e.target.value as InterestKey)}
+                      >
+                        {SPONSORSHIP_INTERESTS.map((item) => (
+                          <option key={item.value} value={item.value}>
+                            {item.label}
+                          </option>
+                        ))}
+                      </select>
                     </div>
 
                     <div className="site-form-row-two">
@@ -306,25 +372,35 @@ export function PartnerContactPage() {
                       </div>
 
                       <div className="site-form-field">
-                        <label htmlFor="partner-interest">What are you interested in?</label>
-                        <select
-                          id="partner-interest"
-                          name="interest"
-                          value={interest}
-                          onChange={(e) => setInterest(e.target.value)}
-                        >
-                          {SPONSORSHIP_INTERESTS.map((item) => (
-                            <option key={item} value={item}>
-                              {item}
-                            </option>
-                          ))}
-                        </select>
+                        <label htmlFor="partner-timing">Preferred Season / Timing</label>
+                        <input
+                          id="partner-timing"
+                          name="timing"
+                          type="text"
+                          maxLength={120}
+                          placeholder="Summer 2026, County Fair month, or Q3"
+                          value={timing}
+                          onChange={(e) => setTiming(e.target.value)}
+                        />
                       </div>
                     </div>
 
                     <div className="site-form-field">
+                      <label htmlFor="partner-service-area">County or Service Area</label>
+                      <input
+                        id="partner-service-area"
+                        name="serviceArea"
+                        type="text"
+                        maxLength={120}
+                        placeholder="Clay & Dickinson Counties, or Statewide"
+                        value={serviceArea}
+                        onChange={(e) => setServiceArea(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="site-form-field">
                       <label htmlFor="partner-message">
-                        Tell us about your business &amp; ideal timing <span aria-hidden="true">*</span>
+                        Tell us about your business &amp; goals <span aria-hidden="true">*</span>
                       </label>
                       <textarea
                         id="partner-message"
@@ -332,7 +408,7 @@ export function PartnerContactPage() {
                         required
                         rows={5}
                         maxLength={2500}
-                        placeholder="Share what makes your shop special, which Iowa counties or seasons fit best, or any Neighbor Perk idea you'd love to offer players."
+                        placeholder="Share what makes your business special, any Neighbor Perk idea you'd like to offer, or questions about Founding Iowa Partner rates."
                         value={message}
                         onChange={(e) => {
                           setMessage(e.target.value);
@@ -380,22 +456,22 @@ export function PartnerContactPage() {
                   <ol className="site-contact-steps">
                     <li>
                       <strong>Check county &amp; category availability</strong>
-                      <span>We confirm category exclusivity for your county and seasonal dates.</span>
+                      <span>We confirm placement availability for your county, category, and dates.</span>
                     </li>
                     <li>
                       <strong>Simple, transparent options</strong>
-                      <span>We share straightforward flight options and optional Neighbor Perk ideas.</span>
+                      <span>We share clear sponsorship options, introductory launch rates, or free perk setup.</span>
                     </li>
                     <li>
-                      <strong>Clear recap after your run</strong>
-                      <span>Honest, privacy-first impression and perk counts — zero murky ad brokers.</span>
+                      <strong>Personal setup &amp; clear recap</strong>
+                      <span>We set everything up for you and send a clean, privacy-first summary afterward.</span>
                     </li>
                   </ol>
                 </div>
 
                 <div className="site-contact-box">
                   <h3>Prefer to email directly?</h3>
-                  <p>You can always reach our founder directly at our main inbox:</p>
+                  <p>You can always reach Ankit directly at our main inbox:</p>
                   <a className="site-contact-link" href={directMailto}>
                     <HeartHandshake size={18} aria-hidden="true" />
                     <div>
@@ -405,7 +481,7 @@ export function PartnerContactPage() {
                   </a>
                   <p className="site-contact-partner-note">
                     <ShieldCheck size={14} className="site-inline-icon" aria-hidden="true" /> Family-friendly Midwest
-                    brands only — sponsorships never grant leaderboard advantages.
+                    businesses only — sponsorships never affect game scores or winners.
                   </p>
                 </div>
               </aside>

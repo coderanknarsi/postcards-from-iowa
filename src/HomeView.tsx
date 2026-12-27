@@ -12,6 +12,7 @@ import {
 import {
   Award,
   Bookmark,
+  BookOpen,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -43,8 +44,17 @@ import {
   Star,
 } from 'lucide-react';
 import { CHAPTERS, LEVELS, type Chapter, type Level } from './game';
+import { DifficultyStampBadge } from './DifficultyStamp';
+import { resolveDisplayDifficulty } from './levelDifficulty';
 import iowaMap from './iowa-map.json';
 import { CREDITS, NeighborPostcardCard, PostcardPhoto, PostcardShareSheet, photoUrl } from './Postcard';
+import {
+  formatCommunityPostcardCredit,
+  formatOfficialPostcardCredit,
+  sanitizePostcardCounty,
+  sanitizePostcardText,
+  sanitizePostcardTitle,
+} from './postcardAttribution';
 import {
   countyCoverageTier,
   countyPhotoCounts,
@@ -91,10 +101,33 @@ import {
   trackCommunityPastWeeklyReplayed,
   trackCommunityPhotoPromptTapped,
   trackCommunityPostcardViewed,
+  trackPassportOpened,
+  trackSeasonalCollectionOpened,
   trackSupporterPassViewed,
 } from './analytics';
+import { IowaPassport, type PassportTab } from './IowaPassport';
+import { RaccoonCompanion } from './RaccoonCompanion';
+import {
+  defaultPassportState,
+  type PassportPersistenceState,
+  type RaccoonWardrobeLoadout,
+} from './raccoonWardrobe';
+import { SeasonalAlbumModal } from './SeasonalAlbumModal';
+import {
+  defaultSeasonalProgress,
+  earnedSeasonalStampIds,
+  getSeasonalCollectionRecord,
+  listActiveSeasonalCollections,
+  resolveEffectiveSeasonalStatus,
+  SEASONAL_THEMES,
+  type SeasonalCollection,
+  type SeasonalPostcardItem,
+  type SeasonalProgressState,
+} from './seasonalCollections';
 import {
   getPassOfferings,
+  isBillingSimulated,
+  isLiveNativeStore,
   manageSubscriptionsHint,
   purchasePass,
   restorePurchases,
@@ -104,10 +137,24 @@ import {
   type SupporterPassPlan,
 } from './billing';
 import { Logo } from './Logo';
+import { HometownHub } from './HometownHub';
+import {
+  buildWhatsNewNearHome,
+  getHometownLastSeen,
+  type PerkDiscoveryFilter,
+} from './hometownHubModel';
 import { formatWeekRange, pastFeaturedNeighbors, type FeaturedPuzzle } from './featured';
 import { DieselCan, DieselPill, useNow } from './diesel';
 import { BOOSTER_ICONS, BOOSTERS, type BoosterId } from './boosters';
-import { DailyRewardsButton, DailyRewardsModal } from './DailyRewardsModal';
+import { DailyMailButton, DailyMailModal, type DailyMailTab } from './DailyMailModal';
+import {
+  buildDailyMailInbox,
+  canClaimDailyMailToday,
+  countWaitingMailAlerts,
+  loadMetaProgression,
+  type MetaProgressionState,
+} from './metaProgression';
+import type { WeeklyRoadTripStopSpec } from './economyConfig';
 import { OffersModal, OurIowaSponsorsPanel } from './OffersModal';
 import { PopCan } from './PopCan';
 import { sfx } from './sfx';
@@ -122,16 +169,10 @@ import {
   type RanksSubTab,
 } from './RanksTab';
 import type { PrizeAward } from './leaderboard';
-import {
-  buildNeighborApprovedShareText,
-  buildNeighborFeaturedShareText,
-  shareContent,
-  shareLinkWithInvite,
-  sharePostcardImageOrText,
-} from './share';
+import { sharePostcardImageOrText } from './share';
 import { SponsorLockup, useLiveSponsors } from './SponsorLockup';
 import {
-  resolvePrizePresenter,
+  resolveScreenPresentingSponsor,
   resolveSponsoredPuzzleFlight,
   sponsorInquiryHref,
   type LiveSponsorBundle,
@@ -146,8 +187,6 @@ import {
   currentWeekKey,
   DAILY_BONUS_COINS,
   effectiveHomeCounty,
-  hasFreeDailyReward,
-  hasUnclaimedDailyReward,
   isWeeklyDone,
   levelById,
   levelStars,
@@ -637,519 +676,7 @@ function DailyRibbonBadge({ done, featured }: { done: boolean; featured: boolean
   );
 }
 
-/* ---------- home scene (cozy Midwest picnic basket, sweet corn & grounded raccoon mascot) ---------- */
-
-function MascotTractor({
-  hasSupporterPass = false,
-  zipNonce = 0,
-}: {
-  hasSupporterPass?: boolean;
-  /** Incremented when the player taps the raccoon so it gives a joyful bounce and wave. */
-  zipNonce?: number;
-}) {
-  const bodyBounceRef = useRef<SVGGElement | null>(null);
-  const shadowRef = useRef<SVGEllipseElement | null>(null);
-  const waveArmRef = useRef<SVGGElement | null>(null);
-  const tailRef = useRef<SVGGElement | null>(null);
-  const headTiltRef = useRef<SVGGElement | null>(null);
-  const celebrateUntilRef = useRef(0);
-
-  useEffect(() => {
-    if (zipNonce > 0) {
-      celebrateUntilRef.current = performance.now() + 950;
-    }
-  }, [zipNonce]);
-
-  useEffect(() => {
-    const reducedMotion =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-    if (reducedMotion) return undefined;
-
-    let rafId = 0;
-    const tick = (now: number) => {
-      const t = now * 0.001;
-      const celebLeft = Math.max(0, celebrateUntilRef.current - now) / 950;
-      const celebWave = celebLeft > 0 ? Math.sin((1 - celebLeft) * Math.PI * 3) * celebLeft : 0;
-
-      // Grounded cozy idle squash-and-stretch bounce anchored firmly at feet (y=168).
-      const breath = Math.sin(t * 2.6);
-      const sx = 1 + breath * 0.018 - celebWave * 0.04;
-      const sy = 1 - breath * 0.02 + celebWave * 0.045;
-      const hopY = celebLeft > 0 ? -Math.abs(Math.sin((1 - celebLeft) * Math.PI * 2)) * 5.5 * celebLeft : 0;
-
-      if (bodyBounceRef.current) {
-        bodyBounceRef.current.setAttribute(
-          'transform',
-          `translate(174 ${(168 + hopY).toFixed(2)}) scale(${sx.toFixed(4)} ${sy.toFixed(4)}) translate(-174 -168)`,
-        );
-      }
-
-      if (shadowRef.current) {
-        const shadowScale = 1 - Math.abs(hopY) * 0.025 + breath * 0.015;
-        shadowRef.current.setAttribute('rx', (34 * shadowScale).toFixed(2));
-        shadowRef.current.setAttribute('opacity', (0.26 - Math.abs(hopY) * 0.012).toFixed(3));
-      }
-
-      // Friendly wave on the raised right arm (extra lively when tapped).
-      if (waveArmRef.current) {
-        const waveFreq = celebLeft > 0 ? 15 : 4.2;
-        const waveAmp = celebLeft > 0 ? 16 : 9.5;
-        const waveDeg = Math.sin(t * waveFreq) * waveAmp - 4;
-        waveArmRef.current.setAttribute('transform', `rotate(${waveDeg.toFixed(2)} 195 117)`);
-      }
-
-      // Cozy ringed tail sway behind the body.
-      if (tailRef.current) {
-        const tailFreq = celebLeft > 0 ? 11 : 2.3;
-        const tailDeg = Math.sin(t * tailFreq) * (celebLeft > 0 ? 13 : 6.5);
-        tailRef.current.setAttribute('transform', `rotate(${tailDeg.toFixed(2)} 150 144)`);
-      }
-
-      // Subtle cheerful head tilt.
-      if (headTiltRef.current) {
-        const headDeg = Math.sin(t * 1.9 + 0.6) * 2.4 + celebWave * 4.5;
-        headTiltRef.current.setAttribute('transform', `rotate(${headDeg.toFixed(2)} 174 102)`);
-      }
-
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, []);
-
-  const vestTop = hasSupporterPass ? '#38bdf8' : '#2f7de8';
-  const vestBot = hasSupporterPass ? '#0284c7' : '#1d56b8';
-  const vestStroke = hasSupporterPass ? '#0c4a6e' : '#14387a';
-  const bandanaFill = hasSupporterPass ? '#0ea5e9' : '#dc2626';
-  const bandanaStroke = hasSupporterPass ? '#075985' : '#7f1d1d';
-
-  return (
-    <svg
-      className="mascot"
-      viewBox="0 0 340 185"
-      role="img"
-      aria-label="Cozy Midwest raccoon waving beside a woven picnic basket and prairie wildflowers"
-    >
-      <defs>
-        <linearGradient id="homeWickerBody" x1="0.15" y1="0" x2="0.85" y2="1">
-          <stop offset="0%" stopColor="#f3c47c" />
-          <stop offset="55%" stopColor="#d49348" />
-          <stop offset="100%" stopColor="#995823" />
-        </linearGradient>
-        <linearGradient id="homeWickerLid" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#f6cc89" />
-          <stop offset="100%" stopColor="#bd7b35" />
-        </linearGradient>
-        <linearGradient id="homeCornCob" x1="0.2" y1="0.1" x2="0.85" y2="0.9">
-          <stop offset="0%" stopColor="#fff282" />
-          <stop offset="42%" stopColor="#ffc524" />
-          <stop offset="85%" stopColor="#e68d0d" />
-          <stop offset="100%" stopColor="#c46b06" />
-        </linearGradient>
-        <linearGradient id="homeCornHusk" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#85e056" />
-          <stop offset="55%" stopColor="#4bae2d" />
-          <stop offset="100%" stopColor="#28731a" />
-        </linearGradient>
-        <radialGradient id="homeRacHead" cx="38%" cy="30%" r="68%">
-          <stop offset="0%" stopColor="#cbc5bd" />
-          <stop offset="52%" stopColor="#9c968e" />
-          <stop offset="100%" stopColor="#6f6962" />
-        </radialGradient>
-        <linearGradient id="homeRacVest" x1="0.2" y1="0" x2="0.85" y2="1">
-          <stop offset="0%" stopColor={vestTop} />
-          <stop offset="100%" stopColor={vestBot} />
-        </linearGradient>
-        <pattern id="homeGingham" width="8" height="8" patternUnits="userSpaceOnUse">
-          <rect width="8" height="8" fill="#fff7ed" />
-          <rect width="4" height="8" fill="rgba(220, 38, 38, 0.45)" />
-          <rect width="8" height="4" fill="rgba(220, 38, 38, 0.45)" />
-        </pattern>
-      </defs>
-
-      {/* Stationary ground shadows under the picnic basket, sweet corn, clover & wildflowers */}
-      <ellipse cx="56" cy="170" rx="44" ry="7" fill="rgba(52, 28, 8, 0.25)" />
-      <ellipse cx="118" cy="168" rx="14" ry="3.4" fill="rgba(52, 28, 8, 0.16)" />
-      <ellipse cx="274" cy="169" rx="52" ry="6.8" fill="rgba(52, 28, 8, 0.22)" />
-
-      {/* Grounded shadow anchored directly beneath the raccoon mascot's feet */}
-      <ellipse ref={shadowRef} cx="174" cy="170" rx="34" ry="6.2" fill="rgba(52, 28, 8, 0.26)" />
-
-      {/* ---------- Cozy Woven Picnic Basket + Tucked Ears of Sweet Corn (Left of Fence) ---------- */}
-      <g transform="translate(14 96)">
-        {/* Arched wicker handle behind lid */}
-        <path
-          d="M17 30 C17 3 63 3 63 30"
-          fill="none"
-          stroke="#5c3415"
-          strokeWidth="6.4"
-          strokeLinecap="round"
-        />
-        <path
-          d="M17 30 C17 3 63 3 63 30"
-          fill="none"
-          stroke="#d49348"
-          strokeWidth="3.8"
-          strokeLinecap="round"
-        />
-        <path
-          d="M19 25 C20 8 44 5 52 12"
-          fill="none"
-          stroke="rgba(255, 240, 210, 0.72)"
-          strokeWidth="1.3"
-          strokeLinecap="round"
-        />
-
-        {/* Hinged woven lid slightly lifted, with red-and-white gingham cloth peeking out */}
-        <path
-          d="M9 32 Q40 20 71 32 L68 38 Q40 31 12 38 Z"
-          fill="url(#homeWickerLid)"
-          stroke="#5c3415"
-          strokeWidth="2.1"
-          strokeLinejoin="round"
-        />
-        {/* Red-and-white gingham cloth billowing from under the lid */}
-        <path
-          d="M9 34 Q18 24 31 29 Q42 22 52 29 Q63 25 71 34 L69 40 H11 Z"
-          fill="url(#homeGingham)"
-          stroke="#7f1d1d"
-          strokeWidth="1.5"
-          strokeLinejoin="round"
-        />
-
-        {/* Plump tapered woven wicker basket body */}
-        <path
-          d="M9 36 H71 L65 69 Q64 73 59 73 H21 Q16 73 15 69 Z"
-          fill="url(#homeWickerBody)"
-          stroke="#5c3415"
-          strokeWidth="2.2"
-          strokeLinejoin="round"
-        />
-        {/* Interlaced horizontal & vertical wicker weave lines */}
-        <g stroke="#7a431b" strokeWidth="1.3" opacity="0.55" strokeLinecap="round">
-          <line x1="12" y1="45" x2="68" y2="45" />
-          <line x1="13.5" y1="53.5" x2="66.5" y2="53.5" />
-          <line x1="15" y1="62" x2="65" y2="62" />
-          <line x1="23" y1="37" x2="25" y2="71" />
-          <line x1="34" y1="37" x2="35" y2="71" />
-          <line x1="46" y1="37" x2="45" y2="71" />
-          <line x1="57" y1="37" x2="55" y2="71" />
-        </g>
-        {/* Top-left glossy clay-style sheen on wicker */}
-        <ellipse cx="26" cy="50" rx="9" ry="5.5" transform="rotate(-18 26 50)" fill="rgba(255, 250, 232, 0.34)" />
-
-        {/* Braided rim */}
-        <rect x="6" y="33" width="68" height="7.5" rx="3.7" fill="#c7833a" stroke="#5c3415" strokeWidth="2" />
-        <path
-          d="M11 35.5 H52"
-          stroke="rgba(255, 238, 206, 0.65)"
-          strokeWidth="1.3"
-          strokeLinecap="round"
-        />
-
-        {/* Triangular red-and-white gingham cloth corner draped over front-left rim */}
-        <path
-          d="M12 39 Q21 43 32 42 L23 56 Z"
-          fill="url(#homeGingham)"
-          stroke="#7f1d1d"
-          strokeWidth="1.5"
-          strokeLinejoin="round"
-        />
-
-        {/* Leather latch straps + golden brass buckles */}
-        <g>
-          <rect x="47" y="39" width="5.2" height="14.5" rx="1.8" fill="#7c2d12" stroke="#431407" strokeWidth="1.2" />
-          <rect x="47.8" y="47.5" width="3.6" height="3.2" rx="0.8" fill="#fbbf24" stroke="#78350f" strokeWidth="0.9" />
-          <rect x="57.5" y="39" width="5.2" height="14.5" rx="1.8" fill="#7c2d12" stroke="#431407" strokeWidth="1.2" />
-          <rect x="58.3" y="47.5" width="3.6" height="3.2" rx="0.8" fill="#fbbf24" stroke="#78350f" strokeWidth="0.9" />
-        </g>
-
-        {/* Two glossy golden ears of Iowa Sweet Corn tucked beside the picnic basket */}
-        <g transform="translate(65 38) rotate(12)">
-          <path
-            d="M10 3 C14 3 16.5 8 16.5 16 C16.5 23 14.5 29 10 30 C5.5 29 3.5 23 3.5 16 C3.5 8 6 3 10 3 Z"
-            fill="url(#homeCornCob)"
-            stroke="#5c3108"
-            strokeWidth="1.6"
-          />
-          <g stroke="#c8730a" strokeWidth="0.9" opacity="0.72" fill="none">
-            <line x1="7.5" y1="6" x2="7.5" y2="25" />
-            <line x1="12.5" y1="6" x2="12.5" y2="25" />
-            <path d="M4.5 11 Q10 12.6 15.5 11 M4.2 17 Q10 18.6 15.8 17 M5 23 Q10 24.4 15 23" />
-          </g>
-          <ellipse cx="7.4" cy="9" rx="1.3" ry="2.2" fill="rgba(255,255,255,0.72)" />
-          <path d="M10 33 C5 32 1.5 26 1 18 C4.5 19.5 7.5 23 9.5 29 Z" fill="url(#homeCornHusk)" stroke="#1f5414" strokeWidth="1.4" strokeLinejoin="round" />
-          <path d="M10 33 C15 32 18.5 26 19 18 C15.5 19.5 12.5 23 10.5 29 Z" fill="url(#homeCornHusk)" stroke="#1f5414" strokeWidth="1.4" strokeLinejoin="round" />
-        </g>
-        <g transform="translate(74 44) rotate(26) scale(0.84)">
-          <path
-            d="M10 3 C14 3 16.5 8 16.5 16 C16.5 23 14.5 29 10 30 C5.5 29 3.5 23 3.5 16 C3.5 8 6 3 10 3 Z"
-            fill="url(#homeCornCob)"
-            stroke="#5c3108"
-            strokeWidth="1.7"
-          />
-          <g stroke="#c8730a" strokeWidth="0.95" opacity="0.72" fill="none">
-            <line x1="7.5" y1="6" x2="7.5" y2="25" />
-            <line x1="12.5" y1="6" x2="12.5" y2="25" />
-            <path d="M4.5 11 Q10 12.6 15.5 11 M4.2 17 Q10 18.6 15.8 17 M5 23 Q10 24.4 15 23" />
-          </g>
-          <path d="M10 33 C5 32 1.5 26 1 18 C4.5 19.5 7.5 23 9.5 29 Z" fill="url(#homeCornHusk)" stroke="#1f5414" strokeWidth="1.5" strokeLinejoin="round" />
-          <path d="M10 33 C15 32 18.5 26 19 18 C15.5 19.5 12.5 23 10.5 29 Z" fill="url(#homeCornHusk)" stroke="#1f5414" strokeWidth="1.5" strokeLinejoin="round" />
-        </g>
-
-        {/* Grounded grass tufts flanking the picnic basket */}
-        <path
-          d="M6 74 Q3 65 0 61 M10 74 Q11 65 15 61 M72 74 Q76 66 82 63"
-          stroke="#35822b"
-          strokeWidth="2.6"
-          strokeLinecap="round"
-          fill="none"
-        />
-      </g>
-
-      {/* ---------- Left Sweet Pink Prairie Clover ---------- */}
-      <g className="meadow-sway meadow-sway-1" style={{ transformOrigin: '118px 168px' }}>
-        <path d="M118 168 Q115 150 118 130" stroke="#35822b" strokeWidth="3.4" strokeLinecap="round" fill="none" />
-        <ellipse cx="110" cy="154" rx="7" ry="4" transform="rotate(-24 110 154)" fill="#49a838" />
-        <ellipse cx="126" cy="151" rx="7" ry="4" transform="rotate(24 126 151)" fill="#49a838" />
-        <circle cx="118" cy="127" r="9.5" fill="#ec4899" stroke="#9d174d" strokeWidth="1.6" />
-        <circle cx="114.5" cy="124" r="5.2" fill="#f472b6" />
-        <circle cx="121.5" cy="125" r="4.6" fill="#f9a8d4" opacity="0.85" />
-        <circle cx="118" cy="121.5" r="3.4" fill="#fbcfe8" opacity="0.85" />
-      </g>
-
-      {/* ---------- Right Iowa Prairie Wildflower Patch (3 Blossoms + Lush Foliage) ---------- */}
-      <g>
-        <path
-          d="M224 170 Q216 146 210 132 M258 170 Q256 142 262 124 M296 170 Q302 146 312 134 M322 170 Q328 154 333 144"
-          stroke="#2f7d28"
-          strokeWidth="3"
-          strokeLinecap="round"
-          fill="none"
-        />
-
-        {/* 1. Golden Black-Eyed Susan */}
-        <g className="meadow-sway meadow-sway-2" style={{ transformOrigin: '240px 169px' }}>
-          <path d="M242 169 Q234 142 238 112" stroke="#3b8c2e" strokeWidth="3.8" strokeLinecap="round" fill="none" />
-          <ellipse cx="229" cy="146" rx="9" ry="4.4" transform="rotate(-28 229 146)" fill="#4cb03c" />
-          <ellipse cx="247" cy="140" rx="8.5" ry="4.2" transform="rotate(25 247 140)" fill="#4cb03c" />
-          <g transform="translate(238 110)">
-            {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (
-              <ellipse
-                key={deg}
-                cx="10.5"
-                cy="0"
-                rx="7.5"
-                ry="3.6"
-                transform={`rotate(${deg})`}
-                fill="#facc15"
-                stroke="#ca8a04"
-                strokeWidth="1.1"
-              />
-            ))}
-            <circle cx="0" cy="0" r="6.2" fill="#451a03" stroke="#290f02" strokeWidth="1.3" />
-            <circle cx="-1.8" cy="-1.6" r="1.4" fill="#f59e0b" opacity="0.85" />
-          </g>
-        </g>
-
-        {/* 2. Tall Purple Prairie Coneflower */}
-        <g className="meadow-sway meadow-sway-3" style={{ transformOrigin: '276px 170px' }}>
-          <path d="M275 170 Q282 136 278 98" stroke="#2f7d28" strokeWidth="4" strokeLinecap="round" fill="none" />
-          <ellipse cx="268" cy="138" rx="10" ry="4.6" transform="rotate(-24 268 138)" fill="#4cb03c" />
-          <ellipse cx="288" cy="132" rx="9.5" ry="4.5" transform="rotate(24 288 132)" fill="#4cb03c" />
-          <g transform="translate(278 96)">
-            {[-62, -38, -14, 14, 38, 62].map((deg, idx) => (
-              <ellipse
-                key={idx}
-                cx="0"
-                cy="10.5"
-                rx="3.8"
-                ry="9.2"
-                transform={`rotate(${deg})`}
-                fill="#c084fc"
-                stroke="#7e22ce"
-                strokeWidth="1.1"
-              />
-            ))}
-            <ellipse cx="0" cy="-1.5" rx="7.2" ry="6.2" fill="#ea580c" stroke="#7c2d12" strokeWidth="1.4" />
-            <circle cx="-2.2" cy="-3" r="1.3" fill="#fde047" />
-            <circle cx="2" cy="-2.2" r="1.2" fill="#fde047" />
-          </g>
-        </g>
-
-        {/* 3. Prairie Daisy */}
-        <g className="meadow-sway meadow-sway-1" style={{ transformOrigin: '304px 169px' }}>
-          <path d="M303 169 Q310 150 308 130" stroke="#3b8c2e" strokeWidth="3.5" strokeLinecap="round" fill="none" />
-          <ellipse cx="316" cy="152" rx="8" ry="4" transform="rotate(28 316 152)" fill="#4cb03c" />
-          <g transform="translate(308 128)">
-            {[0, 51, 102, 153, 204, 255, 306].map((deg) => (
-              <ellipse
-                key={deg}
-                cx="8.5"
-                cy="0"
-                rx="6.2"
-                ry="3.2"
-                transform={`rotate(${deg})`}
-                fill="#fffbeb"
-                stroke="#d97706"
-                strokeWidth="1"
-              />
-            ))}
-            <circle cx="0" cy="0" r="5" fill="#f59e0b" stroke="#92400e" strokeWidth="1.2" />
-          </g>
-        </g>
-      </g>
-
-      {/* ---------- Cheerful Grounded Midwest Raccoon Mascot (Center Grass, Cozy Idle Bounce & Wave) ---------- */}
-      <g ref={bodyBounceRef}>
-        {/* Fluffy ringed tail wagging cleanly behind the left hip */}
-        <g ref={tailRef}>
-          <path
-            d="M152 151 C124 156 112 138 124 123 C133 112 146 121 153 139 Z"
-            fill="#9e9890"
-            stroke="#2c221b"
-            strokeWidth="2.4"
-            strokeLinejoin="round"
-          />
-          <path d="M123 131 Q134 128 144 134" stroke="#2d2520" strokeWidth="5.6" strokeLinecap="round" fill="none" />
-          <path d="M123 144 Q135 142 146 146" stroke="#2d2520" strokeWidth="5.6" strokeLinecap="round" fill="none" />
-          <ellipse cx="127" cy="123" rx="5.2" ry="3.1" transform="rotate(-32 127 123)" fill="#2d2520" />
-        </g>
-
-        {/* Grounded paws planted firmly on the grass */}
-        <ellipse cx="161" cy="164.5" rx="11.5" ry="6.2" fill="#3a3029" stroke="#2c221b" strokeWidth="2.2" />
-        <ellipse cx="187" cy="164.5" rx="11.5" ry="6.2" fill="#3a3029" stroke="#2c221b" strokeWidth="2.2" />
-        <ellipse cx="158" cy="162.8" rx="3.4" ry="1.4" fill="rgba(255,255,255,0.22)" />
-        <ellipse cx="184" cy="162.8" rx="3.4" ry="1.4" fill="rgba(255,255,255,0.22)" />
-
-        {/* Plump warm-grey clay raccoon torso */}
-        <ellipse cx="174" cy="135" rx="28" ry="30" fill="#9a948c" stroke="#2c221b" strokeWidth="2.6" />
-        <ellipse cx="174" cy="142" rx="17.5" ry="19" fill="#dfd9d0" />
-
-        {/* Cozy stitched road-trip vest (Clean Water sky-blue flair when supporter pass is active) */}
-        <path
-          d="M148 117 Q174 110 200 117 C203 134 201 146 196 152 Q184 155 182 146 V121 H166 V146 Q164 155 152 152 C147 146 145 134 148 117 Z"
-          fill="url(#homeRacVest)"
-          stroke={vestStroke}
-          strokeWidth="2.2"
-          strokeLinejoin="round"
-        />
-        <path
-          d="M153 121 V147 M195 121 V147"
-          stroke="rgba(255,255,255,0.42)"
-          strokeWidth="1.4"
-          strokeDasharray="3 3"
-          strokeLinecap="round"
-        />
-        {hasSupporterPass && (
-          <path
-            d="M190 128 C190 128 193.2 132 193.2 134.1 A3.2 3.2 0 1 1 186.8 134.1 C186.8 132 190 128 190 128 Z"
-            fill="#e0f2fe"
-            stroke="#075985"
-            strokeWidth="1.1"
-          />
-        )}
-
-        {/* Friendly Midwest bandana around neck */}
-        <path
-          d="M152 108 Q174 119 196 108 L184 123 Q174 129 164 123 Z"
-          fill={bandanaFill}
-          stroke={bandanaStroke}
-          strokeWidth="2"
-          strokeLinejoin="round"
-        />
-        <circle cx="174" cy="119.5" r="2.2" fill="rgba(255,255,255,0.6)" />
-
-        {/* Left arm resting cheerfully on its hip */}
-        <g>
-          <path
-            d="M150 119 C139 125 140 138 151 141"
-            fill="none"
-            stroke="#2c221b"
-            strokeWidth="11.5"
-            strokeLinecap="round"
-          />
-          <path
-            d="M150 119 C139 125 140 138 151 141"
-            fill="none"
-            stroke="#9a948c"
-            strokeWidth="7.5"
-            strokeLinecap="round"
-          />
-          <circle cx="152" cy="141" r="5.5" fill="#3a3029" stroke="#2c221b" strokeWidth="1.8" />
-        </g>
-
-        {/* Raised right arm giving a friendly Midwest wave */}
-        <g ref={waveArmRef}>
-          <path
-            d="M196 118 C208 112 214 102 214 91"
-            fill="none"
-            stroke="#2c221b"
-            strokeWidth="11.5"
-            strokeLinecap="round"
-          />
-          <path
-            d="M196 118 C208 112 214 102 214 91"
-            fill="none"
-            stroke="#9a948c"
-            strokeWidth="7.5"
-            strokeLinecap="round"
-          />
-          <ellipse cx="214" cy="88" rx="6.5" ry="6.2" fill="#3a3029" stroke="#2c221b" strokeWidth="1.8" />
-          <circle cx="212" cy="86.2" r="1.4" fill="rgba(255,255,255,0.28)" />
-        </g>
-
-        {/* Adorable rounded clay-toy raccoon head */}
-        <g ref={headTiltRef}>
-          {/* Cute pointed/rounded ears */}
-          <path d="M148 72 L144 48 L166 59 Z" fill="#736d66" stroke="#2c221b" strokeWidth="2.5" strokeLinejoin="round" />
-          <path d="M151 67 L149 55 L162 61 Z" fill="#f3d6c6" />
-          <path d="M200 72 L204 48 L182 59 Z" fill="#736d66" stroke="#2c221b" strokeWidth="2.5" strokeLinejoin="round" />
-          <path d="M197 67 L199 55 L186 61 Z" fill="#f3d6c6" />
-
-          {/* Plump rounded head dome */}
-          <ellipse cx="174" cy="84" rx="33" ry="27.5" fill="url(#homeRacHead)" stroke="#2c221b" strokeWidth="2.6" />
-          {/* Glossy top-left toy highlight */}
-          <ellipse cx="163" cy="67" rx="13" ry="5.5" transform="rotate(-14 163 67)" fill="rgba(255, 255, 255, 0.34)" />
-
-          {/* Soft cream cheek mask & snout base */}
-          <path
-            d="M144 90 Q174 114 204 90 Q190 81 174 83 Q158 81 144 90 Z"
-            fill="#f8f3eb"
-          />
-
-          {/* Classic dark espresso-charcoal bandit eye mask */}
-          <ellipse cx="160" cy="81" rx="12.5" ry="9.2" transform="rotate(-14 160 81)" fill="#2d2520" />
-          <ellipse cx="188" cy="81" rx="12.5" ry="9.2" transform="rotate(14 188 81)" fill="#2d2520" />
-
-          {/* Big glossy cartoon eyes with catchlights */}
-          <circle cx="161.5" cy="80.5" r="5.3" fill="#ffffff" />
-          <circle cx="186.5" cy="80.5" r="5.3" fill="#ffffff" />
-          <circle cx="162.5" cy="80.8" r="3" fill="#17110d" />
-          <circle cx="185.5" cy="80.8" r="3" fill="#17110d" />
-          <circle cx="163.8" cy="79.3" r="1.25" fill="#ffffff" />
-          <circle cx="186.8" cy="79.3" r="1.25" fill="#ffffff" />
-          <circle cx="161.2" cy="82.2" r="0.55" fill="#ffffff" />
-          <circle cx="184.2" cy="82.2" r="0.55" fill="#ffffff" />
-
-          {/* Warm rosy cheeks */}
-          <circle cx="149" cy="91.5" r="4.2" fill="#fda4af" opacity="0.65" />
-          <circle cx="199" cy="91.5" r="4.2" fill="#fda4af" opacity="0.65" />
-
-          {/* Cream muzzle, glossy dark button nose & warm Midwest smile */}
-          <ellipse cx="174" cy="93.5" rx="12.5" ry="8.8" fill="#fffaf3" />
-          <ellipse cx="174" cy="89.8" rx="5.2" ry="3.7" fill="#1a120d" />
-          <ellipse cx="172.3" cy="88.6" rx="1.6" ry="0.9" fill="rgba(255,255,255,0.85)" />
-          <path d="M167.5 96.5 Q174 102.2 180.5 96.5" fill="none" stroke="#2c221b" strokeWidth="2.3" strokeLinecap="round" />
-        </g>
-      </g>
-    </svg>
-  );
-}
+/* ---------- home scene (cozy Midwest picnic basket, sweet corn & dressed-up raccoon companion) ---------- */
 
 function FarmScene() {
   return (
@@ -1175,8 +702,8 @@ function FarmScene() {
       </g>
       <path d="M0 360 Q90 300 190 345 T400 330 V700 H0Z" fill="#7cbf5a" />
       <path d="M0 400 Q120 350 240 395 T400 385 V700 H0Z" fill="url(#field)" />
-      {/* barn and silo on the horizon */}
-      <g transform="translate(318 322) scale(0.62)">
+      {/* barn and silo on the horizon (compact in open pasture clear of pins & raccoon) */}
+      <g transform="translate(248 318) scale(0.42)">
         <rect x="-26" y="-10" width="18" height="70" rx="3" fill="#d9dde2" />
         <path d="M-26 -10 a9 9 0 0 1 18 0z" fill="#8a9099" />
         <rect x="0" y="20" width="70" height="44" fill="#d23c32" />
@@ -1269,33 +796,80 @@ function ShowdownCrestSvg() {
 function HomeTab({
   progress,
   harvestDrop,
+  homeCounty,
+  hometownUnreadCount = 0,
+  mailAlerts,
+  wardrobe,
+  activeSeasonal,
+  activeSeasonalDoneCount = 0,
+  occluded = false,
   onPlay,
   onPlayDaily,
-  onOpenDailyRewards,
+  onOpenDailyMail,
+  onOpenPassport,
+  onOpenSeasonal,
   onOpenPostcards,
   onOpenRanks,
   onOpenShowdown,
   onSharePostcard,
+  onOpenHometownHub,
   onTap,
   featuredToday,
 }: {
   progress: Progress;
   harvestDrop?: HomeHarvestDrop | null;
+  homeCounty?: string | null;
+  hometownUnreadCount?: number;
+  mailAlerts: {
+    dailyMailReady: boolean;
+    missionsClaimable: number;
+    weeklyStopsClaimable: number;
+    unreadInbox: number;
+    total: number;
+  };
+  wardrobe?: RaccoonWardrobeLoadout | null;
+  activeSeasonal?: SeasonalCollection | null;
+  activeSeasonalDoneCount?: number;
+  occluded?: boolean;
   onPlay: () => void;
   onPlayDaily: () => void;
-  onOpenDailyRewards: () => void;
+  onOpenDailyMail: (tab?: DailyMailTab) => void;
+  onOpenPassport: (tab?: PassportTab) => void;
+  onOpenSeasonal?: (collectionId: string) => void;
   onOpenPostcards: () => void;
   onOpenRanks: () => void;
   onOpenShowdown: () => void;
   onSharePostcard: () => void;
+  onOpenHometownHub: () => void;
   onTap: () => void;
   /** Today's featured player photo, if one is scheduled. */
   featuredToday: FeaturedPuzzle | null;
 }) {
   const [quipIndex, setQuipIndex] = useState(() => progress.cleared.length % TILLY_QUIPS.length);
-  // Sunny talks when tapped and zips joyfully over to a wildflower; the bubble fades away so the meadow stays calm.
+  // Raccoon talks when tapped, waves cheerfully, and naps peacefully when Home sits idle.
   const [quipVisible, setQuipVisible] = useState(false);
   const [beeZipNonce, setBeeZipNonce] = useState(0);
+  const [idleNap, setIdleNap] = useState(false);
+
+  useEffect(() => {
+    if (occluded) {
+      setIdleNap(false);
+      return undefined;
+    }
+    let timer = window.setTimeout(() => setIdleNap(true), 25_000);
+    const wakeUp = () => {
+      setIdleNap(false);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setIdleNap(true), 25_000);
+    };
+    window.addEventListener('pointerdown', wakeUp, { passive: true });
+    window.addEventListener('keydown', wakeUp);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pointerdown', wakeUp);
+      window.removeEventListener('keydown', wakeUp);
+    };
+  }, [occluded, beeZipNonce]);
   useEffect(() => {
     if (!quipVisible) return undefined;
     const timer = window.setTimeout(() => setQuipVisible(false), 3200);
@@ -1303,6 +877,7 @@ function HomeTab({
   }, [quipVisible, quipIndex]);
   const levelId = currentLevelId(progress);
   const level = levelById(levelId);
+  const displayDifficulty = resolveDisplayDifficulty(level);
   const allDone = progress.cleared.length >= LEVELS.length;
   const collected = postcardsCollected(progress);
   const chapter = chapterOf(levelId);
@@ -1402,7 +977,9 @@ function HomeTab({
   const weeklyDone = isWeeklyDone(progress, weekKey);
   const showdownState = settleShowdown(progress, now).showdown;
   const sponsorBundle = useLiveSponsors();
-  const weeklyPresenter = ENABLE_SPONSORS ? resolvePrizePresenter(sponsorBundle, 'week', now) : null;
+  const weeklyPresenter = ENABLE_SPONSORS
+    ? resolveScreenPresentingSponsor(sponsorBundle, { screen: 'home', nowMs: now }).flight
+    : null;
   const weekReset = periodResetInfo('week', now);
   const weeklyCountdownLabel = (() => {
     const msLeft = Math.max(0, weekReset.remainingMs);
@@ -1429,49 +1006,83 @@ function HomeTab({
   return (
     <div className="home-tab">
       <FarmScene />
-      <button
-        data-reward-target="postcards"
-        className={`collection-banner ${postcardRolling ? 'is-rolling' : ''}`}
-        onClick={onOpenPostcards}
-        aria-label={`Iowa Postcards ${collected} of ${POSTCARD_LEVELS.length}. Open the Iowa map.`}
-      >
-        <span className="banner-icon">
-          <Mail size={16} />
-        </span>
-        <span className="banner-track">
-          <span className="banner-fill" style={{ width: `${(displayedPostcards / POSTCARD_LEVELS.length) * 100}%` }} />
-          <span className="banner-text">
-            Iowa Postcards {displayedPostcards} / {POSTCARD_LEVELS.length}
+      <div className="home-banner-row">
+        <button
+          data-reward-target="postcards"
+          className={`collection-banner ${postcardRolling ? 'is-rolling' : ''}`}
+          onClick={onOpenPostcards}
+          aria-label={`Iowa Postcards ${collected} of ${POSTCARD_LEVELS.length}. Open the Iowa map.`}
+        >
+          <span className="banner-icon">
+            <Mail size={16} />
           </span>
-        </span>
-        {postcardGain !== null && postcardGain > 0 && (
-          <span className="hud-gain-pop hud-gain-postcard" aria-hidden="true">
-            +{postcardGain} Postcard!
+          <span className="banner-track">
+            <span className="banner-fill" style={{ width: `${(displayedPostcards / POSTCARD_LEVELS.length) * 100}%` }} />
+            <span className="banner-text">
+              Iowa Postcards {displayedPostcards} / {POSTCARD_LEVELS.length}
+            </span>
           </span>
-        )}
-      </button>
+          {postcardGain !== null && postcardGain > 0 && (
+            <span className="hud-gain-pop hud-gain-postcard" aria-hidden="true">
+              +{postcardGain} Postcard!
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          className="home-passport-chip"
+          onClick={() => {
+            onTap();
+            onOpenPassport('overview');
+          }}
+          aria-label="Open My Iowa Passport and Raccoon Wardrobe"
+        >
+          <BookOpen size={14} />
+          <span>Passport</span>
+        </button>
+      </div>
 
-      <button
-        type="button"
-        data-reward-target="popcans"
-        className={`home-rank-chip ${popCanRolling ? 'is-rolling' : ''}`}
-        onClick={onOpenRanks}
-        aria-label={`Rank: ${standing.title}, ${progress.popCans} Pop Cans. Open Leaderboard.`}
-      >
-        <span className="home-rank-row">
-          <PopCan size={13} />
-          <span>{standing.title}</span>
-          <span className="home-rank-count">{displayedPopCans.toLocaleString()}</span>
-        </span>
-        <span className="home-rank-bar" aria-hidden="true">
-          <span className="home-rank-fill" style={{ width: `${Math.round(standing.progressFraction * 100)}%` }} />
-        </span>
-        {popCanGain !== null && popCanGain > 0 && (
-          <span className="hud-gain-pop hud-gain-popcans" aria-hidden="true">
-            +{popCanGain}
+      <div className="home-rank-row-wrap">
+        <button
+          type="button"
+          data-reward-target="popcans"
+          className={`home-rank-chip ${popCanRolling ? 'is-rolling' : ''}`}
+          onClick={onOpenRanks}
+          aria-label={`Rank: ${standing.title}, ${progress.popCans} Pop Cans. Open Leaderboard.`}
+        >
+          <span className="home-rank-row">
+            <PopCan size={13} />
+            <span>{standing.title}</span>
+            <span className="home-rank-count">{displayedPopCans.toLocaleString()}</span>
           </span>
+          <span className="home-rank-bar" aria-hidden="true">
+            <span className="home-rank-fill" style={{ width: `${Math.round(standing.progressFraction * 100)}%` }} />
+          </span>
+          {popCanGain !== null && popCanGain > 0 && (
+            <span className="hud-gain-pop hud-gain-popcans" aria-hidden="true">
+              +{popCanGain}
+            </span>
+          )}
+        </button>
+
+        {activeSeasonal && onOpenSeasonal && (
+          <button
+            type="button"
+            className="home-seasonal-pill"
+            style={{ '--sp-accent': SEASONAL_THEMES[activeSeasonal.themeId]?.accent ?? '#1d6fb8' } as CSSProperties}
+            onClick={() => {
+              onTap();
+              onOpenSeasonal(activeSeasonal.id);
+            }}
+            aria-label={`Active Seasonal Event: ${activeSeasonal.title} (${activeSeasonalDoneCount} of ${activeSeasonal.postcards.length} collected)`}
+          >
+            <span aria-hidden="true">{SEASONAL_THEMES[activeSeasonal.themeId]?.badgeEmoji ?? '❄️'}</span>
+            <span>
+              {activeSeasonalDoneCount}/{activeSeasonal.postcards.length}
+            </span>
+          </button>
         )}
-      </button>
+      </div>
 
       {!allDone && (
         <button
@@ -1532,12 +1143,12 @@ function HomeTab({
               <Flame size={11} fill="currentColor" /> {progress.dailyStreak}
             </span>
           )}
+          {featuredToday && (
+            <span className="daily-featured-badge" aria-hidden="true">
+              <Star size={10} fill="currentColor" />
+            </span>
+          )}
         </span>
-        {featuredToday && (
-          <span className="daily-featured-badge" aria-hidden="true">
-            <Star size={10} fill="currentColor" />
-          </span>
-        )}
         <span className="daily-stop-label">
           {sponsoredDaily
             ? 'Sponsored Weekly'
@@ -1556,13 +1167,13 @@ function HomeTab({
         )}
       </button>
 
-      <DailyRewardsButton
-        hasUnclaimed={hasUnclaimedDailyReward(progress, now)}
-        hasFree={hasFreeDailyReward(progress, now)}
+      <DailyMailButton
+        waitingCount={mailAlerts.total}
+        dailyMailReady={mailAlerts.dailyMailReady}
         hasSponsorAbove={Boolean(weeklyPresenter)}
         onClick={() => {
           onTap();
-          onOpenDailyRewards();
+          onOpenDailyMail('mail');
         }}
       />
 
@@ -1594,9 +1205,18 @@ function HomeTab({
         <span className="showdown-home-label">Showdown</span>
       </button>
 
-      <div
-        className={`home-region-sign ${weeklyPresenter ? 'has-sponsor-above' : ''}`}
-        aria-label="Now visiting Iowa"
+      <button
+        type="button"
+        className={`home-region-sign home-region-sign-btn ${weeklyPresenter ? 'has-sponsor-above' : ''}`}
+        onClick={() => {
+          onTap();
+          onOpenDailyMail(
+            mailAlerts.missionsClaimable > 0 && mailAlerts.weeklyStopsClaimable === 0
+              ? 'missions'
+              : 'roadtrip',
+          );
+        }}
+        aria-label={`Open Great Iowa Road Trip & Daily Missions${mailAlerts.missionsClaimable + mailAlerts.weeklyStopsClaimable > 0 ? ` (${mailAlerts.missionsClaimable + mailAlerts.weeklyStopsClaimable} ready to claim)` : ''}`}
       >
         <img
           src={`${import.meta.env.BASE_URL}iowa-plate.webp`}
@@ -1608,13 +1228,19 @@ function HomeTab({
           <span>ROAD</span>
           <span>TRIP</span>
         </span>
-      </div>
+        {mailAlerts.missionsClaimable + mailAlerts.weeklyStopsClaimable > 0 && (
+          <span className="home-roadtrip-pip" aria-hidden="true">
+            {mailAlerts.missionsClaimable + mailAlerts.weeklyStopsClaimable}
+          </span>
+        )}
+      </button>
 
       {ENABLE_SPONSORS && (
         <SponsorLockup
           flight={weeklyPresenter}
           surface="home_prize_card"
           variant="home-card"
+          occluded={occluded}
           teaserNote={
             progress.unlockedLevel < LEADERBOARD_UNLOCK
               ? `Prize Board at Lv.${LEADERBOARD_UNLOCK}`
@@ -1654,9 +1280,38 @@ function HomeTab({
 
       <button
         type="button"
-        className="mascot-button"
+        className={`hometown-home-pin ${weeklyPresenter ? 'has-sponsor-above' : ''} ${homeCounty ? 'is-set' : ''}`}
         onClick={() => {
           onTap();
+          onOpenHometownHub();
+        }}
+        aria-label={
+          homeCounty
+            ? `Open ${homeCounty} Hometown Hub${hometownUnreadCount > 0 ? ` (${hometownUnreadCount} new updates near home)` : ''}`
+            : 'Open My Hometown to choose your Iowa county'
+        }
+      >
+        <span className="hometown-home-emblem" aria-hidden="true">
+          <span className="hometown-home-sign">
+            <HomeIcon size={20} strokeWidth={2.4} />
+          </span>
+          {hometownUnreadCount > 0 && (
+            <span className="hometown-home-pip">
+              {hometownUnreadCount > 9 ? '9+' : hometownUnreadCount}
+            </span>
+          )}
+        </span>
+        <span className="hometown-home-label">
+          {homeCounty ? homeCounty : 'My Hometown'}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        className={`mascot-button${quipVisible ? ' has-quip' : ''}`}
+        onClick={() => {
+          onTap();
+          setIdleNap(false);
           if (quipVisible) setQuipIndex((index) => (index + 1) % TILLY_QUIPS.length);
           setQuipVisible(true);
           setBeeZipNonce((n) => n + 1);
@@ -1668,23 +1323,27 @@ function HomeTab({
             {TILLY_QUIPS[quipIndex]}
           </span>
         )}
-        <MascotTractor hasSupporterPass={progress.hasSupporterPass} zipNonce={beeZipNonce} />
+        <RaccoonCompanion
+          variant="meadow"
+          mood={idleNap ? 'sleepy' : harvestDrop ? 'celebrate' : 'happy'}
+          wardrobe={wardrobe}
+          hasSupporterPass={progress.hasSupporterPass}
+          zipNonce={beeZipNonce}
+        />
       </button>
 
       <div className="play-area">
         <button
           className="play-button"
           onClick={onPlay}
-          aria-label={allDone ? 'Play Again' : `Play Level ${levelId}, ${chapter.county}, ${level.difficulty.tier}`}
+          aria-label={allDone ? 'Play Again' : `Play Level ${levelId}, ${chapter.county}, ${displayDifficulty.label}`}
         >
           {allDone ? 'Play Again' : `Level ${levelId}`}
         </button>
         {!allDone && (
           <span className="play-level-meta">
             {chapter.county}, Iowa
-            <span className={`tier-badge tier-${level.difficulty.tier.toLowerCase().replace(' ', '-')}`}>
-              {level.difficulty.tier}
-            </span>
+            <DifficultyStampBadge tag={displayDifficulty.tag} size="sm" />
           </span>
         )}
       </div>
@@ -1706,26 +1365,30 @@ export function CleanWaterPassCard({
   surface: 'shop' | 'post_interstitial';
   onActivated?: () => void;
 }) {
-  const [offerings, setOfferings] = useState<PassOfferings>({
-    monthly: {
-      plan: 'monthly',
-      productId: 'clean_water_pass_monthly',
-      title: 'Monthly Supporter',
-      priceString: '$3.99',
-      periodLabel: '/ month',
-      available: true,
-    },
-    yearly: {
-      plan: 'yearly',
-      productId: 'clean_water_pass_yearly',
-      title: 'Annual Supporter',
-      priceString: '$29.99',
-      periodLabel: '/ year',
-      savingsBadge: 'Save 37%',
-      available: true,
-    },
-    isLiveStore: false,
-    isDevMock: false,
+  const [offerings, setOfferings] = useState<PassOfferings>(() => {
+    const sim = isBillingSimulated();
+    const live = isLiveNativeStore();
+    return {
+      monthly: {
+        plan: 'monthly',
+        productId: 'clean_water_pass_monthly',
+        title: 'Monthly Supporter',
+        priceString: '$3.99',
+        periodLabel: '/ month',
+        available: live || sim,
+      },
+      yearly: {
+        plan: 'yearly',
+        productId: 'clean_water_pass_yearly',
+        title: 'Annual Supporter',
+        priceString: '$29.99',
+        periodLabel: '/ year',
+        savingsBadge: 'Save 37%',
+        available: live || sim,
+      },
+      isLiveStore: live,
+      isDevMock: sim,
+    };
   });
   const [busyPlan, setBusyPlan] = useState<SupporterPassPlan | 'restore' | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -1742,14 +1405,23 @@ export function CleanWaterPassCard({
   }, [surface]);
 
   const { monthly, yearly } = offerings;
+  const storeActionsEnabled = offerings.isLiveStore || offerings.isDevMock;
 
   const handlePurchase = async (plan: SupporterPassPlan) => {
+    if (!storeActionsEnabled) {
+      setStatusMsg('Purchases are only available on the iOS App Store or Google Play app.');
+      return;
+    }
     setBusyPlan(plan);
     setStatusMsg(null);
     try {
       const res = await purchasePass(plan);
       if (res.status === 'purchased' && res.active) {
-        setStatusMsg('Thank you for supporting Iowa clean water! Forced ads are now off.');
+        setStatusMsg(
+          offerings.isDevMock
+            ? 'Dev Simulation (Local Only): Activated Iowa Clean Water Pass.'
+            : 'Thank you for supporting Iowa clean water! Forced ads are now off.',
+        );
         onActivated?.();
       } else if (res.status !== 'cancelled' && res.message) {
         setStatusMsg(res.message);
@@ -1760,6 +1432,10 @@ export function CleanWaterPassCard({
   };
 
   const handleRestore = async () => {
+    if (!storeActionsEnabled) {
+      setStatusMsg('Purchases are only available on the iOS App Store or Google Play app.');
+      return;
+    }
     setBusyPlan('restore');
     setStatusMsg(null);
     try {
@@ -1782,6 +1458,7 @@ export function CleanWaterPassCard({
       <div className="clean-water-head">
         <span className="clean-water-eyebrow">
           <SupporterWaterDropBadge size={14} /> Supporter Pass
+          {offerings.isDevMock && ' · Dev Simulation (Local Only)'}
         </span>
         {hasSupporterPass && <span className="clean-water-active-pill">Active ✓</span>}
       </div>
@@ -1828,7 +1505,7 @@ export function CleanWaterPassCard({
           <button
             type="button"
             className="clean-water-plan-btn"
-            disabled={busyPlan !== null}
+            disabled={busyPlan !== null || !monthly.available}
             onClick={() => void handlePurchase('monthly')}
           >
             <span className="cw-plan-name">Monthly</span>
@@ -1839,7 +1516,7 @@ export function CleanWaterPassCard({
           <button
             type="button"
             className="clean-water-plan-btn is-yearly"
-            disabled={busyPlan !== null}
+            disabled={busyPlan !== null || !yearly.available}
             onClick={() => void handlePurchase('yearly')}
           >
             <span className="cw-save-pill">{yearly.savingsBadge ?? 'Save 37%'}</span>
@@ -1849,6 +1526,12 @@ export function CleanWaterPassCard({
             </b>
           </button>
         </div>
+      )}
+
+      {!storeActionsEnabled && !hasSupporterPass && (
+        <p className="clean-water-status" role="note">
+          Purchases are only available on the iOS App Store or Google Play app.
+        </p>
       )}
 
       {statusMsg && (
@@ -1872,7 +1555,7 @@ export function CleanWaterPassCard({
         <button
           type="button"
           className="clean-water-restore-btn"
-          disabled={busyPlan !== null}
+          disabled={busyPlan !== null || !storeActionsEnabled}
           onClick={() => void handleRestore()}
         >
           {busyPlan === 'restore' ? 'Checking…' : 'Restore Purchases'}
@@ -2068,7 +1751,7 @@ function IowaMap({
     <svg
       className="iowa-map"
       viewBox={`0 0 ${MAP.width} ${MAP.height}`}
-      role="img"
+      role="group"
       aria-label="99-County Iowa Postcard Representation Map"
     >
       {MAP.counties.map((county) => {
@@ -2077,20 +1760,28 @@ function IowaMap({
         const key = normalizeCommunityCountyKey(county.name);
         const photoCount = counts[key] ?? 0;
         const coverage = countyCoverageTier(photoCount, featuredCounties.has(key));
+        const countyDesc = `${county.name} County: ${
+          photoCount === 0
+            ? 'Needs first neighbor postcard — tap to open'
+            : `${photoCount} neighbor postcard${photoCount === 1 ? '' : 's'} — tap to explore`
+        }`;
         return (
           <path
             key={county.fips}
             d={county.d}
             className={`county county-${state} county-cov-${coverage}`}
+            role="button"
+            tabIndex={0}
+            aria-label={countyDesc}
             onClick={() => onSelectCounty(county.name, chapter)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onSelectCounty(county.name, chapter);
+              }
+            }}
           >
-            <title>
-              {`${county.name} County · ${
-                photoCount === 0
-                  ? 'Needs first neighbor postcard — tap to open'
-                  : `${photoCount} neighbor postcard${photoCount === 1 ? '' : 's'} — tap to explore`
-              }`}
-            </title>
+            <title>{countyDesc}</title>
           </path>
         );
       })}
@@ -2105,7 +1796,16 @@ function IowaMap({
               key={`pin-${county.fips}`}
               className={`map-pin pin-${state}`}
               transform={`translate(${county.cx} ${county.cy})`}
+              role="button"
+              tabIndex={0}
+              aria-label={`Chapter ${chapter.index + 1}, ${county.name} County (${photoCount} postcards)`}
               onClick={() => onSelectCounty(county.name, chapter)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelectCounty(county.name, chapter);
+                }
+              }}
               style={{ cursor: 'pointer' }}
             >
               {state === 'current' && <circle className="pin-pulse" r="14" />}
@@ -2127,7 +1827,16 @@ function IowaMap({
               key={`cov-${county.fips}`}
               className={`map-photo-badge cov-${cov}`}
               transform={`translate(${county.cx} ${county.cy})`}
+              role="button"
+              tabIndex={0}
+              aria-label={`${county.name} County: ${photoCount} neighbor postcard${photoCount === 1 ? '' : 's'}`}
               onClick={() => onSelectCounty(county.name, undefined)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelectCounty(county.name, undefined);
+                }
+              }}
               style={{ cursor: 'pointer' }}
             >
               <circle r="7.5" />
@@ -2215,14 +1924,18 @@ function NeighborsAlbum({
     if (sharingArchiveDay) return;
     onTap();
     setSharingArchiveDay(puzzle.day);
+    const countyLabel = sanitizePostcardCounty(puzzle.county, 'Iowa');
+    const creditInfo = formatCommunityPostcardCredit(puzzle.credit);
+    const titleLabel = sanitizePostcardTitle(puzzle.title, puzzle.town, countyLabel);
+    const storyText = sanitizePostcardText(puzzle.story, countyLabel);
     try {
       const res = await sharePostcardImageOrText({
         photoUrl: puzzle.photo,
-        title: puzzle.title,
+        title: titleLabel,
         town: puzzle.town,
-        county: formatCommunityCountyLabel(puzzle.county),
-        story: puzzle.story,
-        credit: puzzle.credit,
+        county: countyLabel,
+        story: storyText,
+        credit: creditInfo.label,
         capturedSeason: puzzle.capturedSeason,
         inviteCode,
         surface: 'postcard',
@@ -2380,7 +2093,7 @@ function NeighborsAlbum({
                   });
                   onInspectPhoto(visiblePhotos, idx);
                 }}
-                aria-label={`${photo.title}, ${photo.county}. Sent by ${photo.credit}. Tap to flip postcard.`}
+                aria-label={`${photo.title}, ${sanitizePostcardCounty(photo.county, 'Iowa')}. ${formatCommunityPostcardCredit(photo.credit).fullText}. Tap to flip postcard.`}
               >
                 <span className="neighbor-photo" style={{ backgroundImage: `url(${photo.photo})` }}>
                   {thanks > 0 && <span className="neighbor-card-hearts">♥ {thanks}</span>}
@@ -2392,7 +2105,7 @@ function NeighborsAlbum({
                 </span>
                 <span className="neighbor-title">{photo.title}</span>
                 <span className="neighbor-meta">
-                  {photo.credit} · {photo.county.replace(/ County$/i, '')}
+                  {formatCommunityPostcardCredit(photo.credit).label} · {sanitizePostcardCounty(photo.county, 'Iowa').replace(/ County$/i, '')}
                 </span>
               </button>
             );
@@ -2416,8 +2129,15 @@ function NeighborsAlbum({
                 puzzle.thanksCount ?? 0,
               );
               const played = progress.neighborPostcards.includes(puzzle.day);
+              const countyLabel = sanitizePostcardCounty(puzzle.county, 'Iowa');
+              const creditInfo = formatCommunityPostcardCredit(puzzle.credit);
+              const titleLabel = sanitizePostcardTitle(puzzle.title, puzzle.town, countyLabel);
+              const storyText = sanitizePostcardText(puzzle.story, countyLabel);
               return (
-                <article key={puzzle.day} className="past-weekly-card">
+                <article
+                  key={puzzle.submissionId ?? puzzle.day}
+                  className="past-weekly-card"
+                >
                   <button
                     type="button"
                     className="past-weekly-thumb"
@@ -2427,11 +2147,11 @@ function NeighborsAlbum({
                       const asCommunity: CommunityPhoto = {
                         id: puzzle.submissionId ? `featured-sub-${puzzle.submissionId}` : `featured-${puzzle.day}`,
                         submissionId: puzzle.submissionId,
-                        title: puzzle.title,
+                        title: titleLabel,
                         town: puzzle.town,
-                        county: formatCommunityCountyLabel(puzzle.county),
-                        story: puzzle.story,
-                        credit: puzzle.credit,
+                        county: countyLabel,
+                        story: storyText,
+                        credit: creditInfo.label,
                         photo: puzzle.photo,
                         width: 1080,
                         height: 810,
@@ -2445,17 +2165,17 @@ function NeighborsAlbum({
                       };
                       onInspectPhoto([asCommunity], 0);
                     }}
-                    aria-label={`Inspect ${puzzle.title} postcard`}
+                    aria-label={`Inspect ${titleLabel} postcard`}
                   />
                   <div className="past-weekly-body">
                     <span className="past-weekly-date">
                       {formatWeekRange(puzzle.day)} {played ? '· ✓ Played' : ''}
                     </span>
-                    <b>{puzzle.title}</b>
+                    <b>{titleLabel}</b>
                     <small>
-                      {puzzle.credit} · {formatCommunityCountyLabel(puzzle.county)}
+                      {creditInfo.label} · {countyLabel}
                     </small>
-                    {puzzle.story && <p className="past-weekly-story">“{puzzle.story}”</p>}
+                    {storyText && <p className="past-weekly-story">“{storyText}”</p>}
                     <div className="past-weekly-actions">
                       <span className="past-weekly-thanks">
                         <Heart size={12} fill={thanks > 0 ? 'currentColor' : 'none'} /> {thanks}
@@ -2505,6 +2225,8 @@ function PostcardsTab({
   onInspectCommunityPhotos,
   onOpenCountyGallery,
   onOpenMyPostcards,
+  onOpenHometownHub,
+  onOpenPassport,
   onReplayPastWeekly,
 }: {
   progress: Progress;
@@ -2520,6 +2242,8 @@ function PostcardsTab({
   onInspectCommunityPhotos: (list: CommunityPhoto[], index: number) => void;
   onOpenCountyGallery: (county: string, chapter?: Chapter) => void;
   onOpenMyPostcards: () => void;
+  onOpenHometownHub: () => void;
+  onOpenPassport: (tab?: PassportTab) => void;
   onReplayPastWeekly: (puzzle: FeaturedPuzzle) => void;
 }) {
   const countiesDone = CHAPTERS.filter((chapter) => chapterComplete(progress, chapter)).length;
@@ -2527,6 +2251,7 @@ function PostcardsTab({
   const nextActiveId = currentLevelId(progress);
   const votedState = MIDWEST_STATES.find((item) => item.code === progress.votedNextState) ?? null;
   const representedCount = useMemo(() => representedCountyCount(communityPhotos), [communityPhotos]);
+  const mapHomeCounty = effectiveHomeCounty(progress);
 
   return (
     <div className="postcards-tab">
@@ -2543,11 +2268,33 @@ function PostcardsTab({
             {votedState ? `Next vote: ${votedState.code}` : 'Midwest Rack ▾'}
           </span>
         </button>
+        <button
+          type="button"
+          className="edition-pill-btn is-hometown-pill"
+          onClick={() => {
+            onTap();
+            onOpenHometownHub();
+          }}
+        >
+          <HomeIcon size={13} />
+          <span>{mapHomeCounty ? mapHomeCounty : 'My Hometown'}</span>
+        </button>
+        <button
+          type="button"
+          className="edition-pill-btn is-passport-pill"
+          onClick={() => {
+            onTap();
+            onOpenPassport('stamps');
+          }}
+        >
+          <BookOpen size={13} />
+          <span>Iowa Passport</span>
+        </button>
       </div>
       <h2 className="tab-title">Iowa Road Trip</h2>
       <p className="tab-sub">
         Chapter One: {countiesDone} of {CHAPTERS.length} Iowa Counties · {postcardsCollected(progress)}/{POSTCARD_LEVELS.length} postcards ·{' '}
-        {totalStars(progress)}/{LEVELS.length * 3} ★
+        <span className="nowrap">{totalStars(progress)}/{LEVELS.length * 3}{'\u00A0'}★</span>
       </p>
       <div className="map-card">
         <div className="map-representation-head">
@@ -2592,11 +2339,15 @@ function PostcardsTab({
         </span>
         <span className="send-photo-text">
           <b>+ Share a Hometown Postcard</b>
-          <small>Help fill all 99 Iowa counties · +100 Coins + 1 Sweet Corn when approved!</small>
+          <small>
+            {photoReward > 0
+              ? `+${photoReward} Coins today on submit · +100 Coins + 1 Sweet Corn when approved!`
+              : 'Help fill all 99 Iowa counties · +100 Coins + 1 Sweet Corn when approved!'}
+          </small>
         </span>
         {photoReward > 0 && (
-          <span className="send-photo-reward">
-            <span className="coin-dot" /> +{photoReward}
+          <span className="send-photo-reward" title={`+${photoReward} Coins today on submit`}>
+            <span className="coin-dot" /> +{photoReward} today
           </span>
         )}
       </button>
@@ -2724,7 +2475,8 @@ export function PostcardViewer({
   const [shareOpen, setShareOpen] = useState(false);
   const src = photoUrl(level);
   const slug = level.photo?.replace(/^postcards\//, '').replace(/\.[a-z]+$/i, '') ?? '';
-  const credit = level.photoCredit ?? CREDITS[slug]?.credit;
+  const safeCounty = sanitizePostcardCounty(level.county, 'Iowa');
+  const credit = formatOfficialPostcardCredit(level.photoCredit ?? CREDITS[slug]?.credit);
 
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="viewer-title" onClick={onClose}>
@@ -2737,11 +2489,11 @@ export function PostcardViewer({
         </div>
         <div className="postcard-body">
           <span className="postcard-stamp">
-            <Sparkles size={13} /> {level.county}
+            <Sparkles size={13} /> {safeCounty}
           </span>
           <h2 id="viewer-title">{level.name}</h2>
           <p className="postcard-place">
-            {level.location} · {level.county}
+            {level.location} · {safeCounty}
           </p>
           <p className="postcard-history">{level.history}</p>
           <button
@@ -2759,7 +2511,7 @@ export function PostcardViewer({
             photoUrl: src,
             title: level.name,
             town: level.location,
-            county: level.county,
+            county: safeCounty,
             credit,
             inviteCode,
             surface: 'postcard',
@@ -2947,102 +2699,6 @@ function PrizeWinLaunchPopup({
           </button>
           <button type="button" className="link-button" onClick={onRemindLater}>
             Remind Me Later
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function PhotoRewardPopup({
-  notice,
-  inviteCode,
-  onClose,
-}: {
-  notice: PhotoXpNotice;
-  inviteCode?: string | null;
-  onClose: () => void;
-}) {
-  const [sharedFeedback, setSharedFeedback] = useState(false);
-  const isFeatured = notice.kind === 'featured';
-  const shortCounty = notice.county.replace(/\s+County$/i, '').trim() || 'Iowa';
-
-  const handleShare = async () => {
-    const text = isFeatured
-      ? buildNeighborFeaturedShareText({ title: notice.title, county: notice.county, inviteCode })
-      : buildNeighborApprovedShareText({ title: notice.title, county: notice.county, inviteCode });
-    const outcome = await shareContent({
-      title: isFeatured ? "I'm This Week's Featured Neighbor!" : `My ${shortCounty} postcard is live!`,
-      text,
-      url: shareLinkWithInvite(inviteCode),
-      dialogTitle: isFeatured ? 'Share Featured Neighbor Spotlight' : 'Share Live Postcard',
-      surface: isFeatured ? 'photo_featured' : 'photo_approved',
-    });
-    if (outcome === 'copied' || outcome === 'shared') {
-      setSharedFeedback(true);
-      window.setTimeout(() => setSharedFeedback(false), 2400);
-    }
-  };
-
-  return (
-    <div
-      className="overlay photo-reward-overlay"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="photo-reward-title"
-      onClick={onClose}
-    >
-      <div
-        className={`photo-reward-card ${isFeatured ? 'is-blue-ribbon' : 'is-approved'}`}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <button type="button" className="sheet-close" onClick={onClose} aria-label="Close reward popup">
-          <X size={18} />
-        </button>
-
-        <div className="photo-reward-ribbon" aria-hidden="true">
-          {isFeatured ? <Award size={26} /> : <Sparkles size={24} />}
-        </div>
-
-        <span className="photo-reward-eyebrow">
-          {isFeatured ? 'Blue Ribbon Spotlight' : 'Iowa Neighbors Album'}
-        </span>
-
-        <h2 id="photo-reward-title" className="photo-reward-title">
-          {isFeatured ? "You're This Week's Featured Neighbor!" : `Your ${shortCounty} postcard is live!`}
-        </h2>
-
-        {notice.photo && (
-          <div className="photo-reward-thumb-wrap">
-            <img src={notice.photo} alt={notice.title} className="photo-reward-thumb" />
-          </div>
-        )}
-
-        <p className="photo-reward-desc">
-          {isFeatured
-            ? `"${notice.title}" was picked as this week's Weekly Neighbor Puzzle for players across Iowa!`
-            : `"${notice.title}" has been approved and added to the Iowa Neighbors Album!`}
-        </p>
-
-        <div className="photo-reward-pills" aria-label="Rewards credited">
-          {notice.coins > 0 && (
-            <span className="photo-reward-pill">
-              <span className="coin-dot" /> +{notice.coins} Coins
-            </span>
-          )}
-          {notice.diesel > 0 && (
-            <span className="photo-reward-pill is-corn">
-              <DieselCan count={`+${notice.diesel}`} size={18} /> +{notice.diesel} Sweet Corn
-            </span>
-          )}
-        </div>
-
-        <div className="photo-reward-actions">
-          <button type="button" className="chunky chunky-blue" onClick={() => void handleShare()}>
-            <Share2 size={17} /> {sharedFeedback ? 'Shared!' : 'Share the News'}
-          </button>
-          <button type="button" className="chunky chunky-green" onClick={onClose}>
-            <Check size={17} /> Awesome!
           </button>
         </div>
       </div>
@@ -3270,24 +2926,39 @@ function SettingsModal({
           </button>
         </div>
 
+        <div className="settings-body">
         {panel === 'main' && (
           <>
-            <div className="toggle-tray">
+            <div className="toggle-tray" role="group" aria-label="Audio, visual effects, and haptics settings">
               <button
+                type="button"
                 className={`toggle-tile ${settings.sound ? '' : 'off'}`}
                 onClick={() => onChange({ ...settings, sound: !settings.sound })}
                 aria-pressed={settings.sound}
+                aria-label="Sound"
               >
-                {settings.sound ? <Volume2 size={30} /> : <VolumeX size={30} />}
+                {settings.sound ? <Volume2 size={28} /> : <VolumeX size={28} />}
                 <span>Sound</span>
               </button>
               <button
+                type="button"
+                className={`toggle-tile ${settings.particles ? '' : 'off'}`}
+                onClick={() => onChange({ ...settings, particles: !settings.particles })}
+                aria-pressed={settings.particles}
+                aria-label="Particles & Visual Effects"
+              >
+                <Sparkles size={28} />
+                <span>Particles &amp; Visual Effects</span>
+              </button>
+              <button
+                type="button"
                 className={`toggle-tile ${settings.vibration ? '' : 'off'}`}
                 onClick={() => onChange({ ...settings, vibration: !settings.vibration })}
                 aria-pressed={settings.vibration}
+                aria-label="Vibration / Haptics"
               >
-                <Vibrate size={30} />
-                <span>Vibration</span>
+                <Vibrate size={28} />
+                <span>Vibration / Haptics</span>
               </button>
             </div>
             <div className="sheet-actions">
@@ -3355,23 +3026,23 @@ function SettingsModal({
               {ENABLE_SUPPORTER_PASS && (
                 <button
                   className="chunky chunky-blue"
-                  disabled={restoring}
+                  disabled={restoring || (!isLiveNativeStore() && !isBillingSimulated())}
                   onClick={() => void handleRestore()}
                 >
                   <SupporterWaterDropBadge size={15} /> {restoring ? 'Restoring…' : 'Restore Purchases'}
                 </button>
               )}
-              {import.meta.env.DEV && (
+              {isBillingSimulated() && (
                 <button
                   className="chunky chunky-blue"
                   onClick={() => {
                     const next = !hasSupporterPass;
                     setDevMockSupporterPass(next);
                     onSupporterPassChange?.(next);
-                    setRestoreNote(`Dev Mock: Clean Water Pass ${next ? 'ACTIVE' : 'OFF'}`);
+                    setRestoreNote(`Dev Simulation (Local Only): Clean Water Pass ${next ? 'ACTIVE' : 'OFF'}`);
                   }}
                 >
-                  <SupporterWaterDropBadge size={15} /> Dev: Clean Water Pass ({hasSupporterPass ? 'ON' : 'OFF'})
+                  <SupporterWaterDropBadge size={15} /> Dev Simulation (Local Only): Clean Water Pass ({hasSupporterPass ? 'ON' : 'OFF'})
                 </button>
               )}
               <button className="chunky chunky-orange" onClick={() => onPanelChange('reset')}>
@@ -3514,6 +3185,7 @@ function SettingsModal({
             </div>
           </div>
         )}
+        </div>
       </div>
     </div>
   );
@@ -3555,17 +3227,30 @@ export function HomeScreen({
   onRedeemInviteCode,
   onSupporterPassChange,
   onWelcomeDismiss,
-  dailyClaiming,
-  lastDailyBooster,
-  onClaimDailyReward,
   onDailyRewardsShown,
+  meta,
+  metaClaiming,
+  passportState,
+  wardrobe,
+  seasonalCollections,
+  seasonalProgress,
+  onPlaySeasonalPostcard,
+  openSeasonalSignal,
+  onEquipWardrobeItem,
+  onEquipChampionOutfit,
+  onClaimDailyMail,
+  onClaimDailyMission,
+  onClaimDailyMissionBonus,
+  onClaimWeeklyStop,
+  onMarkInboxRead,
+  onSharePhotoNotice,
   openRanksSignal,
+  openOffersCountySignal,
   onStartShowdown,
   showdownMatching,
   onWatchAdShowdownTicket,
   onBuyCoinShowdownTicket,
   photoNotices,
-  onDismissPhotoNotice,
   claimablePrizeAward,
   onPrizeAwardClaimed,
   onDismissPrizeAward,
@@ -3614,13 +3299,34 @@ export function HomeScreen({
   /** Updates local & synced Clean Water Pass supporter entitlement state. */
   onSupporterPassChange?: (active: boolean) => void;
   onWelcomeDismiss: () => void;
-  /** Daily Rewards ladder claim state & callbacks. */
+  /** Daily Rewards ladder claim state & callbacks (kept optional for backwards compatibility). */
   dailyClaiming?: boolean;
   lastDailyBooster?: BoosterId | null;
   onClaimDailyReward?: () => void;
   onDailyRewardsShown?: () => void;
+  /** Project 9: Daily Mail, Complementary Daily Missions & Great Iowa Road Trip state & actions. */
+  meta?: MetaProgressionState;
+  metaClaiming?: boolean;
+  /** Project 10: My Iowa Passport & 100% cosmetic Raccoon Wardrobe state & actions. */
+  passportState?: PassportPersistenceState;
+  wardrobe?: RaccoonWardrobeLoadout | null;
+  /** Project 11: Seasonal Postcard Collections & Archive. */
+  seasonalCollections?: SeasonalCollection[];
+  seasonalProgress?: SeasonalProgressState;
+  onPlaySeasonalPostcard?: (collection: SeasonalCollection, postcard: SeasonalPostcardItem) => void;
+  openSeasonalSignal?: { collectionId: string; nonce: number } | null;
+  onEquipWardrobeItem?: (itemId: string) => void;
+  onEquipChampionOutfit?: () => void;
+  onClaimDailyMail?: () => void;
+  onClaimDailyMission?: (missionId: string) => void;
+  onClaimDailyMissionBonus?: () => void;
+  onClaimWeeklyStop?: (stopId: WeeklyRoadTripStopSpec['id']) => void;
+  onMarkInboxRead?: (ids: string[]) => void;
+  onSharePhotoNotice?: (notice: PhotoXpNotice) => void;
   /** Optional signal from GameApp to jump directly to Ranks -> Showdown (1v1) or Leaderboard. */
   openRanksSignal?: { subTab: RanksSubTab; nonce: number } | null;
+  /** Optional signal from County Finale to open local county Neighbor Perks directly. */
+  openOffersCountySignal?: { county: string; nonce: number } | null;
   onStartShowdown: () => void;
   showdownMatching?: boolean;
   onWatchAdShowdownTicket: () => void;
@@ -3653,12 +3359,19 @@ export function HomeScreen({
   const [welcomeOpen, setWelcomeOpen] = useState(() => !progress.seenFeatures.includes(WELCOME_INTRO_FEATURE));
   const [homeClaimingAward, setHomeClaimingAward] = useState<PrizeAward | null>(null);
   const [homeClaimRulesOpen, setHomeClaimRulesOpen] = useState(false);
-  const [dailyRewardsOpen, setDailyRewardsOpen] = useState(false);
+  const [dailyMailTab, setDailyMailTab] = useState<DailyMailTab | null>(null);
+  const [passportTab, setPassportTab] = useState<PassportTab | null>(null);
+  const [openSeasonalId, setOpenSeasonalId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsPanel, setSettingsPanel] = useState<SettingsSubpanel>('main');
   const [editionsOpen, setEditionsOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
-  const [offersOpen, setOffersOpen] = useState(false);
+  const [offersModal, setOffersModal] = useState<{
+    initialFilter?: PerkDiscoveryFilter;
+    initialCounty?: string | null;
+  } | null>(null);
+  const [hometownOpen, setHometownOpen] = useState(false);
+  const [hometownSeenTick, setHometownSeenTick] = useState(0);
   const [viewing, setViewing] = useState<Level | null>(null);
   const [neighborModal, setNeighborModal] = useState<{ list: CommunityPhoto[]; index: number } | null>(null);
   const [myPostcardsOpen, setMyPostcardsOpen] = useState(false);
@@ -3700,6 +3413,20 @@ export function HomeScreen({
       setCountyGallery({ county: openCountyGallerySignal.county, chapter: matchedChapter });
     }
   }, [openCountyGallerySignal]);
+  const lastOffersCountySigRef = useRef(openOffersCountySignal?.nonce ?? 0);
+  useEffect(() => {
+    if (openOffersCountySignal && openOffersCountySignal.nonce !== lastOffersCountySigRef.current) {
+      lastOffersCountySigRef.current = openOffersCountySignal.nonce;
+      setOffersModal({ initialFilter: 'exploring', initialCounty: openOffersCountySignal.county });
+    }
+  }, [openOffersCountySignal]);
+  const lastSeasonalSigRef = useRef(openSeasonalSignal?.nonce ?? 0);
+  useEffect(() => {
+    if (openSeasonalSignal && openSeasonalSignal.nonce !== lastSeasonalSigRef.current) {
+      lastSeasonalSigRef.current = openSeasonalSignal.nonce;
+      setOpenSeasonalId(openSeasonalSignal.collectionId);
+    }
+  }, [openSeasonalSignal]);
 
   const refreshMySubmissions = () => {
     void submissionService()
@@ -3721,6 +3448,13 @@ export function HomeScreen({
   useEffect(() => {
     refreshMySubmissions();
   }, [photoNotices?.length]);
+  const tabBodyRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (tabBodyRef.current) {
+      tabBodyRef.current.scrollTop = 0;
+    }
+  }, [tab]);
+
   const go = (next: Tab) => {
     onTap();
     setTab(next);
@@ -3773,15 +3507,91 @@ export function HomeScreen({
     };
   }, [harvestDrop?.id]);
 
-  // Auto-open Daily Rewards once per Central Time day for returning players who already saw the Welcome Intro.
+  const userHomeCounty = effectiveHomeCounty(progress);
+  const hometownUnreadCount = useMemo(() => {
+    if (!userHomeCounty) return 0;
+    const lastSeen = getHometownLastSeen(userHomeCounty);
+    const items = buildWhatsNewNearHome({
+      homeCounty: userHomeCounty,
+      communityPhotos,
+      featured,
+      bundle: {
+        offers: sponsorBundle.offers,
+        sponsorships: ENABLE_SPONSORS ? sponsorBundle.sponsorships : [],
+        roster: ENABLE_SPONSORS ? sponsorBundle.roster : [],
+      },
+      lastSeenIso: lastSeen,
+    });
+    return items.filter((item) => item.isNewSinceLastSeen).length;
+  }, [userHomeCounty, communityPhotos, featured, sponsorBundle, hometownSeenTick]);
+
+  const activeMeta = useMemo(
+    () => meta ?? loadMetaProgression(Date.now(), progress.unlockedLevel),
+    [meta, progress.unlockedLevel],
+  );
+  const completedCountiesCount = useMemo(
+    () => CHAPTERS.filter((ch) => chapterComplete(progress, ch)).length,
+    [progress],
+  );
+  const activeSeasonalList = useMemo(
+    () => listActiveSeasonalCollections(seasonalCollections ?? []),
+    [seasonalCollections],
+  );
+  const liveSeasonalPrimary = activeSeasonalList[0] ?? null;
+  const activeSeasonalProgress = seasonalProgress ?? defaultSeasonalProgress();
+  const liveSeasonalDoneCount = useMemo(() => {
+    if (!liveSeasonalPrimary) return 0;
+    const rec = getSeasonalCollectionRecord(activeSeasonalProgress, liveSeasonalPrimary.id);
+    return liveSeasonalPrimary.postcards.filter((p) => rec.clearedPostcardIds.includes(p.id)).length;
+  }, [liveSeasonalPrimary, activeSeasonalProgress]);
+
+  const mailInbox = useMemo(
+    () =>
+      buildDailyMailInbox({
+        meta: activeMeta,
+        photoNotices: photoNotices ?? [],
+        weeklySpotlightTitle: featuredToday?.title ?? null,
+        weeklySpotlightCounty: featuredToday?.county ?? null,
+        activeSeasonal: liveSeasonalPrimary
+          ? {
+              id: liveSeasonalPrimary.id,
+              title: liveSeasonalPrimary.title,
+              endsOn: liveSeasonalPrimary.endsOn,
+              clearedCount: liveSeasonalDoneCount,
+              totalCount: liveSeasonalPrimary.postcards.length,
+            }
+          : null,
+        weekKey: currentWeekKey(),
+        homeCounty: userHomeCounty,
+        hometownUnreadCount,
+        completedCountiesCount,
+      }),
+    [
+      activeMeta,
+      photoNotices,
+      featuredToday?.title,
+      featuredToday?.county,
+      liveSeasonalPrimary,
+      liveSeasonalDoneCount,
+      userHomeCounty,
+      hometownUnreadCount,
+      completedCountiesCount,
+    ],
+  );
+  const mailAlerts = useMemo(
+    () => countWaitingMailAlerts(activeMeta, mailInbox),
+    [activeMeta, mailInbox],
+  );
+
+  // Auto-open Daily Mail once per Central Time day for returning players who already saw the Welcome Intro.
   useEffect(() => {
     if (tab !== 'home' || welcomeOpen || harvestDrop || viewing !== null || !hadSeenWelcomeOnMount.current) return;
     const today = todayDateKey();
     if (progress.dailyRewardsAutoShownDay === today) return;
-    if (!hasUnclaimedDailyReward(progress)) return;
-    setDailyRewardsOpen(true);
+    if (!canClaimDailyMailToday(activeMeta)) return;
+    setDailyMailTab('mail');
     onDailyRewardsShown?.();
-  }, [tab, welcomeOpen, harvestDrop, viewing, progress, onDailyRewardsShown]);
+  }, [tab, welcomeOpen, harvestDrop, viewing, progress.dailyRewardsAutoShownDay, activeMeta, onDailyRewardsShown]);
 
   useEffect(() => {
     if (!backActionRef) return undefined;
@@ -3791,8 +3601,16 @@ export function HomeScreen({
         onWelcomeDismiss();
         return true;
       }
-      if (dailyRewardsOpen) {
-        setDailyRewardsOpen(false);
+      if (dailyMailTab !== null) {
+        setDailyMailTab(null);
+        return true;
+      }
+      if (passportTab !== null) {
+        setPassportTab(null);
+        return true;
+      }
+      if (openSeasonalId !== null) {
+        setOpenSeasonalId(null);
         return true;
       }
       if (submitModal !== null) {
@@ -3827,8 +3645,13 @@ export function HomeScreen({
         setRulesOpen(false);
         return true;
       }
-      if (offersOpen) {
-        setOffersOpen(false);
+      if (offersModal !== null) {
+        setOffersModal(null);
+        return true;
+      }
+      if (hometownOpen) {
+        setHometownOpen(false);
+        setHometownSeenTick((t) => t + 1);
         return true;
       }
       if (settingsOpen) {
@@ -3848,7 +3671,35 @@ export function HomeScreen({
     return () => {
       backActionRef.current = null;
     };
-  }, [backActionRef, welcomeOpen, onWelcomeDismiss, dailyRewardsOpen, submitModal, authorDrawer, countyGallery, myPostcardsOpen, neighborModal, viewing, editionsOpen, rulesOpen, offersOpen, settingsOpen, settingsPanel, tab]);
+  }, [backActionRef, welcomeOpen, onWelcomeDismiss, dailyMailTab, passportTab, openSeasonalId, submitModal, authorDrawer, countyGallery, myPostcardsOpen, neighborModal, viewing, editionsOpen, rulesOpen, offersModal, hometownOpen, settingsOpen, settingsPanel, tab]);
+
+  const openPassport = (source: 'home' | 'map' | 'profile', nextTab: PassportTab = 'overview') => {
+    trackPassportOpened({
+      source,
+      tab: nextTab,
+      counties_completed: completedCountiesCount,
+    });
+    setPassportTab(nextTab);
+  };
+
+  const openSeasonalAlbum = (
+    collectionId: string,
+    source: 'home' | 'daily_mail' | 'passport',
+  ) => {
+    const col = (seasonalCollections ?? []).find((c) => c.id === collectionId);
+    if (col) {
+      trackSeasonalCollectionOpened({
+        collection_id: col.id,
+        status: resolveEffectiveSeasonalStatus(col),
+        source,
+      });
+    }
+    setOpenSeasonalId(collectionId);
+  };
+  const selectedSeasonalCollection = useMemo(
+    () => (openSeasonalId ? (seasonalCollections ?? []).find((c) => c.id === openSeasonalId) ?? null : null),
+    [openSeasonalId, seasonalCollections],
+  );
 
   const handleInspectCommunityPhotos = (list: CommunityPhoto[], index: number) => {
     if (list.length === 0) return;
@@ -3857,7 +3708,6 @@ export function HomeScreen({
     if (target) onViewCommunityPhoto(target.id);
   };
   const replayArchiveHandler = onReplayPastWeekly ?? onPlayNeighbor;
-  const userHomeCounty = effectiveHomeCounty(progress);
 
   return (
     <div className={`home-screen tab-${tab}`}>
@@ -3898,21 +3748,50 @@ export function HomeScreen({
         </header>
       )}
 
-      <div className="tab-body">
+      <div className="tab-body" ref={tabBodyRef}>
         {tab === 'home' && (
           <HomeTab
             progress={progress}
             harvestDrop={harvestDrop}
+            homeCounty={userHomeCounty}
+            hometownUnreadCount={hometownUnreadCount}
+            mailAlerts={mailAlerts}
+            wardrobe={wardrobe}
+            activeSeasonal={liveSeasonalPrimary}
+            activeSeasonalDoneCount={liveSeasonalDoneCount}
+            occluded={
+              welcomeOpen ||
+              dailyMailTab !== null ||
+              passportTab !== null ||
+              openSeasonalId !== null ||
+              settingsOpen ||
+              editionsOpen ||
+              rulesOpen ||
+              offersModal !== null ||
+              hometownOpen ||
+              viewing !== null ||
+              neighborModal !== null ||
+              myPostcardsOpen ||
+              countyGallery !== null ||
+              authorDrawer !== null ||
+              submitModal !== null ||
+              homeClaimingAward !== null ||
+              homeClaimRulesOpen ||
+              Boolean(claimablePrizeAward)
+            }
             onPlay={onPlay}
             onPlayDaily={onPlayDaily}
-            onOpenDailyRewards={() => {
-              setDailyRewardsOpen(true);
+            onOpenDailyMail={(nextTab = 'mail') => {
+              setDailyMailTab(nextTab);
               onDailyRewardsShown?.();
             }}
+            onOpenPassport={(nextTab = 'overview') => openPassport('home', nextTab)}
+            onOpenSeasonal={(collectionId) => openSeasonalAlbum(collectionId, 'home')}
             onOpenPostcards={() => go('postcards')}
             onOpenRanks={() => go('ranks')}
             onOpenShowdown={() => go('showdown')}
             onSharePostcard={() => setSubmitModal({})}
+            onOpenHometownHub={() => setHometownOpen(true)}
             onTap={onTap}
             featuredToday={featuredToday}
           />
@@ -3932,8 +3811,13 @@ export function HomeScreen({
               onTap();
               setMyPostcardsOpen(true);
             }}
+            onOpenPassport={(nextTab = 'overview') => openPassport('profile', nextTab)}
             onProfileSaved={onProfileSaved}
             onRedeemInviteCode={onRedeemInviteCode}
+            onStartShowdown={onStartShowdown}
+            showdownMatching={showdownMatching}
+            onWatchAdShowdownTicket={onWatchAdShowdownTicket}
+            onBuyCoinShowdownTicket={onBuyCoinShowdownTicket}
             onTap={onTap}
           />
         )}
@@ -3969,6 +3853,8 @@ export function HomeScreen({
             onInspectCommunityPhotos={handleInspectCommunityPhotos}
             onOpenCountyGallery={(county, chapter) => setCountyGallery({ county, chapter })}
             onOpenMyPostcards={() => setMyPostcardsOpen(true)}
+            onOpenHometownHub={() => setHometownOpen(true)}
+            onOpenPassport={(nextTab = 'stamps') => openPassport('map', nextTab)}
             onReplayPastWeekly={replayArchiveHandler}
           />
         )}
@@ -3985,6 +3871,7 @@ export function HomeScreen({
             data-reward-target={item.tab === 'shop' ? 'shop' : undefined}
             className={`nav-item ${tab === item.tab ? 'active' : ''}`}
             onClick={() => go(item.tab)}
+            aria-label={item.label}
             aria-current={tab === item.tab ? 'page' : undefined}
           >
             <span className={`nav-icon nav-${item.tab}`}>{item.icon}</span>
@@ -4015,7 +3902,7 @@ export function HomeScreen({
           }}
           onOpenRules={() => setRulesOpen(true)}
           onOpenEditions={() => setEditionsOpen(true)}
-          onOpenOffers={() => setOffersOpen(true)}
+          onOpenOffers={() => setOffersModal({})}
           onOpenWelcome={() => setWelcomeOpen(true)}
           onTap={onTap}
         />
@@ -4028,13 +3915,78 @@ export function HomeScreen({
           }}
         />
       )}
-      {dailyRewardsOpen && (
-        <DailyRewardsModal
+      {dailyMailTab !== null && (
+        <DailyMailModal
+          meta={activeMeta}
+          inbox={mailInbox}
+          initialTab={dailyMailTab}
+          claiming={Boolean(metaClaiming)}
+          wardrobe={wardrobe}
+          hasSupporterPass={progress.hasSupporterPass}
+          onClaimDailyMail={() => onClaimDailyMail?.()}
+          onClaimMission={(missionId) => onClaimDailyMission?.(missionId)}
+          onClaimMissionBonus={() => onClaimDailyMissionBonus?.()}
+          onClaimWeeklyStop={(stopId) => onClaimWeeklyStop?.(stopId)}
+          onMarkInboxRead={(ids) => onMarkInboxRead?.(ids)}
+          onOpenWeeklyPuzzle={() => {
+            setDailyMailTab(null);
+            onPlayDaily();
+          }}
+          onOpenHometownHub={() => {
+            setDailyMailTab(null);
+            setHometownOpen(true);
+          }}
+          onOpenSeasonal={(collectionId) => {
+            setDailyMailTab(null);
+            openSeasonalAlbum(collectionId, 'daily_mail');
+          }}
+          onSharePhotoNotice={(notice) => onSharePhotoNotice?.(notice)}
+          onClose={() => setDailyMailTab(null)}
+        />
+      )}
+      {passportTab !== null && (
+        <IowaPassport
           progress={progress}
-          claiming={Boolean(dailyClaiming)}
-          lastGrantedBooster={lastDailyBooster ?? null}
-          onClaim={() => onClaimDailyReward?.()}
-          onClose={() => setDailyRewardsOpen(false)}
+          passportState={passportState ?? defaultPassportState()}
+          seasonalStampIds={[
+            ...activeMeta.collectedStamps.map((s) => s.id),
+            ...earnedSeasonalStampIds(activeSeasonalProgress),
+          ]}
+          seasonalCollections={seasonalCollections ?? []}
+          seasonalProgress={activeSeasonalProgress}
+          mySubmissions={mySubmissions}
+          initialTab={passportTab}
+          inviteCode={progress.leaderboardProfile?.handle || progress.inviteCode}
+          onEquipItem={(itemId) => onEquipWardrobeItem?.(itemId)}
+          onEquipChampionOutfit={() => onEquipChampionOutfit?.()}
+          onOpenCountyAlbum={(countyName, chapter) => {
+            setTab('postcards');
+            setCountyGallery({ county: countyName, chapter });
+          }}
+          onOpenSeasonalCollection={(collectionId) => openSeasonalAlbum(collectionId, 'passport')}
+          onPlayLevel={(lvlId) => {
+            setPassportTab(null);
+            onPlayLevel(lvlId);
+          }}
+          onSharePhotoForCounty={(countyName, context) => setSubmitModal({ county: countyName, context })}
+          onTap={onTap}
+          onClose={() => setPassportTab(null)}
+        />
+      )}
+      {selectedSeasonalCollection && (
+        <SeasonalAlbumModal
+          collection={selectedSeasonalCollection}
+          allCollections={seasonalCollections ?? []}
+          seasonalProgress={activeSeasonalProgress}
+          sponsorBundle={sponsorBundle}
+          onSelectCollection={(id) => setOpenSeasonalId(id)}
+          onPlayPostcard={(col, card) => {
+            setOpenSeasonalId(null);
+            onPlaySeasonalPostcard?.(col, card);
+          }}
+          onOpenWardrobe={() => openPassport('home', 'wardrobe')}
+          onTap={onTap}
+          onClose={() => setOpenSeasonalId(null)}
         />
       )}
       {editionsOpen && (
@@ -4047,7 +3999,52 @@ export function HomeScreen({
           onClose={() => setEditionsOpen(false)}
         />
       )}
-      {offersOpen && <OffersModal bundle={sponsorBundle} progress={progress} onClose={() => setOffersOpen(false)} />}
+      {offersModal !== null && (
+        <OffersModal
+          bundle={sponsorBundle}
+          progress={progress}
+          initialFilter={offersModal.initialFilter}
+          initialCounty={offersModal.initialCounty}
+          onClose={() => setOffersModal(null)}
+        />
+      )}
+      {hometownOpen && (
+        <HometownHub
+          homeCounty={userHomeCounty}
+          progress={progress}
+          communityPhotos={communityPhotos}
+          featured={featured}
+          sponsorBundle={sponsorBundle}
+          inviteCode={progress.leaderboardProfile?.handle || progress.inviteCode}
+          onSetHomeCounty={(county) => {
+            onSetHomeCounty?.(county);
+            setHometownSeenTick((t) => t + 1);
+          }}
+          onShareForCounty={(county, context) => setSubmitModal({ county, context })}
+          onOpenCountyGallery={(county, chapter) => {
+            setTab('postcards');
+            setCountyGallery({ county, chapter });
+          }}
+          onOpenNearbyPerks={() => setOffersModal({ initialFilter: 'near_home' })}
+          onExploreIowaMap={() => setTab('postcards')}
+          onPlayChapter={(chapter) => {
+            setTab('postcards');
+            window.setTimeout(() => {
+              document.getElementById(`county-${chapter.index}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }, 60);
+          }}
+          onReplayFeatured={(puzzle) => replayArchiveHandler(puzzle)}
+          onViewAuthor={(aKey, aCredit) => {
+            setHometownOpen(false);
+            setAuthorDrawer({ authorKey: aKey, credit: aCredit });
+          }}
+          onTap={onTap}
+          onClose={() => {
+            setHometownOpen(false);
+            setHometownSeenTick((t) => t + 1);
+          }}
+        />
+      )}
       {rulesOpen && (
         <OfficialRulesModal currentPopCans={progress.popCans} initialTab="guide" onClose={() => setRulesOpen(false)} />
       )}
@@ -4205,16 +4202,6 @@ export function HomeScreen({
           currentPopCans={progress.popCans}
           initialTab="rules"
           onClose={() => setHomeClaimRulesOpen(false)}
-        />
-      )}
-      {!welcomeOpen && !claimablePrizeAward && !homeClaimingAward && photoNotices && photoNotices.length > 0 && (
-        <PhotoRewardPopup
-          notice={photoNotices[0]}
-          inviteCode={progress.leaderboardProfile?.handle || progress.inviteCode}
-          onClose={() => {
-            onTap();
-            onDismissPhotoNotice?.(photoNotices[0]);
-          }}
         />
       )}
     </div>

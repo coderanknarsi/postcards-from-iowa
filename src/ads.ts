@@ -1,15 +1,19 @@
-// Centralized AdMob service. Game code only talks to this module—never to an ad SDK directly.
+// Centralized AdMob service & hardened frequency-cap controller.
+// Game code only talks to this module—never to an ad SDK directly.
 //
-// Formats supported:
-// 1. Optional Rewarded Ads (`showRewarded`) — player-initiated for 1 booster, 2 rescue slots, 1 Honey Jar (`diesel` key), or +8m 2x speed.
-//    Never awards Pop Cans or XP (Google Play Contest & AdMob policy).
-// 2. Automatic Post-Level Interstitials (`preloadInterstitial` / `showInterstitial`) — preloaded during gameplay and
-//    shown at natural level-complete breaks BEFORE returning Home for the reward tally (per AdMob answer/6201350).
-// 3. Gameplay Bottom Adaptive Banner (`syncGameplayBanner`) — anchored at bottom during active puzzle play only,
-//    with reserved non-overlapping UI space below the booster bar.
-//
-// Both forced formats (2 & 3) check `shouldSuppressForcedAds(hasSupporterPass)` so the upcoming gameplay-neutral
-// Supporter Pass suppresses all forced ads with a single flag.
+// Project 1 Locked Ad Sequencing & Frequency Caps:
+// 1. Optional Rewarded Ads (`showRewarded`) — player-initiated only; never awards Pop Cans or XP.
+// 2. Automatic Post-Level Interstitials (`preloadInterstitial` / `showInterstitial`):
+//    - Evaluated STRICTLY AFTER the player taps `Continue` on the Victory screen (NEVER between final tile & photo reveal).
+//    - Never stacked with an automatic between-level community postcard (`roadsideSnapshot`).
+//    - Levels 1–5: zero forced interstitials.
+//    - First 5 minutes of a new player's first session: zero forced interstitials.
+//    - Requires BOTH >= 2 completed levels AND >= 5 minutes of active foreground gameplay since last interstitial.
+//    - Rolling hourly cap (default 4 per 60 minutes), persisted across app restarts.
+//    - Zero forced interstitials after failing a level, immediately after a rewarded ad, immediately after OS resume,
+//      or interrupting a County Finale (level 10) celebration.
+//    - Strictly fail-open with monotonic transition cancellation tokens so a late-loading ad NEVER fires after the next puzzle starts.
+// 3. Gameplay Bottom Adaptive Banner (`syncGameplayBanner`) — active puzzle play only; suppressed by Clean Water Pass.
 import {
   AdMob,
   AdmobConsentStatus,
@@ -25,8 +29,16 @@ import {
   ENABLE_GAMEPLAY_BANNER,
   INTERSTITIAL_EVERY_N_LEVELS,
   INTERSTITIAL_MIN_LEVEL,
+  STORAGE_PREFIX,
 } from './brand';
-import { trackAdCompleted, type TrackedAdPlacement } from './analytics';
+import {
+  trackAdCompleted,
+  trackAdDismissed,
+  trackAdDisplayed,
+  trackAdFailed,
+  trackAdRequested,
+  type TrackedAdPlacement,
+} from './analytics';
 
 export type RewardedResult = 'rewarded' | 'dismissed' | 'unavailable';
 export type AdPlacement =
@@ -65,6 +77,308 @@ export const GOOGLE_IOS_TEST_INTERSTITIAL_UNIT_ID = 'ca-app-pub-3940256099942544
 /** Official Google iOS test Anchored Adaptive Banner Ad Unit ID for TestFlight builds. */
 export const GOOGLE_IOS_TEST_BANNER_UNIT_ID = 'ca-app-pub-3940256099942544/2435281174';
 
+/** Additive localStorage key persisting ad frequency timestamps & first-session start across app restarts. */
+export const AD_FREQUENCY_STORAGE_KEY = `${STORAGE_PREFIX}:ad-frequency:v1`;
+
+const ONE_HOUR_MS = 60 * 60_000;
+
+/** Minimum active foreground gameplay gap between two forced interstitials (5 minutes). */
+export const MIN_INTERSTITIAL_GAP_MS = 5 * 60_000;
+
+/** Grace window during a brand-new player's first session before any forced interstitial may show (5 minutes). */
+export const FIRST_SESSION_AD_GRACE_MS = 5 * 60_000;
+
+/** Grace window after a player-initiated rewarded ad so players never hit back-to-back full-screen ads (2 minutes). */
+export const REWARDED_TO_INTERSTITIAL_GRACE_MS = 2 * 60_000;
+
+/** Grace window after returning from OS backgrounding before a forced interstitial may show (60 seconds). */
+export const OS_RESUME_INTERSTITIAL_GRACE_MS = 60_000;
+
+/** Default rolling-hour ceiling on forced interstitial ads. */
+export const MAX_INTERSTITIALS_PER_HOUR = 4;
+
+/** Maximum time to wait for an unprepared interstitial before failing open to the next level immediately. */
+export const INTERSTITIAL_FAIL_OPEN_TIMEOUT_MS = 1_200;
+
+export interface AdFrequencyConfig {
+  minLevel: number;
+  firstSessionGraceMs: number;
+  minLevelsBetween: number;
+  minActiveGameplayGapMs: number;
+  maxPerRollingHour: number;
+  rewardedGraceMs: number;
+  osResumeGraceMs: number;
+  failOpenLoadTimeoutMs: number;
+}
+
+export const DEFAULT_AD_FREQUENCY_CONFIG: Readonly<AdFrequencyConfig> = {
+  minLevel: INTERSTITIAL_MIN_LEVEL,
+  firstSessionGraceMs: FIRST_SESSION_AD_GRACE_MS,
+  minLevelsBetween: INTERSTITIAL_EVERY_N_LEVELS,
+  minActiveGameplayGapMs: MIN_INTERSTITIAL_GAP_MS,
+  maxPerRollingHour: MAX_INTERSTITIALS_PER_HOUR,
+  rewardedGraceMs: REWARDED_TO_INTERSTITIAL_GRACE_MS,
+  osResumeGraceMs: OS_RESUME_INTERSTITIAL_GRACE_MS,
+  failOpenLoadTimeoutMs: INTERSTITIAL_FAIL_OPEN_TIMEOUT_MS,
+};
+
+export interface AdFrequencyState {
+  /** Epoch ms when this player's first session started (persisted across restarts). */
+  firstSessionStartedAt: number;
+  /** Rolling 1-hour history of forced interstitial close timestamps (epoch ms). */
+  interstitialTimestamps: number[];
+  /** Accumulated active foreground gameplay ms since last forced interstitial (or first session start). */
+  activeGameplayMsSinceLastInterstitial: number;
+  /** Most recent forced interstitial close timestamp (epoch ms). */
+  lastInterstitialClosedAt: number;
+  /** Most recent rewarded ad completion/close timestamp (epoch ms). */
+  lastRewardedClosedAt: number;
+}
+
+export type InterstitialDecisionReason =
+  | 'eligible'
+  | 'suppressed_entitlement'
+  | 'level_failed'
+  | 'county_finale'
+  | 'roadside_postcard_shown'
+  | 'below_min_level'
+  | 'first_session_grace'
+  | 'level_cadence'
+  | 'active_gameplay_cooldown'
+  | 'hourly_cap'
+  | 'rewarded_grace'
+  | 'os_resume_grace';
+
+export interface InterstitialEvaluationInput {
+  levelId: number;
+  isCustom: boolean;
+  hasSupporterPass: boolean;
+  levelsSinceInterstitial: number;
+  /** True when this level ended in failure/deadlock (never show forced interstitials on failure). */
+  levelFailed?: boolean;
+  /** True when this level is the County Finale (step 10 / final stop of a county). */
+  isCountyFinale?: boolean;
+  /** True when an automatic community postcard modal is already scheduled for this level transition. */
+  willShowRoadsidePostcard?: boolean;
+  /** Optional explicit override for active gameplay ms since last interstitial (defaults to persisted tracker). */
+  activeGameplayMs?: number;
+  now?: number;
+}
+
+export interface InterstitialEvaluation {
+  eligible: boolean;
+  reason: InterstitialDecisionReason;
+  hourlyCount: number;
+  activeGameplayMs: number;
+}
+
+let activeConfig: AdFrequencyConfig = { ...DEFAULT_AD_FREQUENCY_CONFIG };
+let cachedFrequencyState: AdFrequencyState | null = null;
+let lastOsResumeAt = 0;
+let activeTransitionToken = 1;
+let activeAdDisplayCount = 0;
+
+function readPersistedFrequencyState(now = Date.now()): AdFrequencyState {
+  if (cachedFrequencyState) return cachedFrequencyState;
+  const fallback: AdFrequencyState = {
+    firstSessionStartedAt: now,
+    interstitialTimestamps: [],
+    activeGameplayMsSinceLastInterstitial: 0,
+    lastInterstitialClosedAt: 0,
+    lastRewardedClosedAt: 0,
+  };
+  try {
+    if (typeof localStorage === 'undefined') {
+      cachedFrequencyState = fallback;
+      return fallback;
+    }
+    const raw = localStorage.getItem(AD_FREQUENCY_STORAGE_KEY);
+    if (!raw) {
+      cachedFrequencyState = fallback;
+      writePersistedFrequencyState(fallback);
+      return fallback;
+    }
+    const parsed = JSON.parse(raw) as Partial<AdFrequencyState>;
+    const firstSessionStartedAt =
+      typeof parsed.firstSessionStartedAt === 'number' && Number.isFinite(parsed.firstSessionStartedAt) && parsed.firstSessionStartedAt > 0
+        ? parsed.firstSessionStartedAt
+        : now;
+    const interstitialTimestamps = Array.isArray(parsed.interstitialTimestamps)
+      ? parsed.interstitialTimestamps.filter(
+          (ts): ts is number => typeof ts === 'number' && Number.isFinite(ts) && ts > 0 && now - ts <= ONE_HOUR_MS,
+        )
+      : [];
+    const activeGameplayMsSinceLastInterstitial =
+      typeof parsed.activeGameplayMsSinceLastInterstitial === 'number' &&
+      Number.isFinite(parsed.activeGameplayMsSinceLastInterstitial) &&
+      parsed.activeGameplayMsSinceLastInterstitial >= 0
+        ? parsed.activeGameplayMsSinceLastInterstitial
+        : 0;
+    const lastInterstitialClosedAt =
+      typeof parsed.lastInterstitialClosedAt === 'number' && Number.isFinite(parsed.lastInterstitialClosedAt) && parsed.lastInterstitialClosedAt >= 0
+        ? parsed.lastInterstitialClosedAt
+        : interstitialTimestamps[interstitialTimestamps.length - 1] ?? 0;
+    const lastRewardedClosedAt =
+      typeof parsed.lastRewardedClosedAt === 'number' && Number.isFinite(parsed.lastRewardedClosedAt) && parsed.lastRewardedClosedAt >= 0
+        ? parsed.lastRewardedClosedAt
+        : 0;
+
+    cachedFrequencyState = {
+      firstSessionStartedAt,
+      interstitialTimestamps,
+      activeGameplayMsSinceLastInterstitial,
+      lastInterstitialClosedAt,
+      lastRewardedClosedAt,
+    };
+    return cachedFrequencyState;
+  } catch {
+    cachedFrequencyState = fallback;
+    return fallback;
+  }
+}
+
+function writePersistedFrequencyState(state: AdFrequencyState): void {
+  cachedFrequencyState = state;
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(AD_FREQUENCY_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota/availability errors.
+  }
+}
+
+/** Updates configurable ad frequency caps at runtime (returns the effective config). */
+export function configureAdFrequency(overrides: Partial<AdFrequencyConfig>): AdFrequencyConfig {
+  activeConfig = { ...activeConfig, ...overrides };
+  return { ...activeConfig };
+}
+
+/** Returns the active ad frequency configuration. */
+export function getAdFrequencyConfig(): AdFrequencyConfig {
+  return { ...activeConfig };
+}
+
+/** Ensures the player's first-session start timestamp is recorded (call once on app boot). */
+export function ensureFirstSessionStarted(now = Date.now()): AdFrequencyState {
+  return readPersistedFrequencyState(now);
+}
+
+/** Returns a snapshot of the persisted ad frequency state. */
+export function getAdFrequencyState(now = Date.now()): AdFrequencyState {
+  const s = readPersistedFrequencyState(now);
+  return { ...s, interstitialTimestamps: [...s.interstitialTimestamps] };
+}
+
+/**
+ * Adds verified active foreground gameplay time (ms) toward the 5-minute active-play interstitial cooldown.
+ * Excludes pause menus, OS backgrounding, ad display, and victory animations.
+ */
+export function recordActiveGameplayMs(deltaMs: number, now = Date.now()): AdFrequencyState {
+  const safeDelta = Number.isFinite(deltaMs) && deltaMs > 0 ? Math.round(deltaMs) : 0;
+  const current = readPersistedFrequencyState(now);
+  if (safeDelta <= 0) return current;
+  const next: AdFrequencyState = {
+    ...current,
+    activeGameplayMsSinceLastInterstitial: current.activeGameplayMsSinceLastInterstitial + safeDelta,
+  };
+  writePersistedFrequencyState(next);
+  return next;
+}
+
+/** Records that a forced interstitial was shown and dismissed, resetting active gameplay cooldown and updating rolling hourly count. */
+export function recordInterstitialShown(now = Date.now()): AdFrequencyState {
+  const current = readPersistedFrequencyState(now);
+  const recent = current.interstitialTimestamps.filter((ts) => now - ts < ONE_HOUR_MS && ts <= now);
+  recent.push(now);
+  const next: AdFrequencyState = {
+    ...current,
+    interstitialTimestamps: recent,
+    activeGameplayMsSinceLastInterstitial: 0,
+    lastInterstitialClosedAt: now,
+  };
+  writePersistedFrequencyState(next);
+  return next;
+}
+
+/** Records a player-initiated rewarded ad close so forced interstitials respect the rewarded grace window. */
+export function recordRewardedClosed(now = Date.now()): AdFrequencyState {
+  const current = readPersistedFrequencyState(now);
+  const next: AdFrequencyState = {
+    ...current,
+    lastRewardedClosedAt: now,
+  };
+  writePersistedFrequencyState(next);
+  return next;
+}
+
+/**
+ * Records an OS app foreground resume. Call ONLY when returning from real OS backgrounding
+ * (not when closing an in-app or native ad overlay).
+ */
+export function recordOsAppResume(now = Date.now()): void {
+  lastOsResumeAt = now;
+}
+
+/** True while any rewarded or interstitial ad overlay is actively displayed (prevents misclassifying ad return as OS exit). */
+export function isAdCurrentlyDisplaying(): boolean {
+  return activeAdDisplayCount > 0;
+}
+
+/**
+ * Issues a fresh monotonic transition token for a post-Continue ad transition.
+ * Any earlier in-flight interstitial load immediately becomes stale and will never display.
+ */
+export function beginAdTransitionToken(): number {
+  activeTransitionToken += 1;
+  return activeTransitionToken;
+}
+
+/**
+ * Invalidates all pending/late-loading interstitial transitions when the next puzzle starts or player returns Home.
+ * Guarantees a late-loading ad can NEVER pop up after active gameplay has begun.
+ */
+export function cancelPendingInterstitial(): number {
+  activeTransitionToken += 1;
+  return activeTransitionToken;
+}
+
+/** Resets persisted & in-memory ad frequency state (used on Reset Progress and automated tests). */
+export function resetAdFrequencyState(opts?: {
+  firstSessionStartedAt?: number;
+  activeGameplayMsSinceLastInterstitial?: number;
+  interstitialTimestamps?: number[];
+  lastInterstitialClosedAt?: number;
+  lastRewardedClosedAt?: number;
+  lastOsResumeAt?: number;
+  resetConfig?: boolean;
+}): void {
+  if (opts?.resetConfig) {
+    activeConfig = { ...DEFAULT_AD_FREQUENCY_CONFIG };
+  }
+  lastOsResumeAt = opts?.lastOsResumeAt ?? 0;
+  activeAdDisplayCount = 0;
+  activeTransitionToken += 1;
+  if (!opts || (opts.firstSessionStartedAt === undefined && opts.activeGameplayMsSinceLastInterstitial === undefined && opts.interstitialTimestamps === undefined && opts.lastInterstitialClosedAt === undefined && opts.lastRewardedClosedAt === undefined)) {
+    cachedFrequencyState = null;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(AD_FREQUENCY_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+    return;
+  }
+  const now = Date.now();
+  writePersistedFrequencyState({
+    firstSessionStartedAt: opts.firstSessionStartedAt ?? now,
+    interstitialTimestamps: opts.interstitialTimestamps ?? [],
+    activeGameplayMsSinceLastInterstitial: opts.activeGameplayMsSinceLastInterstitial ?? 0,
+    lastInterstitialClosedAt: opts.lastInterstitialClosedAt ?? 0,
+    lastRewardedClosedAt: opts.lastRewardedClosedAt ?? 0,
+  });
+}
+
 function envAdUnit(key: string, fallback: string): { adId: string; isTesting: boolean } {
   const custom = ((import.meta.env?.[key] as string | undefined) ?? '').trim();
   return custom ? { adId: custom, isTesting: false } : { adId: fallback, isTesting: true };
@@ -89,12 +403,6 @@ function activeAdUnits(): {
   };
 }
 
-/** Minimum cooldown between two forced interstitials to protect AdMob traffic quality on fast replays. */
-export const MIN_INTERSTITIAL_GAP_MS = 45_000;
-
-/** Grace window after a voluntary rewarded ad so players never get hit with back-to-back full-screen ads. */
-export const REWARDED_TO_INTERSTITIAL_GRACE_MS = 40_000;
-
 type RewardedPresenter = (placement: AdPlacement) => Promise<RewardedResult>;
 type InterstitialPresenter = (placement: InterstitialPlacement) => Promise<InterstitialResult>;
 
@@ -104,8 +412,6 @@ let admobInitPromise: Promise<boolean> | null = null;
 
 let preparedInterstitialAdId: string | null = null;
 let interstitialPreparePromise: Promise<string | null> | null = null;
-let lastInterstitialClosedAt = 0;
-let lastRewardedClosedAt = 0;
 
 let bannerCreated = false;
 let bannerDisplayed = false;
@@ -132,23 +438,58 @@ export function shouldSuppressForcedAds(hasSupporterPass: boolean): boolean {
 }
 
 /**
- * Evaluates whether a completed puzzle should automatically transition into a post-level interstitial
- * before returning Home for the reward tally.
+ * Evaluates full Project 1 post-Continue interstitial eligibility with an explicit diagnostic reason.
+ * Never call between final tile and postcard reveal—ONLY after the player taps `Continue` on Victory.
  */
-export function shouldShowPostLevelInterstitial(opts: {
-  levelId: number;
-  isCustom: boolean;
-  hasSupporterPass: boolean;
-  levelsSinceInterstitial: number;
-  now?: number;
-}): boolean {
-  if (shouldSuppressForcedAds(opts.hasSupporterPass)) return false;
-  if (!opts.isCustom && opts.levelId < INTERSTITIAL_MIN_LEVEL) return false;
-  if (opts.levelsSinceInterstitial + 1 < INTERSTITIAL_EVERY_N_LEVELS) return false;
+export function evaluatePostLevelInterstitial(
+  opts: InterstitialEvaluationInput,
+  configOverride?: Partial<AdFrequencyConfig>,
+): InterstitialEvaluation {
+  const cfg: AdFrequencyConfig = configOverride ? { ...activeConfig, ...configOverride } : activeConfig;
   const now = opts.now ?? Date.now();
-  if (lastInterstitialClosedAt > 0 && now - lastInterstitialClosedAt < MIN_INTERSTITIAL_GAP_MS) return false;
-  if (lastRewardedClosedAt > 0 && now - lastRewardedClosedAt < REWARDED_TO_INTERSTITIAL_GRACE_MS) return false;
-  return true;
+  const state = readPersistedFrequencyState(now);
+  const recentHour = state.interstitialTimestamps.filter((ts) => now - ts < ONE_HOUR_MS && ts <= now);
+  const activeGameplayMs = opts.activeGameplayMs ?? state.activeGameplayMsSinceLastInterstitial;
+
+  const deny = (reason: InterstitialDecisionReason): InterstitialEvaluation => ({
+    eligible: false,
+    reason,
+    hourlyCount: recentHour.length,
+    activeGameplayMs,
+  });
+
+  if (shouldSuppressForcedAds(opts.hasSupporterPass)) return deny('suppressed_entitlement');
+  if (opts.levelFailed) return deny('level_failed');
+  if (opts.isCountyFinale) return deny('county_finale');
+  if (opts.willShowRoadsidePostcard) return deny('roadside_postcard_shown');
+  if (!opts.isCustom && opts.levelId < cfg.minLevel) return deny('below_min_level');
+  if (now - state.firstSessionStartedAt < cfg.firstSessionGraceMs) return deny('first_session_grace');
+  if (opts.levelsSinceInterstitial + 1 < cfg.minLevelsBetween) return deny('level_cadence');
+  if (activeGameplayMs < cfg.minActiveGameplayGapMs) return deny('active_gameplay_cooldown');
+  if (recentHour.length >= cfg.maxPerRollingHour) return deny('hourly_cap');
+  if (state.lastRewardedClosedAt > 0 && now - state.lastRewardedClosedAt < cfg.rewardedGraceMs) {
+    return deny('rewarded_grace');
+  }
+  if (lastOsResumeAt > 0 && now - lastOsResumeAt < cfg.osResumeGraceMs) {
+    return deny('os_resume_grace');
+  }
+
+  return {
+    eligible: true,
+    reason: 'eligible',
+    hourlyCount: recentHour.length,
+    activeGameplayMs,
+  };
+}
+
+/**
+ * Boolean convenience wrapper around `evaluatePostLevelInterstitial`.
+ */
+export function shouldShowPostLevelInterstitial(
+  opts: InterstitialEvaluationInput,
+  configOverride?: Partial<AdFrequencyConfig>,
+): boolean {
+  return evaluatePostLevelInterstitial(opts, configOverride).eligible;
 }
 
 /**
@@ -197,7 +538,7 @@ export async function ensureAdMobInitialized(): Promise<boolean> {
 
 /**
  * Pre-loads the next native interstitial while the player is solving the puzzle,
- * eliminating carrier-latency pop-in at the end of the level (AdMob answer/6201350).
+ * eliminating carrier-latency pop-in after the player taps Continue on Victory.
  */
 export async function preloadInterstitial(hasSupporterPass = false): Promise<string | null> {
   if (!isNativeMobile() || shouldSuppressForcedAds(hasSupporterPass)) return null;
@@ -229,26 +570,45 @@ export async function preloadInterstitial(hasSupporterPass = false): Promise<str
 
 function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
   return new Promise<T>((resolve) => {
-    const timer = window.setTimeout(() => resolve(fallback), ms);
+    const timer = setTimeout(() => resolve(fallback), ms);
     promise.then(
       (val) => {
-        window.clearTimeout(timer);
+        clearTimeout(timer);
         resolve(val);
       },
       () => {
-        window.clearTimeout(timer);
+        clearTimeout(timer);
         resolve(fallback);
       },
     );
   });
 }
 
-async function showNativeAndroidInterstitial(): Promise<InterstitialResult> {
+async function showNativeAndroidInterstitial(
+  placement: InterstitialPlacement,
+  transitionToken: number,
+  timeoutMs: number,
+): Promise<InterstitialResult> {
   const ready = await ensureAdMobInitialized();
-  if (!ready) return 'unavailable';
+  if (!ready || transitionToken !== activeTransitionToken) {
+    trackAdFailed({
+      ad_format: 'interstitial',
+      placement,
+      reason: transitionToken !== activeTransitionToken ? 'stale_transition' : 'sdk_not_ready',
+    });
+    return transitionToken !== activeTransitionToken ? 'skipped' : 'unavailable';
+  }
 
-  const adId = preparedInterstitialAdId ?? (await withTimeout(preloadInterstitial(false), 3500, null));
-  if (!adId) return 'unavailable';
+  const adId =
+    preparedInterstitialAdId ?? (await withTimeout(preloadInterstitial(false), timeoutMs, null));
+  if (transitionToken !== activeTransitionToken) {
+    trackAdFailed({ ad_format: 'interstitial', placement, reason: 'stale_transition' });
+    return 'skipped';
+  }
+  if (!adId) {
+    trackAdFailed({ ad_format: 'interstitial', placement, reason: 'load_timeout_fail_open' });
+    return 'unavailable';
+  }
 
   const handles: PluginListenerHandle[] = [];
   let settleClosed: ((res: InterstitialResult) => void) | null = null;
@@ -268,25 +628,39 @@ async function showNativeAndroidInterstitial(): Promise<InterstitialResult> {
       }),
     );
 
+    if (transitionToken !== activeTransitionToken) {
+      trackAdFailed({ ad_format: 'interstitial', placement, reason: 'stale_transition' });
+      return 'skipped';
+    }
+
     preparedInterstitialAdId = null;
+    activeAdDisplayCount += 1;
+    trackAdDisplayed({ ad_format: 'interstitial', placement });
     await AdMob.showInterstitial({ adId });
     const outcome = await withTimeout(closedPromise, 60_000, 'shown');
     if (outcome === 'shown') {
-      lastInterstitialClosedAt = Date.now();
+      trackAdDismissed({ ad_format: 'interstitial', placement });
+    } else {
+      trackAdFailed({ ad_format: 'interstitial', placement, reason: 'failed_to_show' });
     }
     return outcome;
   } catch {
     preparedInterstitialAdId = null;
+    trackAdFailed({ ad_format: 'interstitial', placement, reason: 'show_exception' });
     return 'unavailable';
   } finally {
+    activeAdDisplayCount = Math.max(0, activeAdDisplayCount - 1);
     await Promise.all(handles.map((handle) => handle.remove().catch(() => undefined)));
     void preloadInterstitial(false);
   }
 }
 
-async function showNativeAndroidRewarded(): Promise<RewardedResult> {
+async function showNativeAndroidRewarded(placement: AdPlacement): Promise<RewardedResult> {
   const ready = await ensureAdMobInitialized();
-  if (!ready) return 'unavailable';
+  if (!ready) {
+    trackAdFailed({ ad_format: 'rewarded', placement, reason: 'sdk_not_ready' });
+    return 'unavailable';
+  }
 
   const handles: PluginListenerHandle[] = [];
   let earnedReward = false;
@@ -312,21 +686,36 @@ async function showNativeAndroidRewarded(): Promise<RewardedResult> {
     });
 
     try {
+      activeAdDisplayCount += 1;
+      trackAdDisplayed({ ad_format: 'rewarded', placement });
       await AdMob.showRewardVideoAd({ adId: loaded.adUnitId });
+      trackAdDismissed({ ad_format: 'rewarded', placement, rewarded: true });
       return 'rewarded';
     } catch (showError) {
-      if (earnedReward) return 'rewarded';
+      if (earnedReward) {
+        trackAdDismissed({ ad_format: 'rewarded', placement, rewarded: true });
+        return 'rewarded';
+      }
       const code =
         showError && typeof showError === 'object' && 'code' in showError
           ? String((showError as { code?: unknown }).code)
           : '';
       if (dismissedBeforeReward || code === 'REWARDED_AD_CANCELLED') {
+        trackAdDismissed({ ad_format: 'rewarded', placement, rewarded: false });
         return 'dismissed';
       }
+      trackAdFailed({ ad_format: 'rewarded', placement, reason: code || 'show_error' });
       return 'unavailable';
+    } finally {
+      activeAdDisplayCount = Math.max(0, activeAdDisplayCount - 1);
     }
   } catch {
-    return earnedReward ? 'rewarded' : 'unavailable';
+    if (earnedReward) {
+      trackAdDismissed({ ad_format: 'rewarded', placement, rewarded: true });
+      return 'rewarded';
+    }
+    trackAdFailed({ ad_format: 'rewarded', placement, reason: 'prepare_error' });
+    return 'unavailable';
   } finally {
     await Promise.all(handles.map((handle) => handle.remove().catch(() => undefined)));
   }
@@ -360,13 +749,34 @@ function toTrackedAdPlacement(placement: AdPlacement): TrackedAdPlacement {
 }
 
 export async function showRewarded(placement: AdPlacement): Promise<RewardedResult> {
-  const result = isNativeMobile()
-    ? await showNativeAndroidRewarded()
-    : presenter
-      ? await presenter(placement)
-      : 'unavailable';
+  trackAdRequested({ ad_format: 'rewarded', placement });
+  let result: RewardedResult;
+  if (isNativeMobile()) {
+    result = await showNativeAndroidRewarded(placement);
+  } else if (presenter) {
+    activeAdDisplayCount += 1;
+    trackAdDisplayed({ ad_format: 'rewarded', placement });
+    try {
+      result = await presenter(placement);
+    } catch {
+      result = 'unavailable';
+    } finally {
+      activeAdDisplayCount = Math.max(0, activeAdDisplayCount - 1);
+    }
+    if (result === 'unavailable') {
+      trackAdFailed({ ad_format: 'rewarded', placement, reason: 'presenter_unavailable' });
+    } else {
+      trackAdDismissed({ ad_format: 'rewarded', placement, rewarded: result === 'rewarded' });
+    }
+  } else {
+    trackAdFailed({ ad_format: 'rewarded', placement, reason: 'no_presenter' });
+    result = 'unavailable';
+  }
+
+  if (result === 'rewarded' || result === 'dismissed') {
+    recordRewardedClosed(Date.now());
+  }
   if (result === 'rewarded') {
-    lastRewardedClosedAt = Date.now();
     trackAdCompleted(toTrackedAdPlacement(placement));
   }
   return result;
@@ -374,18 +784,59 @@ export async function showRewarded(placement: AdPlacement): Promise<RewardedResu
 
 export async function showInterstitial(
   placement: InterstitialPlacement = 'post-level',
-  opts?: { hasSupporterPass?: boolean; force?: boolean },
+  opts?: {
+    hasSupporterPass?: boolean;
+    force?: boolean;
+    transitionToken?: number;
+    timeoutMs?: number;
+    now?: number;
+  },
 ): Promise<InterstitialResult> {
   if (!opts?.force && shouldSuppressForcedAds(Boolean(opts?.hasSupporterPass))) {
     return 'skipped';
   }
-  const result = isNativeMobile()
-    ? await showNativeAndroidInterstitial()
-    : interstitialPresenter
-      ? await interstitialPresenter(placement)
-      : 'unavailable';
+  const token = opts?.transitionToken ?? activeTransitionToken;
+  if (token !== activeTransitionToken) {
+    trackAdFailed({ ad_format: 'interstitial', placement, reason: 'stale_transition' });
+    return 'skipped';
+  }
+
+  const timeoutMs = opts?.timeoutMs ?? activeConfig.failOpenLoadTimeoutMs;
+  trackAdRequested({ ad_format: 'interstitial', placement });
+
+  let result: InterstitialResult;
+  if (isNativeMobile()) {
+    result = await showNativeAndroidInterstitial(placement, token, timeoutMs);
+  } else if (interstitialPresenter) {
+    activeAdDisplayCount += 1;
+    trackAdDisplayed({ ad_format: 'interstitial', placement });
+    try {
+      const outcome = await withTimeout(
+        interstitialPresenter(placement).catch(() => 'unavailable' as InterstitialResult),
+        Math.max(timeoutMs, 15_000),
+        'unavailable' as InterstitialResult,
+      );
+      if (token !== activeTransitionToken) {
+        trackAdFailed({ ad_format: 'interstitial', placement, reason: 'stale_transition' });
+        result = 'skipped';
+      } else {
+        result = outcome;
+      }
+    } finally {
+      activeAdDisplayCount = Math.max(0, activeAdDisplayCount - 1);
+    }
+    if (result === 'shown') {
+      trackAdDismissed({ ad_format: 'interstitial', placement });
+    } else if (result === 'unavailable') {
+      trackAdFailed({ ad_format: 'interstitial', placement, reason: 'presenter_unavailable' });
+    }
+  } else {
+    trackAdFailed({ ad_format: 'interstitial', placement, reason: 'no_presenter' });
+    result = 'unavailable';
+  }
+
   if (result === 'shown') {
-    lastInterstitialClosedAt = Date.now();
+    recordInterstitialShown(opts?.now ?? Date.now());
     trackAdCompleted('interstitial');
   }
   return result;
@@ -482,4 +933,3 @@ export function syncGameplayBanner(opts: {
 
   return bannerChain;
 }
-

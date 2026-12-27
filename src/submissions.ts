@@ -12,7 +12,7 @@
  */
 import type { StudioSettings } from './photoToLevel';
 import { STORAGE_PREFIX } from './brand';
-import { dataUrlToBlob, getSupabase, supabaseConfigured, withTimeout } from './supabase';
+import { dataUrlToBlob, getAuthenticatedUserId, getSupabase, supabaseConfigured, withTimeout } from './supabase';
 
 export type SubmissionStatus = 'pending' | 'approved' | 'rejected';
 
@@ -256,11 +256,11 @@ export async function claimServerPhotoReward(
     return { claimed: true, alreadyClaimed: false, coins: 0, diesel: 0, offlineFallback: true };
   }
   try {
-    const supabase = await getSupabase();
-    const { data: sessionData } = await withTimeout(supabase.auth.getSession(), 5000);
-    if (!sessionData.session?.user?.id) {
+    const uid = await getAuthenticatedUserId(5000);
+    if (!uid) {
       return { claimed: true, alreadyClaimed: false, coins: 0, diesel: 0, offlineFallback: true };
     }
+    const supabase = await getSupabase();
     const { data, error } = await withTimeout(
       supabase.rpc('claim_photo_submission_rewards', {
         p_submission_id: submissionId,
@@ -326,8 +326,7 @@ export class SupabaseSubmissionAdapter implements SubmissionService {
       // If an authenticated Supabase session exists, link an opaque author_key to auth.uid().
       let resolvedAuthorKey = record.authorKey ?? getOrCreatePublicAuthorKey();
       try {
-        const { data: sessionData } = await withTimeout(supabase.auth.getSession(), 3000);
-        const uid = sessionData.session?.user?.id;
+        const uid = await getAuthenticatedUserId(3000);
         if (uid) {
           resolvedAuthorKey = getOrCreatePublicAuthorKey(uid);
         }

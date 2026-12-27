@@ -43,7 +43,7 @@ import { ContributorBadgesSection } from './CommunitySheets';
 import type { PhotoSubmission } from './submissions';
 import { PopCan } from './PopCan';
 import { SponsorLockup, useLiveSponsors } from './SponsorLockup';
-import { resolvePrizePresenter, type SponsorshipFlight } from './sponsors';
+import { resolveScreenPresentingSponsor, type SponsorshipFlight } from './sponsors';
 import {
   currentLevelId,
   formatCountdown,
@@ -482,6 +482,8 @@ function JoinLeaderboardModal({
           <span>Neighbor Handle</span>
           <div className="join-handle-row">
             <input
+              id="join-neighbor-handle"
+              name="neighborHandle"
               type="text"
               maxLength={20}
               value={handle}
@@ -510,6 +512,8 @@ function JoinLeaderboardModal({
         <label className="join-field">
           <span>Home County</span>
           <select
+            id="join-home-county"
+            name="homeCounty"
             value={county}
             onChange={(e) => {
               const next = e.target.value;
@@ -530,12 +534,14 @@ function JoinLeaderboardModal({
         </label>
 
         <label className="join-check">
-          <input type="checkbox" checked={age13} onChange={(e) => setAge13(e.target.checked)} />
+          <input id="join-age-13" name="age13" type="checkbox" checked={age13} onChange={(e) => setAge13(e.target.checked)} />
           <span>I am 13 years of age or older. (Under 13 plays offline with local rank titles only.)</span>
         </label>
 
         <label className={`join-check ${!inIowa ? 'is-disabled' : ''}`}>
           <input
+            id="join-iowa-18"
+            name="wantsPrizeBoard"
             type="checkbox"
             disabled={!inIowa}
             checked={wantsPrizeBoard}
@@ -554,6 +560,8 @@ function JoinLeaderboardModal({
             <label className="join-field">
               <span>Winner Contact Email (Private — Required for Prizes)</span>
               <input
+                id="join-contact-email"
+                name="contactEmail"
                 type="email"
                 maxLength={160}
                 value={contactEmail}
@@ -571,6 +579,8 @@ function JoinLeaderboardModal({
             <label className="join-field">
               <span>Social Handle to Tag if You Win (Optional)</span>
               <input
+                id="join-social-handle"
+                name="socialHandle"
                 type="text"
                 maxLength={80}
                 value={socialHandle}
@@ -581,6 +591,8 @@ function JoinLeaderboardModal({
 
             <label className="join-check">
               <input
+                id="join-publicity-consent"
+                name="publicityConsent"
                 type="checkbox"
                 checked={publicityConsent}
                 onChange={(e) => {
@@ -820,6 +832,8 @@ export function PrizeClaimModal({
               <label className="join-field">
                 <span>{selectedPayout?.label} Handle / Email</span>
                 <input
+                  id="claim-payout-handle"
+                  name="payoutHandle"
                   value={payoutHandle}
                   maxLength={120}
                   onChange={(e) => {
@@ -836,37 +850,39 @@ export function PrizeClaimModal({
         <div className="claim-grid">
           <label className="join-field">
             <span>Full Legal Name</span>
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Jane Miller" />
+            <input id="claim-full-name" name="fullName" value={name} onChange={(e) => setName(e.target.value)} placeholder="Jane Miller" />
           </label>
           <label className="join-field">
             <span>Contact Email (for confirmation &amp; payout updates)</span>
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="jane@example.com" />
+            <input id="claim-contact-email" name="claimEmail" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="jane@example.com" />
           </label>
           <label className="join-field">
             <span>Iowa Street Address (residency check &amp; mail)</span>
-            <input value={line1} onChange={(e) => setLine1(e.target.value)} placeholder="123 Court Ave" />
+            <input id="claim-street-line1" name="streetLine1" value={line1} onChange={(e) => setLine1(e.target.value)} placeholder="123 Court Ave" />
           </label>
           <label className="join-field">
             <span>Apt / Route (optional)</span>
-            <input value={line2} onChange={(e) => setLine2(e.target.value)} placeholder="Apt 2B" />
+            <input id="claim-street-line2" name="streetLine2" value={line2} onChange={(e) => setLine2(e.target.value)} placeholder="Apt 2B" />
           </label>
           <div className="claim-city-row">
             <label className="join-field">
               <span>Iowa City</span>
-              <input value={city} onChange={(e) => setCity(e.target.value)} placeholder="Winterset" />
+              <input id="claim-city" name="city" value={city} onChange={(e) => setCity(e.target.value)} placeholder="Winterset" />
             </label>
             <label className="join-field claim-state">
               <span>State</span>
-              <input value="IA" readOnly />
+              <input id="claim-state" name="state" value="IA" readOnly />
             </label>
             <label className="join-field claim-zip">
               <span>ZIP</span>
-              <input value={zip} maxLength={10} onChange={(e) => setZip(e.target.value)} placeholder="50273" />
+              <input id="claim-zip" name="zip" value={zip} maxLength={10} onChange={(e) => setZip(e.target.value)} placeholder="50273" />
             </label>
           </div>
           <label className="join-field">
             <span>Your Social Handle So We Can Tag You (optional)</span>
             <input
+              id="claim-social-handle"
+              name="claimSocialHandle"
               value={socialHandle}
               maxLength={80}
               onChange={(e) => setSocialHandle(e.target.value)}
@@ -876,7 +892,7 @@ export function PrizeClaimModal({
         </div>
 
         <label className="join-check">
-          <input type="checkbox" checked={attested} onChange={(e) => setAttested(e.target.checked)} />
+          <input id="claim-attested" name="attested" type="checkbox" checked={attested} onChange={(e) => setAttested(e.target.checked)} />
           <span>
             <b>Required:</b> I certify that I am 18 or older, currently reside in Iowa, and agree to the Official Prize
             Rules.
@@ -884,7 +900,7 @@ export function PrizeClaimModal({
         </label>
 
         <label className="join-check">
-          <input type="checkbox" checked={publicityAgreed} onChange={(e) => setPublicityAgreed(e.target.checked)} />
+          <input id="claim-publicity-agreed" name="publicityAgreed" type="checkbox" checked={publicityAgreed} onChange={(e) => setPublicityAgreed(e.target.checked)} />
           <span>
             <b>Required — Publicity Release:</b> I grant {APP_NAME} permission to announce &amp; celebrate my win on
             social media (Facebook, Instagram, TikTok), the website, and the <b>Winners Wall</b> using my neighbor
@@ -893,7 +909,7 @@ export function PrizeClaimModal({
         </label>
 
         <label className="join-check">
-          <input type="checkbox" checked={sharePledge} onChange={(e) => setSharePledge(e.target.checked)} />
+          <input id="claim-share-pledge" name="sharePledge" type="checkbox" checked={sharePledge} onChange={(e) => setSharePledge(e.target.checked)} />
           <span>
             I&apos;ll also share my win on my own social media &amp; tag {APP_NAME} when my prize arrives! (Uncheck if
             you don&apos;t use social media.)
@@ -1207,8 +1223,10 @@ function ShowdownArenaPanel({
               : 'Out of Tickets — Refill Above'}
         </button>
         <p className="showdown-fairplay-note">
-          <ShieldCheck size={13} /> Pure-skill 1v1 · <b>0 Boosters</b> &amp; <b>0 Rescues</b> · Clear the board faster
-          than your neighbor to win
+          <ShieldCheck size={13} />
+          <span>
+            Pure-skill 1v1 · <b>0 Boosters</b> &amp; <b>0 Rescues</b> · Clear the board faster than your neighbor to win
+          </span>
         </p>
       </div>
     </div>
@@ -1279,21 +1297,32 @@ export function RanksTab({
   progress,
   mySubmissions = [],
   onOpenMyPostcards,
+  onOpenPassport,
   onProfileSaved,
   onRedeemInviteCode,
+  onStartShowdown,
+  showdownMatching = false,
+  onWatchAdShowdownTicket,
+  onBuyCoinShowdownTicket,
   onTap,
 }: {
   progress: Progress;
   mySubmissions?: PhotoSubmission[];
   onOpenMyPostcards?: () => void;
+  onOpenPassport?: (tab?: 'overview' | 'stamps' | 'wardrobe') => void;
   onProfileSaved: (profile: LeaderboardProfile) => void;
   onRedeemInviteCode?: (rawCode: string) => { ok: boolean; error?: string; unlockedCoins: number };
+  onStartShowdown?: () => void;
+  showdownMatching?: boolean;
+  onWatchAdShowdownTicket?: () => void;
+  onBuyCoinShowdownTicket?: () => void;
   onTap: () => void;
 }) {
   const now = useNow(1000);
   const settled = settleXpPeriods(progress, now);
   const unlocked = settled.unlockedLevel >= LEADERBOARD_UNLOCK;
   const sponsorBundle = useLiveSponsors();
+  const [subTab, setSubTab] = useState<RanksSubTab>('leaderboard');
   const [period, setPeriod] = useState<LeaderboardPeriod>('week');
   const [scope, setScope] = useState<LeaderboardScope>('prize');
   const [snapshot, setSnapshot] = useState<LeaderboardSnapshot | null>(null);
@@ -1380,9 +1409,83 @@ export function RanksTab({
     setGuideTab(tab);
   };
 
+  const modeToggle = (
+    <div className="seg-row seg-two ranks-mode-seg" role="tablist" aria-label="Competitive modes">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={subTab === 'leaderboard'}
+        className={subTab === 'leaderboard' ? 'on' : ''}
+        onClick={() => {
+          onTap();
+          setSubTab('leaderboard');
+        }}
+      >
+        🏆 Prize Board {!unlocked ? `(Lv.${LEADERBOARD_UNLOCK})` : ''}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={subTab === 'showdown'}
+        className={subTab === 'showdown' ? 'on' : ''}
+        onClick={() => {
+          onTap();
+          setSubTab('showdown');
+        }}
+      >
+        ⚔️ Showdown 1v1
+      </button>
+    </div>
+  );
+
+  if (subTab === 'showdown') {
+    const levelsToPrize = Math.max(1, LEADERBOARD_UNLOCK - settled.unlockedLevel);
+    return (
+      <div className="ranks-tab showdown-tab">
+        {modeToggle}
+        {!unlocked && (
+          <div className="ranks-eligibility-note" role="status">
+            <b>Iowa Showdown 1v1 is unlocked now!</b>{' '}
+            <span>
+              Prize Board unlocks at Level {LEADERBOARD_UNLOCK} ({levelsToPrize} more{' '}
+              {levelsToPrize === 1 ? 'level' : 'levels'} to go).
+            </span>
+          </div>
+        )}
+        <ShowdownArenaPanel
+          progress={settled}
+          now={now}
+          matching={showdownMatching}
+          onStartShowdown={() => {
+            onTap();
+            onStartShowdown?.();
+          }}
+          onWatchAdTicket={() => {
+            onTap();
+            onWatchAdShowdownTicket?.();
+          }}
+          onBuyCoinTicket={() => {
+            onTap();
+            onBuyCoinShowdownTicket?.();
+          }}
+          onOpenGuide={() => openGuide('guide')}
+        />
+        {guideTab && (
+          <OfficialRulesModal
+            currentPopCans={settled.popCans}
+            initialTab={guideTab}
+            onClose={() => setGuideTab(null)}
+          />
+        )}
+      </div>
+    );
+  }
+
   if (!unlocked) {
+    const levelsToPrize = Math.max(1, LEADERBOARD_UNLOCK - settled.unlockedLevel);
     return (
       <div className="ranks-tab">
+        {modeToggle}
         <div className="ranks-header-row">
           <h2 className="tab-title">Prize Board</h2>
           <button
@@ -1446,7 +1549,10 @@ export function RanksTab({
           <span className="big-lock">
             <Lock size={52} strokeWidth={2.4} />
           </span>
-          <p>Reach Level {LEADERBOARD_UNLOCK} to unlock the Prize Board</p>
+          <p>
+            Prize Board unlocks at Level {LEADERBOARD_UNLOCK} ({levelsToPrize} more{' '}
+            {levelsToPrize === 1 ? 'level' : 'levels'}) — Iowa Showdown 1v1 is unlocked now!
+          </p>
           {!ENABLE_SPONSORS && (
             <div className="ranks-prize-strip" aria-label="Cash prizes">
               <div className="ranks-prize-pill">
@@ -1469,6 +1575,16 @@ export function RanksTab({
               : 'Collect Pop Cans from puzzles to climb the Iowa 18+ Prize Board and compete for Weekly, Monthly, and Yearly cash prizes — no purchase necessary.'}
           </span>
           <div className="ranks-locked-actions">
+            <button
+              type="button"
+              className="ranks-rules-pill ranks-showdown-cta"
+              onClick={() => {
+                onTap();
+                setSubTab('showdown');
+              }}
+            >
+              ⚔️ Open Showdown 1v1
+            </button>
             <button type="button" className="ranks-rules-pill" onClick={() => openGuide('guide')}>
               <HelpCircle size={14} /> How Pop Cans Work
             </button>
@@ -1526,7 +1642,13 @@ export function RanksTab({
   const selfPrize = SELF_FUNDED_PRIZES[period];
   const periodLabel =
     period === 'week' ? 'Weekly Prize' : period === 'year' ? 'End-of-Year Grand Prize' : 'Monthly Prize';
-  const liveFlight = ENABLE_SPONSORS ? resolvePrizePresenter(sponsorBundle, period, now) : null;
+  const liveFlight = ENABLE_SPONSORS
+    ? resolveScreenPresentingSponsor(sponsorBundle, {
+        screen: 'ranks_prize_board',
+        periodKind: period,
+        nowMs: now,
+      }).flight
+    : null;
   const bannerFlight: SponsorshipFlight | null = ENABLE_SPONSORS
     ? (liveFlight ??
       (snapshot?.prize
@@ -1637,6 +1759,7 @@ export function RanksTab({
 
   return (
     <div className="ranks-tab">
+      {modeToggle}
       <div className="ranks-header-row">
         <h2 className="tab-title">Leaderboard</h2>
         <div className="ranks-header-actions">
@@ -1756,6 +1879,7 @@ export function RanksTab({
           surface="ranks_banner"
           variant="banner"
           previewMode={!bannerHasRealFlight}
+          occluded={joinOpen || Boolean(guideTab) || Boolean(claiming) || offersOpen}
           prefixLabel={periodLabel}
           prizeTitle={snapshot?.prize?.title ?? bannerFlight.creative.prizeTitle}
           prizeDescription={snapshot?.prize?.description ?? bannerFlight.creative.prizeDescription}
@@ -1930,15 +2054,29 @@ export function RanksTab({
       )}
 
       <ContributorBadgesSection submissions={mySubmissions} compact />
-      {onOpenMyPostcards && (
-        <button
-          type="button"
-          className="link-button ranks-my-postcards-link"
-          onClick={onOpenMyPostcards}
-        >
-          Open My Postcards ({mySubmissions.length})
-        </button>
-      )}
+      <div className="ranks-profile-links">
+        {onOpenPassport && (
+          <button
+            type="button"
+            className="ranks-passport-btn"
+            onClick={() => {
+              onTap();
+              onOpenPassport('overview');
+            }}
+          >
+            <Award size={14} /> My Iowa Passport &amp; Wardrobe
+          </button>
+        )}
+        {onOpenMyPostcards && (
+          <button
+            type="button"
+            className="link-button ranks-my-postcards-link"
+            onClick={onOpenMyPostcards}
+          >
+            Open My Postcards ({mySubmissions.length})
+          </button>
+        )}
+      </div>
 
       <div className="me-row me-row-live">
         <span className="me-rank">{snapshot?.me ? `#${snapshot.me.rank}` : '–'}</span>
@@ -2000,7 +2138,7 @@ export function RanksTab({
           onClose={() => setClaiming(null)}
         />
       )}
-      {ENABLE_SPONSORS && offersOpen && (
+      {offersOpen && (
         <OffersModal bundle={sponsorBundle} progress={settled} onClose={() => setOffersOpen(false)} />
       )}
     </div>

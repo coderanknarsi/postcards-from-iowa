@@ -19,7 +19,7 @@ import {
   type Progress,
 } from './progress';
 import { sponsorTracker } from './sponsors';
-import { getSupabase, supabaseConfigured, withTimeout } from './supabase';
+import { ensureAnonymousAuth, getAuthenticatedUserId, getSupabase, supabaseConfigured, withTimeout } from './supabase';
 import {
   chicagoPeriodKey,
   compareLeaderboardStanding,
@@ -621,14 +621,11 @@ const BOARD_CACHE_TTL_MS = 15_000;
 
 export class SupabaseLeaderboardAdapter implements LeaderboardService {
   private async ensureAnonymousSession(): Promise<string> {
-    const supabase = await getSupabase();
-    const { data: existing } = await supabase.auth.getSession();
-    if (existing.session?.user) return existing.session.user.id;
-    const { data, error } = await withTimeout(supabase.auth.signInAnonymously());
-    if (error || !data.user) {
-      throw new Error(error?.message ?? 'Could not create an anonymous leaderboard session.');
+    const uid = await ensureAnonymousAuth({ throwOnError: true });
+    if (!uid) {
+      throw new Error('Could not create an anonymous leaderboard session.');
     }
-    return data.user.id;
+    return uid;
   }
 
   async joinOrUpdateProfile(
@@ -683,9 +680,9 @@ export class SupabaseLeaderboardAdapter implements LeaderboardService {
   async getMyPrivateContact(progress: Progress): Promise<PrivatePrizeContact | null> {
     if (!progress.leaderboardProfile) return null;
     try {
+      const uid = await getAuthenticatedUserId();
+      if (!uid) return null;
       const supabase = await getSupabase();
-      const { data: sessionData } = await supabase.auth.getSession();
-      if (!sessionData.session?.user) return null;
       const { data, error } = await withTimeout(supabase.rpc('get_my_private_contact'));
       if (error || !data || typeof data !== 'object') return null;
       const raw = data as Record<string, unknown>;
@@ -705,7 +702,11 @@ export class SupabaseLeaderboardAdapter implements LeaderboardService {
     try {
       await this.ensureAnonymousSession();
       const supabase = await getSupabase();
-      const batch = settled.pendingXpQueue.slice(0, 35);
+      const batch = settled.pendingXpQueue.slice(0, 35).map((ev) => ({
+        ...ev,
+        timingVersion: ev.timingVersion ?? ev.proof?.timingVersion ?? 1,
+        boardVersion: ev.boardVersion ?? ev.proof?.boardVersion ?? (ev.proof?.v === 2 ? 2 : 1),
+      }));
       const { data, error } = await withTimeout(
         supabase.functions.invoke('award-xp', {
           body: { events: batch, deviceHash: getDeviceInstallHash() },
@@ -866,10 +867,9 @@ export class SupabaseLeaderboardAdapter implements LeaderboardService {
   async listMyAwards(progress: Progress): Promise<PrizeAward[]> {
     if (!progress.leaderboardProfile) return [];
     try {
-      const supabase = await getSupabase();
-      const { data: sessionData } = await supabase.auth.getSession();
-      const uid = sessionData.session?.user.id;
+      const uid = await getAuthenticatedUserId();
       if (!uid) return [];
+      const supabase = await getSupabase();
       const { data, error } = await withTimeout(
         supabase
           .from('prize_awards')
@@ -1012,9 +1012,9 @@ export function setLeaderboardService(next: LeaderboardService): void {
 export async function deleteRemotePlayerData(): Promise<boolean> {
   if (!supabaseConfigured) return false;
   try {
+    const uid = await getAuthenticatedUserId();
+    if (!uid) return false;
     const supabase = await getSupabase();
-    const { data: sessionData } = await supabase.auth.getSession();
-    if (!sessionData.session?.user) return false;
     await withTimeout(supabase.rpc('delete_my_player_data'));
     await supabase.auth.signOut().catch(() => undefined);
     return true;

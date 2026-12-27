@@ -9,7 +9,8 @@ import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { APP_NAME, PACKAGE_ID } from './brand';
-import { trackCommunityPostcardShared, trackEvent } from './analytics';
+import { trackCommunityPostcardShared, trackEvent, trackPostcardShared } from './analytics';
+import { formatCommunityPostcardCredit, sanitizePostcardCounty } from './postcardAttribution';
 
 export const PLAY_STORE_URL = `https://play.google.com/store/apps/details?id=${PACKAGE_ID}`;
 export const APP_STORE_URL = 'https://apps.apple.com/app/id6840385676';
@@ -451,8 +452,9 @@ export async function renderShareablePostcardBlob(input: ShareablePostcardInput)
     ctx.drawImage(img, drawX, drawY, drawW, drawH);
     ctx.restore();
 
-    // Clean county tag pill on photo corner
-    const countyTag = [input.town?.trim(), input.county.trim()].filter(Boolean).join(' · ') || 'Iowa';
+    // Clean county tag pill on photo corner (never "Unknown County")
+    const safeCounty = sanitizePostcardCounty(input.county, 'Iowa');
+    const countyTag = [input.town?.trim(), safeCounty].filter(Boolean).join(' · ') || 'Iowa';
     ctx.save();
     ctx.font = '700 20px "Fredoka", "Nunito", system-ui, sans-serif';
     const pillPadX = 18;
@@ -467,7 +469,7 @@ export async function renderShareablePostcardBlob(input: ShareablePostcardInput)
     ctx.fillText(countyTag, pillX + pillPadX, pillY + 20, pillW - pillPadX * 2);
     ctx.restore();
 
-    // Bottom clean typography strip (Title + Photo by [Name] + clean download footer)
+    // Bottom clean typography strip (Title + attribution + clean download footer)
     const textX = 42;
     const maxTextW = 790;
 
@@ -477,10 +479,12 @@ export async function renderShareablePostcardBlob(input: ShareablePostcardInput)
     const titleLines = wrapCanvasText(ctx, input.title || `Greetings from ${countyTag}`, maxTextW, 1);
     ctx.fillText(titleLines[0] ?? input.title, textX, 666);
 
-    if (input.credit?.trim()) {
+    const formattedCredit = formatCommunityPostcardCredit(input.credit);
+    if (formattedCredit.label) {
       ctx.fillStyle = '#7c4f24';
       ctx.font = '700 21px "Fredoka", "Nunito", system-ui, sans-serif';
-      ctx.fillText(`Photo by ${input.credit.trim()}`, textX, 702, maxTextW);
+      const creditText = formattedCredit.isOfficial ? formattedCredit.label : `Photo by ${formattedCredit.label}`;
+      ctx.fillText(creditText, textX, 702, maxTextW);
     }
 
     // Clean download footer (always clean regardless of referral code)
@@ -509,7 +513,7 @@ export async function renderShareablePostcardBlob(input: ShareablePostcardInput)
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = '800 11.5px system-ui, sans-serif';
-    const stampPlace = (input.town?.trim() || input.county.replace(/ County$/i, '') || 'IOWA')
+    const stampPlace = (input.town?.trim() || safeCounty.replace(/ County$/i, '') || 'IOWA')
       .toUpperCase()
       .slice(0, 13);
     ctx.fillText(stampPlace, 0, -18);
@@ -565,18 +569,25 @@ export async function copyPostcardShareLink(input: {
   inviteCode?: string | null;
   surface?: SharePayload['surface'];
 }): Promise<boolean> {
+  const safeCounty = sanitizePostcardCounty(input.county, 'Iowa');
   const url = buildPlayShareUrl(input.inviteCode);
   const text = buildNeighborSnapshotShareText({
     title: input.title,
     town: input.town,
-    county: input.county,
+    county: safeCounty,
     credit: input.credit,
   });
   const ok = await copyToClipboard(`${text}\n${url}`);
   if (ok) {
     trackCommunityPostcardShared({
       mode: 'text',
-      county: input.county,
+      county: safeCounty,
+      surface: input.surface ?? 'postcard',
+    });
+    trackPostcardShared({
+      postcard_id: postcardExportFilename(input.title, safeCounty),
+      county: safeCounty,
+      mode: 'text',
       surface: input.surface ?? 'postcard',
     });
   }
@@ -593,16 +604,22 @@ export async function sharePostcardImageOrText(
   input: ShareablePostcardInput,
   preRenderedBlob?: Blob | null,
 ): Promise<{ outcome: ShareOutcome; mode: 'image' | 'text' }> {
-  const url = buildPlayShareUrl(input.inviteCode);
+  const safeCounty = sanitizePostcardCounty(input.county, 'Iowa');
+  const safeInput: ShareablePostcardInput = { ...input, county: safeCounty };
+  const url = buildPlayShareUrl(safeInput.inviteCode);
   const text = buildNeighborSnapshotShareText({
-    title: input.title,
-    town: input.town,
-    county: input.county,
-    credit: input.credit,
+    title: safeInput.title,
+    town: safeInput.town,
+    county: safeCounty,
+    credit: safeInput.credit,
   });
-  const surface = input.surface ?? 'postcard';
-  const filename = postcardExportFilename(input.title, input.county);
-  const blob = preRenderedBlob !== undefined ? preRenderedBlob : await renderShareablePostcardBlob(input);
+  const surface = safeInput.surface ?? 'postcard';
+  const filename = postcardExportFilename(safeInput.title, safeCounty);
+  const blob = preRenderedBlob !== undefined ? preRenderedBlob : await renderShareablePostcardBlob(safeInput);
+  const recordShared = (mode: 'image' | 'text') => {
+    trackCommunityPostcardShared({ mode, county: safeCounty, surface });
+    trackPostcardShared({ postcard_id: filename, county: safeCounty, mode, surface });
+  };
 
   if (Capacitor.isNativePlatform()) {
     try {
@@ -617,13 +634,13 @@ export async function sharePostcardImageOrText(
               directory: Directory.Cache,
             });
             await Share.share({
-              title: `${input.title} — ${APP_NAME}`,
+              title: `${safeInput.title} — ${APP_NAME}`,
               text,
               url,
               files: [written.uri],
               dialogTitle: 'Share Iowa Postcard',
             });
-            trackCommunityPostcardShared({ mode: 'image', county: input.county, surface });
+            recordShared('image');
             return { outcome: 'shared', mode: 'image' };
           } catch (err) {
             if (isUserCancelError(err)) return { outcome: 'cancelled', mode: 'image' };
@@ -631,12 +648,12 @@ export async function sharePostcardImageOrText(
           }
         }
         await Share.share({
-          title: `${input.title} — ${APP_NAME}`,
+          title: `${safeInput.title} — ${APP_NAME}`,
           text,
           url,
           dialogTitle: 'Share Iowa Postcard',
         });
-        trackCommunityPostcardShared({ mode: 'text', county: input.county, surface });
+        recordShared('text');
         return { outcome: 'shared', mode: 'text' };
       }
     } catch (err) {
@@ -653,10 +670,10 @@ export async function sharePostcardImageOrText(
         try {
           await navigator.share({
             files: [file],
-            title: `${input.title} — ${APP_NAME}`,
+            title: `${safeInput.title} — ${APP_NAME}`,
             text: `${text}\n${url}`,
           });
-          trackCommunityPostcardShared({ mode: 'image', county: input.county, surface });
+          recordShared('image');
           return { outcome: 'shared', mode: 'image' };
         } catch (err) {
           if (isUserCancelError(err)) return { outcome: 'cancelled', mode: 'image' };
@@ -666,7 +683,7 @@ export async function sharePostcardImageOrText(
 
     try {
       downloadPostcardJpeg(blob, filename);
-      trackCommunityPostcardShared({ mode: 'image', county: input.county, surface });
+      recordShared('image');
       return { outcome: 'shared', mode: 'image' };
     } catch {
       // Fall through to text share below.
@@ -674,14 +691,334 @@ export async function sharePostcardImageOrText(
   }
 
   const outcome = await shareContent({
-    title: `${input.title} — ${APP_NAME}`,
+    title: `${safeInput.title} — ${APP_NAME}`,
     text,
     url,
     dialogTitle: 'Share Iowa Postcard',
     surface,
   });
   if (outcome === 'shared' || outcome === 'copied') {
-    trackCommunityPostcardShared({ mode: 'text', county: input.county, surface });
+    recordShared('text');
+  }
+  return { outcome, mode: 'text' };
+}
+
+/* ---------- Clean Shareable County Completion Graphic (Zero Third-Party Sponsor Branding) ---------- */
+
+export interface ShareableCountyCompletionInput {
+  county: string;
+  seat?: string;
+  masteryTier: 'none' | 'bronze' | 'silver' | 'gold';
+  starsEarned: number;
+  maxStars: number;
+  completionDateLabel: string;
+  /** Up to 3 official discovered postcard photo URLs from this county. */
+  postcardPhotoUrls?: string[];
+  inviteCode?: string | null;
+}
+
+/**
+ * Pure metadata/caption builder for County Completion sharing.
+ * Guaranteed strictly free of third-party sponsor names, taglines, or logos.
+ */
+export function buildCountyCompletionShareSpec(input: ShareableCountyCompletionInput): {
+  filename: string;
+  headline: string;
+  subtitle: string;
+  tierBadge: string;
+  footer: string;
+  shareText: string;
+  shareUrl: string;
+  sponsorLogosCount: 0;
+} {
+  const safeCounty = sanitizePostcardCounty(input.county, 'Iowa');
+  const shortCounty = safeCounty.replace(/\s+County$/i, '').trim() || safeCounty;
+  const slug = shortCounty.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'iowa';
+  const tierBadge =
+    input.masteryTier === 'gold'
+      ? 'GOLD COUNTY STAMP ★'
+      : input.masteryTier === 'silver'
+        ? 'SILVER COUNTY STAMP'
+        : 'BRONZE COUNTY STAMP';
+  const shareUrl = buildPlayShareUrl(input.inviteCode);
+  const subtitle = [input.seat?.trim(), `${input.starsEarned}/${input.maxStars} ★`, input.completionDateLabel]
+    .filter(Boolean)
+    .join(' · ');
+  const shareText = `I just stamped ${safeCounty} in my Iowa Passport (${input.starsEarned}/${input.maxStars} ★ — ${tierBadge}) in ${APP_NAME}! 🦝📮`;
+  return {
+    filename: `iowa-passport-${slug}-county.jpg`,
+    headline: `${safeCounty} Complete!`,
+    subtitle,
+    tierBadge,
+    footer: PRINTED_POSTCARD_FOOTER,
+    shareText,
+    shareUrl,
+    sponsorLogosCount: 0,
+  };
+}
+
+/**
+ * Renders a clean 1080x1080 County Completion Passport Graphic JPEG on an offscreen canvas.
+ * STRICTLY ZERO third-party sponsor branding, logos, or promotional tags.
+ */
+export async function renderShareableCountyCompletionBlob(
+  input: ShareableCountyCompletionInput,
+): Promise<Blob | null> {
+  if (typeof document === 'undefined') return null;
+  const spec = buildCountyCompletionShareSpec(input);
+
+  try {
+    const width = 1080;
+    const height = 1080;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    // Warm cream passport parchment background
+    ctx.fillStyle = '#fff9ec';
+    ctx.fillRect(0, 0, width, height);
+    ctx.strokeStyle = '#dfcaa3';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(12, 12, width - 24, height - 24);
+
+    // Classic red & blue airmail bars top and bottom
+    const drawAirmail = (y: number) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(18, y, width - 36, 14);
+      ctx.clip();
+      ctx.fillStyle = '#fff9ec';
+      ctx.fillRect(18, y, width - 36, 14);
+      for (let x = -36; x < width + 36; x += 42) {
+        ctx.fillStyle = '#cf3f32';
+        ctx.beginPath();
+        ctx.moveTo(x, y + 14);
+        ctx.lineTo(x + 12, y);
+        ctx.lineTo(x + 26, y);
+        ctx.lineTo(x + 14, y + 14);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#2d6eb5';
+        ctx.beginPath();
+        ctx.moveTo(x + 21, y + 14);
+        ctx.lineTo(x + 33, y);
+        ctx.lineTo(x + 47, y);
+        ctx.lineTo(x + 35, y + 14);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+    drawAirmail(18);
+    drawAirmail(height - 32);
+
+    // Header
+    ctx.fillStyle = '#b45309';
+    ctx.font = '800 22px "Fredoka", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('MY IOWA PASSPORT · COUNTY STAMP', width / 2, 92);
+
+    ctx.fillStyle = '#4a2910';
+    ctx.font = '900 54px "Fredoka", system-ui, sans-serif';
+    ctx.fillText(spec.headline, width / 2, 158, width - 96);
+
+    ctx.fillStyle = '#7c4f24';
+    ctx.font = '700 26px "Fredoka", system-ui, sans-serif';
+    ctx.fillText(spec.subtitle, width / 2, 206, width - 96);
+
+    // Load up to 3 county postcard images
+    const loadedImgs: HTMLImageElement[] = [];
+    for (const src of (input.postcardPhotoUrls ?? []).slice(0, 3)) {
+      const loaded = await loadCorsImage(src);
+      if (loaded && loaded.naturalWidth > 0 && loaded.naturalHeight > 0) {
+        loadedImgs.push(loaded);
+      }
+    }
+
+    const galleryY = 248;
+    const galleryH = 440;
+    if (loadedImgs.length > 0) {
+      const gap = 22;
+      const totalW = width - 96;
+      const tileW = (totalW - gap * (loadedImgs.length - 1)) / loadedImgs.length;
+      loadedImgs.forEach((img, idx) => {
+        const tx = 48 + idx * (tileW + gap);
+        ctx.save();
+        drawRoundedRectPath(ctx, tx - 4, galleryY - 4, tileW + 8, galleryH + 8, 22);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        drawRoundedRectPath(ctx, tx, galleryY, tileW, galleryH, 18);
+        ctx.clip();
+        const imgRatio = img.naturalWidth / img.naturalHeight;
+        const boxRatio = tileW / galleryH;
+        let dw = tileW;
+        let dh = galleryH;
+        let dx = tx;
+        let dy = galleryY;
+        if (imgRatio > boxRatio) {
+          dw = galleryH * imgRatio;
+          dx = tx - (dw - tileW) / 2;
+        } else {
+          dh = tileW / imgRatio;
+          dy = galleryY - (dh - galleryH) / 2;
+        }
+        ctx.drawImage(img, dx, dy, dw, dh);
+        ctx.restore();
+      });
+    } else {
+      ctx.save();
+      drawRoundedRectPath(ctx, 96, galleryY, width - 192, galleryH, 24);
+      ctx.fillStyle = '#f6e7c8';
+      ctx.fill();
+      ctx.strokeStyle = '#d3b27e';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Center Bronze / Silver / Gold Passport Stamp Seal
+    const sealColor =
+      input.masteryTier === 'gold'
+        ? '#d99b1e'
+        : input.masteryTier === 'silver'
+          ? '#64748b'
+          : '#b4692c';
+    ctx.save();
+    ctx.translate(width / 2, 818);
+    ctx.rotate(-0.04);
+    drawRoundedRectPath(ctx, -260, -68, 520, 136, 22);
+    ctx.fillStyle = '#fffdf7';
+    ctx.fill();
+    ctx.strokeStyle = sealColor;
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    ctx.setLineDash([8, 6]);
+    ctx.lineWidth = 2;
+    drawRoundedRectPath(ctx, -246, -54, 492, 108, 14);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = sealColor;
+    ctx.font = '900 28px "Fredoka", system-ui, sans-serif';
+    ctx.fillText(spec.tierBadge, 0, -10);
+    ctx.fillStyle = '#4a2910';
+    ctx.font = '800 22px "Fredoka", system-ui, sans-serif';
+    ctx.fillText(`${input.starsEarned} / ${input.maxStars} STARS · ${input.completionDateLabel.toUpperCase()}`, 0, 28);
+    ctx.restore();
+
+    // Clean download footer (zero sponsor branding)
+    ctx.fillStyle = '#9a5b18';
+    ctx.font = '700 22px "Fredoka", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(spec.footer, width / 2, 1004);
+
+    return await new Promise<Blob | null>((resolve) => {
+      try {
+        canvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.9);
+      } catch {
+        resolve(null);
+      }
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function shareCountyCompletionGraphic(
+  input: ShareableCountyCompletionInput,
+): Promise<{ outcome: ShareOutcome; mode: 'image' | 'text' }> {
+  const spec = buildCountyCompletionShareSpec(input);
+  const blob = await renderShareableCountyCompletionBlob(input);
+  const recordShared = (mode: 'image' | 'text') => {
+    trackPostcardShared({
+      postcard_id: spec.filename,
+      county: sanitizePostcardCounty(input.county, 'Iowa'),
+      mode,
+      surface: 'postcard',
+    });
+  };
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const can = await Share.canShare();
+      if (can.value) {
+        if (blob) {
+          try {
+            const base64 = await blobToBase64(blob);
+            const written = await Filesystem.writeFile({
+              path: spec.filename,
+              data: base64,
+              directory: Directory.Cache,
+            });
+            await Share.share({
+              title: `${spec.headline} — ${APP_NAME}`,
+              text: spec.shareText,
+              url: spec.shareUrl,
+              files: [written.uri],
+              dialogTitle: 'Share County Stamp',
+            });
+            recordShared('image');
+            return { outcome: 'shared', mode: 'image' };
+          } catch (err) {
+            if (isUserCancelError(err)) return { outcome: 'cancelled', mode: 'image' };
+          }
+        }
+        await Share.share({
+          title: `${spec.headline} — ${APP_NAME}`,
+          text: spec.shareText,
+          url: spec.shareUrl,
+          dialogTitle: 'Share County Stamp',
+        });
+        recordShared('text');
+        return { outcome: 'shared', mode: 'text' };
+      }
+    } catch (err) {
+      if (isUserCancelError(err)) return { outcome: 'cancelled', mode: 'text' };
+    }
+  }
+
+  if (blob) {
+    const file = new File([blob], spec.filename, { type: 'image/jpeg' });
+    if (isMobileTouchWebShareAvailable() && typeof navigator.share === 'function') {
+      const canShareFiles =
+        typeof navigator.canShare === 'function' ? navigator.canShare({ files: [file] }) : false;
+      if (canShareFiles) {
+        try {
+          await navigator.share({
+            files: [file],
+            title: `${spec.headline} — ${APP_NAME}`,
+            text: `${spec.shareText}\n${spec.shareUrl}`,
+          });
+          recordShared('image');
+          return { outcome: 'shared', mode: 'image' };
+        } catch (err) {
+          if (isUserCancelError(err)) return { outcome: 'cancelled', mode: 'image' };
+        }
+      }
+    }
+
+    try {
+      downloadPostcardJpeg(blob, spec.filename);
+      recordShared('image');
+      return { outcome: 'shared', mode: 'image' };
+    } catch {
+      // Fall through to text share below.
+    }
+  }
+
+  const outcome = await shareContent({
+    title: `${spec.headline} — ${APP_NAME}`,
+    text: spec.shareText,
+    url: spec.shareUrl,
+    dialogTitle: 'Share County Stamp',
+    surface: 'postcard',
+  });
+  if (outcome === 'shared' || outcome === 'copied') {
+    recordShared('text');
   }
   return { outcome, mode: 'text' };
 }

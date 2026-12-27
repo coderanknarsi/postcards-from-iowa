@@ -50,6 +50,45 @@ function copyCampaignPostcardsPlugin(): Plugin {
 }
 
 /**
+ * Serves & copies `reports/level-audit.json` into `dist-admin/reports/level-audit.json` so the
+ * private Operations Console's Level Quality & Health tab displays static `levels:verify` output
+ * without rebuilding behavioral analytics charts or bundling report JSON into the player app.
+ */
+function copyLevelAuditReportPlugin(): Plugin {
+  const reportFile = path.resolve(__dirname, 'reports/level-audit.json');
+  const outDir = path.resolve(__dirname, 'dist-admin/reports');
+  const serveReport = (req: { url?: string }, res: { setHeader: (k: string, v: string) => void; statusCode: number; end: (s?: string) => void }, next: () => void) => {
+    const cleanUrl = (req.url ?? '').split('?')[0];
+    if (cleanUrl !== '/reports/level-audit.json') {
+      next();
+      return;
+    }
+    if (!fs.existsSync(reportFile)) {
+      res.statusCode = 404;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ error: 'level-audit.json not generated yet. Run npm run levels:verify.' }));
+      return;
+    }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    fs.createReadStream(reportFile).pipe(res as unknown as NodeJS.WritableStream);
+  };
+  return {
+    name: 'copy-level-audit-report',
+    configureServer(server) {
+      server.middlewares.use(serveReport);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(serveReport);
+    },
+    closeBundle() {
+      if (!fs.existsSync(reportFile)) return;
+      fs.mkdirSync(outDir, { recursive: true });
+      fs.copyFileSync(reportFile, path.join(outDir, 'level-audit.json'));
+    },
+  };
+}
+
+/**
  * Maps clean `/partners` URLs to `/partners.html` during `dev:admin` and `preview:admin`, matching `vercel.json`.
  */
 function partnersRouteRewritePlugin(): Plugin {
@@ -82,7 +121,7 @@ export default defineConfig({
   root: 'admin',
   envDir: '..',
   publicDir: 'public',
-  plugins: [react(), copyCampaignPostcardsPlugin(), partnersRouteRewritePlugin()],
+  plugins: [react(), copyCampaignPostcardsPlugin(), copyLevelAuditReportPlugin(), partnersRouteRewritePlugin()],
   server: {
     port: 5174,
     strictPort: false,

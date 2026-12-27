@@ -38,7 +38,97 @@ interface IncomingEvent {
   clearMs?: number;
   tileCount?: number;
   streak?: number;
+  timingVersion?: 1 | 2;
+  boardVersion?: 1 | 2;
   proof?: Record<string, unknown> | null;
+}
+
+const VALID_ACTION_TAGS = new Set(['S', 'P', 'A', 'H', 'C', 'R', 'U']);
+
+function resolveEventVersions(ev: IncomingEvent): { timingVersion: 1 | 2; boardVersion: 1 | 2 } {
+  const proofTiming = ev.proof?.timingVersion;
+  const timingVersion: 1 | 2 = ev.timingVersion === 2 || proofTiming === 2 ? 2 : 1;
+  const proofBoard = ev.proof?.boardVersion;
+  const boardVersion: 1 | 2 =
+    ev.boardVersion === 2 || proofBoard === 2
+      ? 2
+      : ev.boardVersion === 1 || proofBoard === 1
+        ? 1
+        : ev.proof?.v === 2
+          ? 2
+          : 1;
+  return { timingVersion, boardVersion };
+}
+
+function validateProofShapeAndPlausibility(
+  ev: IncomingEvent,
+  timingVersion: 1 | 2,
+): { ok: true; totalSteps: number } | { ok: false; kind: string; detail: string } {
+  const proof = ev.proof;
+  if (!proof || typeof proof !== 'object') {
+    return { ok: true, totalSteps: 0 };
+  }
+  const v = proof.v;
+  if (v !== 1 && v !== 2) {
+    return { ok: false, kind: 'invalid_proof_shape', detail: `Unsupported proof.v=${String(v)}` };
+  }
+  if (proof.timingVersion !== undefined && proof.timingVersion !== 1 && proof.timingVersion !== 2) {
+    return { ok: false, kind: 'invalid_proof_shape', detail: `Invalid timingVersion=${String(proof.timingVersion)}` };
+  }
+  if (proof.boardVersion !== undefined && proof.boardVersion !== 1 && proof.boardVersion !== 2) {
+    return { ok: false, kind: 'invalid_proof_shape', detail: `Invalid boardVersion=${String(proof.boardVersion)}` };
+  }
+  if (typeof proof.levelKey !== 'string' || !proof.levelKey.trim() || (ev.levelKey && proof.levelKey !== ev.levelKey)) {
+    return { ok: false, kind: 'invalid_proof_shape', detail: `Proof levelKey mismatch (${String(proof.levelKey)})` };
+  }
+  const totalSteps = Number(proof.totalSteps);
+  if (!Number.isInteger(totalSteps) || totalSteps < 1 || totalSteps > 180_000) {
+    return { ok: false, kind: 'invalid_proof_shape', detail: `Invalid proof.totalSteps=${String(proof.totalSteps)}` };
+  }
+  const actions = proof.actions;
+  if (!Array.isArray(actions) || actions.length === 0 || actions.length > 600) {
+    return { ok: false, kind: 'invalid_proof_shape', detail: `Invalid proof.actions count` };
+  }
+
+  let prevStep = 0;
+  let usedBoosterInProof = false;
+  for (const rawEntry of actions) {
+    if (!rawEntry || typeof rawEntry !== 'object') {
+      return { ok: false, kind: 'invalid_proof_shape', detail: 'Malformed proof action entry' };
+    }
+    const entry = rawEntry as { step?: unknown; t?: unknown };
+    if (!Number.isInteger(entry.step) || (entry.step as number) < prevStep || (entry.step as number) > totalSteps) {
+      return { ok: false, kind: 'invalid_proof_shape', detail: 'Out-of-order proof action step' };
+    }
+    if (typeof entry.t !== 'string' || !VALID_ACTION_TAGS.has(entry.t)) {
+      return { ok: false, kind: 'invalid_proof_shape', detail: `Unknown proof action tag ${String(entry.t)}` };
+    }
+    prevStep = entry.step as number;
+    if (entry.t !== 'S' && entry.t !== 'U') {
+      usedBoosterInProof = true;
+    }
+  }
+
+  if (usedBoosterInProof && (ev.usedBooster === false || ev.stars === 3)) {
+    return {
+      ok: false,
+      kind: 'proof_booster_mismatch',
+      detail: `${ev.levelKey ?? ev.ref} claimed clean 3★ despite booster action in replay proof`,
+    };
+  }
+
+  if (timingVersion === 2 && typeof ev.clearSeconds === 'number' && ev.clearSeconds > 0) {
+    const minNormalizedSeconds = Math.floor((totalSteps * 20) / 1000) - 1;
+    if (ev.clearSeconds < minNormalizedSeconds) {
+      return {
+        ok: false,
+        kind: 'fast_clear',
+        detail: `${ev.levelKey ?? ev.ref} clearSeconds=${ev.clearSeconds}s < normalized proof floor ${minNormalizedSeconds}s`,
+      };
+    }
+  }
+
+  return { ok: true, totalSteps };
 }
 
 Deno.serve(async (req: Request) => {
@@ -146,19 +236,30 @@ Deno.serve(async (req: Request) => {
       continue;
     }
 
+    const { timingVersion, boardVersion } = resolveEventVersions(ev);
+    const proofCheck = validateProofShapeAndPlausibility(ev, timingVersion);
+    if (!proofCheck.ok) {
+      await admin.from('anomaly_flags').insert({
+        player_id: playerId,
+        severity: 'high',
+        kind: proofCheck.kind,
+        detail: proofCheck.detail,
+      });
+      acceptedIds.push(ev.id);
+      continue;
+    }
+
     // Enforce physical clear-time floor & record clean 3-star Daily Puzzle speed tiebreaker.
     if (ev.kind === 'daily_clear' || ev.kind === 'daily_speed') {
       const isCleanThreeStar = ev.stars === 3 && !ev.usedBooster;
       if (isCleanThreeStar && typeof ev.clearMs === 'number' && ev.clearMs > 0) {
         const refDate = ev.ref.slice(0, 10);
         const safeTileCount = Math.max(16, Math.min(2500, Math.round(ev.tileCount ?? 144)));
-        const proofSteps =
-          ev.proof && typeof (ev.proof as { totalSteps?: unknown }).totalSteps === 'number'
-            ? Number((ev.proof as { totalSteps: number }).totalSteps)
-            : 0;
+        const proofSteps = proofCheck.totalSteps;
+        const stepFloorPerUnit = timingVersion === 2 ? 19 : 9;
         const minFloorMs = Math.max(
           minPhysicalDailyClearMs(safeTileCount),
-          proofSteps > 0 ? Math.floor(proofSteps * 9) : 0,
+          proofSteps > 0 ? Math.floor(proofSteps * stepFloorPerUnit) : 0,
         );
         const roundedMs = Math.round(ev.clearMs);
 
@@ -167,7 +268,7 @@ Deno.serve(async (req: Request) => {
             player_id: playerId,
             severity: 'high',
             kind: 'daily_speed_below_physical_floor',
-            detail: `Daily ${refDate} reported ${roundedMs}ms < physical floor ${minFloorMs}ms (${safeTileCount} tiles)`,
+            detail: `Daily ${refDate} reported ${roundedMs}ms < physical floor ${minFloorMs}ms (${safeTileCount} tiles, tv=${timingVersion})`,
           });
           acceptedIds.push(ev.id);
           continue;
@@ -187,6 +288,8 @@ Deno.serve(async (req: Request) => {
               chicago_day: chicagoDay,
               clear_ms: roundedMs,
               tile_count: safeTileCount,
+              timing_version: timingVersion,
+              board_version: boardVersion,
               updated_at: new Date().toISOString(),
             });
           }
@@ -295,6 +398,8 @@ Deno.serve(async (req: Request) => {
       level_key: ev.levelKey ?? null,
       clear_seconds: safeClearSeconds,
       proof: ev.proof ?? null,
+      timing_version: timingVersion,
+      board_version: boardVersion,
     });
 
     if (!insErr) {

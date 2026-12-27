@@ -631,7 +631,7 @@ export async function auditAdminCandidateProofs(
   const { data, error } = await withTimeout(
     sb
       .from('xp_events')
-      .select('level_key, proof')
+      .select('level_key, proof, timing_version, board_version')
       .eq('player_id', playerId)
       .not('proof', 'is', null)
       .order('created_at', { ascending: false })
@@ -639,7 +639,12 @@ export async function auditAdminCandidateProofs(
   );
   if (error) throw new Error(error.message);
 
-  const rows = (data ?? []) as Array<{ level_key: string | null; proof: ReplayProof | null }>;
+  const rows = (data ?? []) as Array<{
+    level_key: string | null;
+    proof: ReplayProof | null;
+    timing_version?: number | null;
+    board_version?: number | null;
+  }>;
   let verifiedCount = 0;
   let checkedCount = 0;
   const failedReasons: string[] = [];
@@ -649,7 +654,14 @@ export async function auditAdminCandidateProofs(
     const lvl = resolveLevelForAudit(row.level_key);
     if (!lvl) continue;
     checkedCount += 1;
-    const res = verifyReplayProof(lvl, row.proof);
+    const normalizedProof: ReplayProof = {
+      ...row.proof,
+      timingVersion:
+        row.proof.timingVersion ?? (row.timing_version === 2 ? 2 : row.timing_version === 1 ? 1 : 1),
+      boardVersion:
+        row.proof.boardVersion ?? (row.board_version === 2 ? 2 : row.board_version === 1 ? 1 : row.proof.v === 2 ? 2 : 1),
+    };
+    const res = verifyReplayProof(lvl, normalizedProof);
     if (res.valid) verifiedCount += 1;
     else if (res.reason) failedReasons.push(`${row.level_key}: ${res.reason}`);
   }

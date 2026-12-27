@@ -16,6 +16,7 @@
  *    when the license requires attribution.
  */
 import type { Chapter, Difficulty, Level, Tier } from './game';
+import { rollingCountyDifficultyTag } from './levelDifficulty';
 import { generateCampaignLayout } from './campaignLayout';
 import campaignTuning from './campaign-tuning.json';
 import americanGothic from './art/american-gothic.json';
@@ -1515,10 +1516,12 @@ export const CHAPTERS: Chapter[] = CHAPTER_DEFS.map((def, chapterIndex) => {
         : legacy;
     const next = generateCampaignLayout(live);
     const { variant, tier, columns: _tunedColumns, ...queueKnobs } = CAMPAIGN_TUNING[key] ?? {};
+    const resolvedTier = tier ?? next.difficulty.tier;
     LEVELS.push({
       ...next,
+      difficultyTag: rollingCountyDifficultyTag(stepNumber, resolvedTier),
       campaignLayout: { ...next.campaignLayout, queueVariant: variant },
-      difficulty: { ...next.difficulty, ...queueKnobs, tier: tier ?? next.difficulty.tier },
+      difficulty: { ...next.difficulty, ...queueKnobs, tier: resolvedTier },
     });
     levelIds.push(id);
     if (postcard) postcardIds.push(id);

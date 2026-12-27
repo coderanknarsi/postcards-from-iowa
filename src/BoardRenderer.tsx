@@ -1,20 +1,125 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type Dispatch, type RefObject } from 'react';
 import {
   activeLevel,
+  advanceNormalizedClockAndSimulation,
   collectorSpeedForState,
+  hasActiveSimulationWork,
+  inspectCollectorRoute,
   isComplete,
   levelHomePoints,
   remainingKeyCount,
   remainingPollen,
   SIM_STEP_SECONDS,
   type Collector,
+  type CompetitiveClockState,
   type GameAction,
   type GameState,
   type Point,
   type SlotStatus,
   type Tile,
 } from './game';
+import { createParticlePool, MAX_PARTICLES } from './particlePool';
+import { createPerfMonitor, fxBudgetForTier, type FxTier } from './perfMonitor';
 import { sfx } from './sfx';
+
+export interface BoardProgressInfo {
+  totalTiles: number;
+  remainingTiles: number;
+  clearedTiles: number;
+  totalUnits: number;
+  remainingUnits: number;
+  ratio: number;
+  percent: number;
+  milestone: 0 | 25 | 50 | 75 | 100;
+}
+
+export function computeBoardProgress(game: GameState): BoardProgressInfo {
+  const level = activeLevel(game);
+  const size = level.board.length;
+  const frozenCoords = new Set<number>();
+  for (const pt of level.campaignLayout?.frozen ?? []) {
+    frozenCoords.add(pt.y * size + pt.x);
+  }
+  const excludedFrost = new Set<number>();
+  for (const pt of level.campaignLayout?.pollination?.flowers ?? []) excludedFrost.add(pt.y * size + pt.x);
+  for (const pt of level.campaignLayout?.pollination?.region ?? []) excludedFrost.add(pt.y * size + pt.x);
+  for (const k of level.campaignLayout?.keys ?? []) excludedFrost.add(k.y * size + k.x);
+
+  let totalTiles = 0;
+  let totalUnits = 0;
+  for (let r = 0; r < size; r += 1) {
+    const row = level.board[r];
+    for (let c = 0; c < row.length; c += 1) {
+      if (row[c] !== 0) {
+        totalTiles += 1;
+        const idx = r * size + c;
+        const isInitiallyFrozen =
+          (frozenCoords.has(idx) && !excludedFrost.has(idx)) || game.board[r]?.[c]?.frostHealth === 2;
+        totalUnits += isInitiallyFrozen ? 2 : 1;
+      }
+    }
+  }
+  const safeTotal = Math.max(1, totalTiles);
+  const safeUnits = Math.max(1, totalUnits);
+  let remainingTiles = 0;
+  let remainingUnits = 0;
+  for (let r = 0; r < game.board.length; r += 1) {
+    const row = game.board[r];
+    for (let c = 0; c < row.length; c += 1) {
+      const tile = row[c];
+      if (tile.state !== 'EMPTY') {
+        remainingTiles += 1;
+        remainingUnits += tile.frostHealth === 2 ? 2 : 1;
+      }
+    }
+  }
+  const clearedTiles = Math.max(0, safeTotal - remainingTiles);
+  const clearedUnits = Math.max(0, safeUnits - remainingUnits);
+  const ratio = Math.max(0, Math.min(1, clearedUnits / safeUnits));
+  const percent = Math.round(ratio * 100);
+  const milestone: 0 | 25 | 50 | 75 | 100 =
+    ratio >= 1 ? 100 : ratio >= 0.75 ? 75 : ratio >= 0.5 ? 50 : ratio >= 0.25 ? 25 : 0;
+  return {
+    totalTiles: safeTotal,
+    remainingTiles,
+    clearedTiles,
+    totalUnits: safeUnits,
+    remainingUnits,
+    ratio,
+    percent,
+    milestone,
+  };
+}
+
+function usePrefersReducedMotion(override?: boolean): boolean {
+  const [matches, setMatches] = useState<boolean>(() => {
+    if (override !== undefined) return override;
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
+
+  useEffect(() => {
+    if (override !== undefined) {
+      setMatches(override);
+      return undefined;
+    }
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mql = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setMatches(mql.matches);
+    const onChange = (event: MediaQueryListEvent) => setMatches(event.matches);
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', onChange);
+      return () => mql.removeEventListener('change', onChange);
+    }
+    if (typeof mql.addListener === 'function') {
+      mql.addListener(onChange);
+      return () => mql.removeListener(onChange);
+    }
+    return undefined;
+  }, [override]);
+
+  return override ?? matches;
+}
 
 
 /* ---------- color helpers ---------- */
@@ -301,7 +406,7 @@ const ROAD_BOTTOM_Y = 403;
 const ROAD_WIDTH = 13;
 const CARD = { x: 1, y: 1, w: 418, h: 418, r: 20, depth: 9 };
 
-function boardMetrics(size: number): { cell: number; left: number; top: number; used: number } {
+export function boardMetrics(size: number): { cell: number; left: number; top: number; used: number } {
   const cell = Math.min(MAX_CELL_PX, GRID_PX / size);
   const used = cell * size;
   const pad = (GRID_PX - used) / 2;
@@ -319,7 +424,7 @@ function boardAxisToCanvas(coord: number, size: number, gridStart: number, roadL
   return origin + (coord + 0.5) * cell;
 }
 
-function boardPointToCanvas(gx: number, gy: number, size: number): { x: number; y: number } {
+export function boardPointToCanvas(gx: number, gy: number, size: number): { x: number; y: number } {
   return {
     x: boardAxisToCanvas(gx, size, GRID_LEFT, ROAD_LEFT_X, ROAD_RIGHT_X),
     y: boardAxisToCanvas(gy, size, GRID_TOP, ROAD_TOP_Y, ROAD_BOTTOM_Y),
@@ -359,7 +464,8 @@ function seeded(seed: number): () => number {
 }
 
 function drawBackdrop(layer: HTMLCanvasElement, size: number, dpr = SCALE) {
-  const ctx = layer.getContext('2d')!;
+  const ctx = layer.getContext('2d');
+  if (!ctx) return;
   const { cell, left, top } = boardMetrics(size);
   syncCanvasDpr(layer, dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -669,9 +775,11 @@ function getBoardCubeSprite(color: Shades, face: number, extrude: number, dpr: n
     sprite = document.createElement('canvas');
     sprite.width = Math.ceil((face + CHICLET_PAD * 2) * dpr);
     sprite.height = Math.ceil((face + extrude + CHICLET_PAD * 2) * dpr);
-    const sctx = sprite.getContext('2d')!;
-    sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawVoxelCubeAt(sctx, CHICLET_PAD, CHICLET_PAD, face, face, extrude, voxelShades(color.base));
+    const sctx = sprite.getContext('2d');
+    if (sctx) {
+      sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawVoxelCubeAt(sctx, CHICLET_PAD, CHICLET_PAD, face, face, extrude, voxelShades(color.base));
+    }
     chicletCache.set(key, sprite);
   }
   return sprite;
@@ -698,9 +806,11 @@ function getChicletSprite(color: Shades, w: number, h: number, dpr: number): HTM
     sprite = document.createElement('canvas');
     sprite.width = Math.ceil((w + CHICLET_PAD * 2) * dpr);
     sprite.height = Math.ceil((h + CHICLET_PAD * 2) * dpr);
-    const sctx = sprite.getContext('2d')!;
-    sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawBlockTileAt(sctx, CHICLET_PAD, CHICLET_PAD, w, h, color);
+    const sctx = sprite.getContext('2d');
+    if (sctx) {
+      sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawBlockTileAt(sctx, CHICLET_PAD, CHICLET_PAD, w, h, color);
+    }
     chicletCache.set(key, sprite);
   }
   return sprite;
@@ -756,7 +866,8 @@ function drawTileLayer(
   showAccessible: boolean,
   dpr = SCALE,
 ) {
-  const ctx = layer.getContext('2d')!;
+  const ctx = layer.getContext('2d');
+  if (!ctx) return;
   const size = board.length;
   const { cell, left, top } = boardMetrics(size);
   const gap = tileGap(cell);
@@ -847,21 +958,87 @@ function drawTileLayer(
         return;
       }
       drawBoardCubeCached(ctx, x, y, face, tileExt, shades(palette[tile.colorId]), dpr);
+      // Project 8: Translucent winter frost glaze preserving underlying tile color clearly (2 = intact, 1 = cracked).
+      if (tile.frostHealth === 2 || tile.frostHealth === 1) {
+        const inset = Math.max(0.5, face * 0.06);
+        const fx = x + inset;
+        const fy = y + inset;
+        const fw = face - inset * 2;
+        const fh = face - inset * 2;
+        const fr = Math.max(1.5, fw * 0.22);
+        ctx.save();
+        if (tile.frostHealth === 2) {
+          ctx.fillStyle = 'rgba(218, 244, 255, 0.44)';
+          ctx.beginPath();
+          ctx.roundRect(fx, fy, fw, fh, fr);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(235, 250, 255, 0.92)';
+          ctx.lineWidth = Math.max(1.1, face * 0.11);
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+          ctx.lineWidth = Math.max(0.85, face * 0.085);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(fx + fw * 0.2, fy + fh * 0.45);
+          ctx.lineTo(fx + fw * 0.45, fy + fh * 0.2);
+          ctx.moveTo(fx + fw * 0.52, fy + fh * 0.8);
+          ctx.lineTo(fx + fw * 0.8, fy + fh * 0.52);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = 'rgba(218, 244, 255, 0.18)';
+          ctx.beginPath();
+          ctx.roundRect(fx, fy, fw, fh, fr);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(230, 248, 255, 0.65)';
+          ctx.lineWidth = Math.max(0.75, face * 0.075);
+          ctx.stroke();
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.strokeStyle = 'rgba(18, 52, 82, 0.72)';
+          ctx.lineWidth = Math.max(1.2, face * 0.12);
+          ctx.beginPath();
+          ctx.moveTo(fx + fw * 0.18, fy + fh * 0.22);
+          ctx.lineTo(fx + fw * 0.48, fy + fh * 0.46);
+          ctx.lineTo(fx + fw * 0.36, fy + fh * 0.78);
+          ctx.moveTo(fx + fw * 0.48, fy + fh * 0.46);
+          ctx.lineTo(fx + fw * 0.82, fy + fh * 0.62);
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)';
+          ctx.lineWidth = Math.max(0.7, face * 0.065);
+          ctx.beginPath();
+          ctx.moveTo(fx + fw * 0.18, fy + fh * 0.22);
+          ctx.lineTo(fx + fw * 0.48, fy + fh * 0.46);
+          ctx.lineTo(fx + fw * 0.36, fy + fh * 0.78);
+          ctx.moveTo(fx + fw * 0.48, fy + fh * 0.46);
+          ctx.lineTo(fx + fw * 0.82, fy + fh * 0.62);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
       if (tile.keyHex) {
-        // Recessed dark keyhole cavity + glossy color-matched Key icon (Colony Flow style).
-        const pad = Math.max(0.8, face * 0.08);
+        // High-contrast recessed dark keyhole cavity + bright outer rim + glossy color-matched Key icon.
+        // Ensures even an unpulsed 1x1 board key reads immediately against dark or saturated tile art.
+        const pad = Math.max(0.6, face * 0.06);
         const kx = x + pad;
         const ky = y + pad;
         const kw = face - pad * 2;
         const kh = face - pad * 2;
-        const kr = Math.max(2, kw * 0.28);
+        const kr = Math.max(2.2, kw * 0.28);
         ctx.save();
-        ctx.fillStyle = 'rgba(26, 20, 32, 0.88)';
+        ctx.shadowColor = 'rgba(255, 245, 190, 0.55)';
+        ctx.shadowBlur = Math.max(3, face * 0.25);
+        ctx.fillStyle = '#18111f';
         ctx.beginPath();
         ctx.roundRect(kx, ky, kw, kh, kr);
         ctx.fill();
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-        ctx.lineWidth = Math.max(0.6, face * 0.05);
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = 'rgba(255, 247, 214, 0.92)';
+        ctx.lineWidth = Math.max(1.1, face * 0.09);
+        ctx.stroke();
+        ctx.strokeStyle = tile.keyHex;
+        ctx.lineWidth = Math.max(0.7, face * 0.055);
+        ctx.beginPath();
+        ctx.roundRect(kx + 1, ky + 1, Math.max(2, kw - 2), Math.max(2, kh - 2), Math.max(1.5, kr - 1));
         ctx.stroke();
 
         // Diagonal glossy key centered over the socket (slightly oversized so it pops cleanly at 32x32).
@@ -1299,144 +1476,71 @@ interface PerimeterFlightSample {
   cubeTopY: number;
 }
 
+/** Tight corner-rounding radius (in grid steps) applied strictly at 90-degree path turns. */
+const ROUTE_CORNER_RADIUS = 0.36;
+
 /**
- * The route a raccoon walks (the engine's own route is only used for timing). Raccoons stay on the rail as long
- * as possible: they ride it from the basket to the rail spot with the shortest open hop to their tile, then cut
- * straight in through the cleared area instead of weaving along tile edges. Returning raccoons walk the same way back.
- * The result has the same number of points as the engine route, evenly spaced, so progress and timing
- * along it are unchanged.
+ * Pure renderer-level waypoint sampler for an authoritative engine route (`collector.path`).
+ * Straight perimeter-road and off-road runs stay 100% locked onto grid/road centerlines,
+ * while genuine 90-degree turns curve cleanly inside +/-0.36 steps of the turn waypoint
+ * (restored from commit `06ff335`, replacing the 5-waypoint box-prefilter B-spline that cut corners).
  */
-function displayRoute(collector: Collector, board: Tile[][]): Point[] {
-  const size = board.length;
-  const enginePath = collector.path;
-  const steps = enginePath.length - 1;
-  if (steps < 1) return enginePath;
-  const target = collector.target;
-  const w = size + 2;
-  const idx = (x: number, y: number) => (y + 1) * w + (x + 1);
-  const onRoad = (x: number, y: number) => x === -1 || y === -1 || x === size || y === size;
-  const inBounds = (x: number, y: number) => x >= -1 && y >= -1 && x <= size && y <= size;
-  const open = (x: number, y: number) =>
-    onRoad(x, y) || (inBounds(x, y) && board[y]?.[x]?.state === 'EMPTY');
-
-  // Road distance from the hive around the ring.
-  const home = { x: Math.floor(size / 2), y: size };
-  const roadDist = new Int32Array(w * w).fill(-1);
-  const roadParent = new Int32Array(w * w).fill(-1);
-  const ring: number[] = [idx(home.x, home.y)];
-  roadDist[ring[0]] = 0;
-  for (let h = 0; h < ring.length; h += 1) {
-    const u = ring[h];
-    const ux = (u % w) - 1;
-    const uy = Math.floor(u / w) - 1;
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const vx = ux + dx;
-      const vy = uy + dy;
-      if (!inBounds(vx, vy) || !onRoad(vx, vy)) continue;
-      const v = idx(vx, vy);
-      if (roadDist[v] >= 0) continue;
-      roadDist[v] = roadDist[u] + 1;
-      roadParent[v] = u;
-      ring.push(v);
-    }
+export function sampleAuthoritativeRoutePoint(
+  path: readonly Point[],
+  progressAt: number,
+  size: number,
+): { x: number; y: number; tx: number; ty: number } {
+  const maxS = path.length - 1;
+  if (maxS < 1) {
+    const pt = path[0] ? boardPointToCanvas(path[0].x, path[0].y, size) : { x: CANVAS_W * 0.5, y: ROAD_BOTTOM_Y };
+    return { x: pt.x, y: pt.y, tx: 0, ty: -1 };
   }
-
-  // Fewest open-air cells from the tile out to the road; ties go to the road spot nearest the hive.
-  const airDist = new Int32Array(w * w).fill(-1);
-  const airParent = new Int32Array(w * w).fill(-1);
-  const queue: number[] = [];
-  for (const [dx, dy] of [[0, 1], [-1, 0], [1, 0], [0, -1]]) {
-    const x = target.x + dx;
-    const y = target.y + dy;
-    if (!open(x, y)) continue;
-    const v = idx(x, y);
-    if (airDist[v] >= 0) continue;
-    airDist[v] = 0;
-    queue.push(v);
-  }
-  let exit = -1;
-  for (let h = 0; h < queue.length; h += 1) {
-    const u = queue[h];
-    const ux = (u % w) - 1;
-    const uy = Math.floor(u / w) - 1;
-    if (exit >= 0 && airDist[u] > airDist[exit]) break;
-    if (onRoad(ux, uy)) {
-      if (exit < 0 || roadDist[u] < roadDist[exit]) exit = u;
-      continue;
-    }
-    for (const [dx, dy] of [[0, 1], [-1, 0], [1, 0], [0, -1]]) {
-      const vx = ux + dx;
-      const vy = uy + dy;
-      if (!open(vx, vy)) continue;
-      const v = idx(vx, vy);
-      if (airDist[v] >= 0) continue;
-      airDist[v] = airDist[u] + 1;
-      airParent[v] = u;
-      queue.push(v);
-    }
-  }
-  if (exit < 0 || roadDist[exit] < 0) return enginePath;
-
-  const toPoint = (v: number): Point => ({ x: (v % w) - 1, y: Math.floor(v / w) - 1 });
-  const road: Point[] = [];
-  for (let v = exit; v >= 0; v = roadParent[v]) road.push(toPoint(v));
-  road.reverse();
-  const air: Point[] = [];
-  for (let v = airParent[exit]; v >= 0; v = airParent[v]) air.push(toPoint(v));
-  air.push({ x: target.x, y: target.y });
-
-  // Fly straight wherever the line between two points only crosses open air.
-  const clear = (a: Point, b: Point) => {
-    const n = Math.max(2, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) * 4));
-    for (let i = 1; i < n; i += 1) {
-      const x = Math.round(a.x + ((b.x - a.x) * i) / n);
-      const y = Math.round(a.y + ((b.y - a.y) * i) / n);
-      if ((x !== target.x || y !== target.y) && !open(x, y)) return false;
-    }
-    return true;
+  const s = Math.max(0, Math.min(maxS, progressAt));
+  const wp = (index: number) => {
+    const pt = path[Math.max(0, Math.min(maxS, index))];
+    return boardPointToCanvas(pt.x, pt.y, size);
   };
-  const straight: Point[] = [road[road.length - 1]];
-  let from = road[road.length - 1];
-  let k = 0;
-  while (k < air.length) {
-    let far = k;
-    for (let j = air.length - 1; j > k; j -= 1) {
-      if (clear(from, air[j])) {
-        far = j;
-        break;
-      }
-    }
-    from = air[far];
-    straight.push(from);
-    k = far + 1;
-  }
-  const outbound = [...road, ...straight.slice(1)];
-  const line = collector.phase === 'returning' ? outbound.slice().reverse() : outbound;
 
-  // Resample to the engine's point count so progress maps one-to-one.
-  const lengths = [0];
-  for (let i = 1; i < line.length; i += 1) {
-    lengths.push(lengths[i - 1] + Math.hypot(line[i].x - line[i - 1].x, line[i].y - line[i - 1].y));
+  const nearK = Math.round(s);
+  if (nearK >= 1 && nearK <= maxS - 1 && Math.abs(s - nearK) < ROUTE_CORNER_RADIUS) {
+    const dx1 = path[nearK].x - path[nearK - 1].x;
+    const dy1 = path[nearK].y - path[nearK - 1].y;
+    const dx2 = path[nearK + 1].x - path[nearK].x;
+    const dy2 = path[nearK + 1].y - path[nearK].y;
+    if (dx1 !== dx2 || dy1 !== dy2) {
+      const pPrev = wp(nearK - 1);
+      const pCorner = wp(nearK);
+      const pNext = wp(nearK + 1);
+      const ax = pPrev.x + (pCorner.x - pPrev.x) * (1 - ROUTE_CORNER_RADIUS);
+      const ay = pPrev.y + (pCorner.y - pPrev.y) * (1 - ROUTE_CORNER_RADIUS);
+      const cx = pCorner.x + (pNext.x - pCorner.x) * ROUTE_CORNER_RADIUS;
+      const cy = pCorner.y + (pNext.y - pCorner.y) * ROUTE_CORNER_RADIUS;
+      const u = (s - (nearK - ROUTE_CORNER_RADIUS)) / (2 * ROUTE_CORNER_RADIUS);
+      const om = 1 - u;
+      const x = om * om * ax + 2 * om * u * pCorner.x + u * u * cx;
+      const y = om * om * ay + 2 * om * u * pCorner.y + u * u * cy;
+      const tx = 2 * om * (pCorner.x - ax) + 2 * u * (cx - pCorner.x);
+      const ty = 2 * om * (pCorner.y - ay) + 2 * u * (cy - pCorner.y);
+      return { x, y, tx, ty };
+    }
   }
-  const total = lengths[lengths.length - 1];
-  if (total <= 0) return enginePath;
-  const out: Point[] = [];
-  let seg = 1;
-  for (let i = 0; i <= steps; i += 1) {
-    const d = (total * i) / steps;
-    while (seg < line.length - 1 && lengths[seg] < d) seg += 1;
-    const t = (d - lengths[seg - 1]) / Math.max(1e-6, lengths[seg] - lengths[seg - 1]);
-    const a = line[seg - 1];
-    const b = line[seg];
-    out.push({ x: a.x + (b.x - a.x) * Math.min(1, t), y: a.y + (b.y - a.y) * Math.min(1, t) });
-  }
-  return out;
+
+  const seg = Math.min(Math.floor(s), maxS - 1);
+  const frac = s - seg;
+  const p0 = wp(seg);
+  const p1 = wp(seg + 1);
+  return {
+    x: p0.x + (p1.x - p0.x) * frac,
+    y: p0.y + (p1.y - p0.y) * frac,
+    tx: p1.x - p0.x,
+    ty: p1.y - p0.y,
+  };
 }
 
 /**
- * Evaluates a raccoon's grounded walk along `collector.path` (the display route):
- * - Uniform cubic B-spline through box-filtered waypoints, so rail corners and peel-offs toward a tile become gentle,
- *   organic rounded curves with continuous tangents (straight runs stay straight and evenly paced)
+ * Evaluates a raccoon's grounded walk faithfully along the authoritative `collector.path`:
+ * - Follows exact perimeter road waypoints and orthogonal off-road collection segments with tight
+ *   quadratic corner arcs (`+/-0.36` steps) that never skip waypoints or cut across occupied cubes
  * - Stops `reachPx` short of the target tile so the raccoon's head and paws, not its body, land on the tile
  * - Climbs in and out of the picnic basket's open top (`hive.x, hive.entranceY`) at the home end
  */
@@ -1459,59 +1563,20 @@ function samplePerimeterTrackFlight(
   }
 
   const maxS = path.length - 1;
-  const raw = (i: number): { x: number; y: number } => {
-    if (i < 0) {
-      const a = boardPointToCanvas(path[0].x, path[0].y, size);
-      const b = raw(Math.min(maxS, -i));
-      return { x: 2 * a.x - b.x, y: 2 * a.y - b.y };
-    }
-    if (i > maxS) {
-      const a = boardPointToCanvas(path[maxS].x, path[maxS].y, size);
-      const b = raw(Math.max(0, 2 * maxS - i));
-      return { x: 2 * a.x - b.x, y: 2 * a.y - b.y };
-    }
-    return boardPointToCanvas(path[i].x, path[i].y, size);
-  };
-  // Box prefilter widens each turn over ~2 steps; point reflection keeps both endpoints exact.
-  const ctrl = (i: number): { x: number; y: number } => {
-    const a = raw(i - 1);
-    const b = raw(i);
-    const c = raw(i + 1);
-    return { x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3 };
-  };
-
   // Hold back from the tile so the raccoon reaches it with its head instead of standing on it.
   const tileEnd = collector.phase === 'outbound' ? maxS : 0;
   const nearTile = collector.phase === 'outbound' ? maxS - 1 : 1;
-  const a = raw(tileEnd);
-  const b = raw(nearTile);
+  const a = boardPointToCanvas(path[tileEnd].x, path[tileEnd].y, size);
+  const b = boardPointToCanvas(path[nearTile].x, path[nearTile].y, size);
   const reachS = Math.min(maxS * 0.35, reachPx / Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)));
   const clamped = Math.max(0, Math.min(maxS, progressAt));
   const s = collector.phase === 'outbound' ? Math.min(clamped, maxS - reachS) : Math.max(clamped, reachS);
 
-  const seg = Math.min(Math.floor(s), maxS - 1);
-  const u = s - seg;
-  const p0 = ctrl(seg - 1);
-  const p1 = ctrl(seg);
-  const p2 = ctrl(seg + 1);
-  const p3 = ctrl(seg + 2);
-  const iu = 1 - u;
-  const b0 = (iu * iu * iu) / 6;
-  const b1 = (3 * u * u * u - 6 * u * u + 4) / 6;
-  const b2 = (-3 * u * u * u + 3 * u * u + 3 * u + 1) / 6;
-  const b3 = (u * u * u) / 6;
-  const d0 = -(iu * iu) / 2;
-  const d1 = (3 * u * u - 4 * u) / 2;
-  const d2 = (-3 * u * u + 2 * u + 1) / 2;
-  const d3 = (u * u) / 2;
-  const bx = b0 * p0.x + b1 * p1.x + b2 * p2.x + b3 * p3.x;
-  const by = b0 * p0.y + b1 * p1.y + b2 * p2.y + b3 * p3.y;
-  let tx = d0 * p0.x + d1 * p1.x + d2 * p2.x + d3 * p3.x;
-  let ty = d0 * p0.y + d1 * p1.y + d2 * p2.y + d3 * p3.y;
-  if (Math.hypot(tx, ty) < 0.001) {
-    tx = p2.x - p1.x;
-    ty = p2.y - p1.y;
-  }
+  const sampled = sampleAuthoritativeRoutePoint(path, s, size);
+  const bx = sampled.x;
+  const by = sampled.y;
+  let tx = sampled.tx;
+  let ty = sampled.ty;
 
   const fromHive = collector.phase === 'outbound' ? s : maxS - s;
   const distFromTile = collector.phase === 'outbound' ? maxS - s : s;
@@ -1641,7 +1706,8 @@ function addSubtleEdgeRim(source: HTMLCanvasElement, rimColor: string, blur: num
   const out = document.createElement('canvas');
   out.width = source.width;
   out.height = source.height;
-  const g = out.getContext('2d')!;
+  const g = out.getContext('2d');
+  if (!g) return source;
   g.save();
   g.shadowColor = rimColor;
   g.shadowBlur = blur;
@@ -1690,7 +1756,8 @@ function getTintedRaccoonSheet(profile: BeeColorProfile, kind: RaccoonSheetKind 
   const canvas = document.createElement('canvas');
   canvas.width = SW;
   canvas.height = SH;
-  const g = canvas.getContext('2d')!;
+  const g = canvas.getContext('2d');
+  if (!g) return null;
 
   const lum = profile.luminance;
   const sat = profile.saturation;
@@ -1739,17 +1806,19 @@ function getTintedRaccoonSheet(profile: BeeColorProfile, kind: RaccoonSheetKind 
     const rimCanvas = document.createElement('canvas');
     rimCanvas.width = SW;
     rimCanvas.height = SH;
-    const rg = rimCanvas.getContext('2d')!;
-    rg.drawImage(sheet, 0, 0, SW, SH);
-    rg.globalCompositeOperation = 'destination-out';
-    rg.drawImage(sheet, 2.2 * k, 2.6 * k, SW, SH);
-    rg.globalCompositeOperation = 'source-in';
-    rg.fillStyle = mixHex(profile.hex, 255, 0.78);
-    rg.fillRect(0, 0, SW, SH);
+    const rg = rimCanvas.getContext('2d');
+    if (rg) {
+      rg.drawImage(sheet, 0, 0, SW, SH);
+      rg.globalCompositeOperation = 'destination-out';
+      rg.drawImage(sheet, 2.2 * k, 2.6 * k, SW, SH);
+      rg.globalCompositeOperation = 'source-in';
+      rg.fillStyle = mixHex(profile.hex, 255, 0.78);
+      rg.fillRect(0, 0, SW, SH);
 
-    g.globalCompositeOperation = 'screen';
-    g.globalAlpha = 0.56;
-    g.drawImage(rimCanvas, 0, 0);
+      g.globalCompositeOperation = 'screen';
+      g.globalAlpha = 0.56;
+      g.drawImage(rimCanvas, 0, 0);
+    }
   } else {
     // Vivid & midtone clay tinting: lift base clay gently for bright hues without washing out dark stripes.
     if (lum > 0.38) {
@@ -1790,22 +1859,24 @@ function getTintedRaccoonSheet(profile: BeeColorProfile, kind: RaccoonSheetKind 
     const vestCanvas = document.createElement('canvas');
     vestCanvas.width = SW;
     vestCanvas.height = SH;
-    const vg = vestCanvas.getContext('2d')!;
-    for (let i = 0; i < frameCount; i += 1) {
-      const fx = i * frame + cx + (kind === 'upright' ? 12 : 0);
-      const cy = layout.vestCy;
-      const grad = vg.createRadialGradient(fx, cy, 4 * k, fx, cy, 24 * k);
-      grad.addColorStop(0, isWhiteOrCream ? 'rgba(255,255,255,0.44)' : hexToRgba(profile.hex, 0.36));
-      grad.addColorStop(0.65, isWhiteOrCream ? 'rgba(255,255,255,0.24)' : hexToRgba(profile.hex, 0.2));
-      grad.addColorStop(1, 'rgba(0,0,0,0)');
-      vg.fillStyle = grad;
-      vg.beginPath();
-      vg.ellipse(fx, cy, 26 * k, 20 * k, 0, 0, Math.PI * 2);
-      vg.fill();
+    const vg = vestCanvas.getContext('2d');
+    if (vg) {
+      for (let i = 0; i < frameCount; i += 1) {
+        const fx = i * frame + cx + (kind === 'upright' ? 12 : 0);
+        const cy = layout.vestCy;
+        const grad = vg.createRadialGradient(fx, cy, 4 * k, fx, cy, 24 * k);
+        grad.addColorStop(0, isWhiteOrCream ? 'rgba(255,255,255,0.44)' : hexToRgba(profile.hex, 0.36));
+        grad.addColorStop(0.65, isWhiteOrCream ? 'rgba(255,255,255,0.24)' : hexToRgba(profile.hex, 0.2));
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        vg.fillStyle = grad;
+        vg.beginPath();
+        vg.ellipse(fx, cy, 26 * k, 20 * k, 0, 0, Math.PI * 2);
+        vg.fill();
+      }
+      g.globalCompositeOperation = 'source-over';
+      g.globalAlpha = 1;
+      g.drawImage(vestCanvas, 0, 0);
     }
-    g.globalCompositeOperation = 'source-over';
-    g.globalAlpha = 1;
-    g.drawImage(vestCanvas, 0, 0);
   }
 
   // 3. Re-sharpen dark sculpt crevices, vest stitching, and ringed tail stripes via soft overlay.
@@ -1818,27 +1889,29 @@ function getTintedRaccoonSheet(profile: BeeColorProfile, kind: RaccoonSheetKind 
     const faceCanvas = document.createElement('canvas');
     faceCanvas.width = SW;
     faceCanvas.height = SH;
-    const fg = faceCanvas.getContext('2d')!;
-    const faceCxOff = layout.faceCxOffset ?? 0;
-    for (let i = 0; i < frameCount; i += 1) {
-      fg.save();
-      fg.translate(i * frame + cx + faceCxOff, layout.faceCy);
-      fg.scale(1.55, 1);
-      const maskGrad = fg.createRadialGradient(0, 0, 5 * k, 0, 0, 14.5 * k);
-      maskGrad.addColorStop(0, 'rgba(255,255,255,0.92)');
-      maskGrad.addColorStop(0.65, 'rgba(255,255,255,0.78)');
-      maskGrad.addColorStop(1, 'rgba(255,255,255,0)');
-      fg.fillStyle = maskGrad;
-      fg.beginPath();
-      fg.arc(0, 0, 14.5 * k, 0, Math.PI * 2);
-      fg.fill();
-      fg.restore();
+    const fg = faceCanvas.getContext('2d');
+    if (fg) {
+      const faceCxOff = layout.faceCxOffset ?? 0;
+      for (let i = 0; i < frameCount; i += 1) {
+        fg.save();
+        fg.translate(i * frame + cx + faceCxOff, layout.faceCy);
+        fg.scale(1.55, 1);
+        const maskGrad = fg.createRadialGradient(0, 0, 5 * k, 0, 0, 14.5 * k);
+        maskGrad.addColorStop(0, 'rgba(255,255,255,0.92)');
+        maskGrad.addColorStop(0.65, 'rgba(255,255,255,0.78)');
+        maskGrad.addColorStop(1, 'rgba(255,255,255,0)');
+        fg.fillStyle = maskGrad;
+        fg.beginPath();
+        fg.arc(0, 0, 14.5 * k, 0, Math.PI * 2);
+        fg.fill();
+        fg.restore();
+      }
+      fg.globalCompositeOperation = 'source-in';
+      fg.drawImage(sheet, 0, 0, SW, SH);
+      g.globalCompositeOperation = 'source-over';
+      g.globalAlpha = 1;
+      g.drawImage(faceCanvas, 0, 0);
     }
-    fg.globalCompositeOperation = 'source-in';
-    fg.drawImage(sheet, 0, 0, SW, SH);
-    g.globalCompositeOperation = 'source-over';
-    g.globalAlpha = 1;
-    g.drawImage(faceCanvas, 0, 0);
   }
 
   // 5. Carry sheet only: repaint the held clay block in vivid candy tile color (after the face pass on purpose).
@@ -1849,56 +1922,58 @@ function getTintedRaccoonSheet(profile: BeeColorProfile, kind: RaccoonSheetKind 
     const shading = document.createElement('canvas');
     shading.width = SW;
     shading.height = SH;
-    const sg = shading.getContext('2d')!;
-    sg.drawImage(sheet, 0, 0, SW, SH);
-    sg.globalCompositeOperation = 'multiply';
-    sg.fillStyle = '#bfbfbf';
-    sg.fillRect(0, 0, SW, SH);
-
+    const sg = shading.getContext('2d');
     const blockCanvas = document.createElement('canvas');
     blockCanvas.width = SW;
     blockCanvas.height = SH;
-    const bg = blockCanvas.getContext('2d')!;
-    bg.drawImage(blockMask, 0, 0, SW, SH);
-    bg.globalCompositeOperation = 'source-in';
-    bg.fillStyle = profile.hex;
-    bg.fillRect(0, 0, SW, SH);
-    bg.globalCompositeOperation = 'soft-light';
-    bg.globalAlpha = profile.isVeryDark ? 0.7 : 0.9;
-    bg.drawImage(shading, 0, 0);
-    bg.globalAlpha = 1;
-    bg.globalCompositeOperation = 'destination-in';
-    bg.drawImage(blockMask, 0, 0, SW, SH);
-    // Glossy chiclet lighting matching the board tiles: soft top-left lift, shaded lower-right, crisp contour.
-    bg.globalCompositeOperation = 'source-atop';
-    const { x0, y0, x1, y1 } = layout.block;
-    const bw = x1 - x0;
-    const bh = y1 - y0;
-    for (let i = 0; i < RACCOON_WALK_FRAMES; i += 1) {
-      const ox = i * frame;
-      const shade = bg.createLinearGradient(ox + x0, y0, ox + x1, y1);
-      shade.addColorStop(0, colorWithAlpha(s.rimLight, profile.isVeryDark ? 0.5 : 0.32));
-      shade.addColorStop(0.35, colorWithAlpha(s.rimLight, 0));
-      shade.addColorStop(0.68, 'rgba(0,0,0,0)');
-      shade.addColorStop(1, profile.isVeryLight ? 'rgba(60,40,20,0.2)' : colorWithAlpha(s.ink, 0.32));
-      bg.fillStyle = shade;
-      bg.fillRect(ox + x0 - 2, y0 - 2, bw + 4, bh + 4);
-      const hx = ox + x0 + bw * 0.3;
-      const hy = y0 + bh * 0.25;
-      const spec = bg.createRadialGradient(hx, hy, 0, hx, hy, bw * 0.26);
-      spec.addColorStop(0, 'rgba(255,255,255,0.72)');
-      spec.addColorStop(0.5, 'rgba(255,255,255,0.18)');
-      spec.addColorStop(1, 'rgba(255,255,255,0)');
-      bg.fillStyle = spec;
-      bg.fillRect(ox + x0 - 2, y0 - 2, bw + 4, bh + 4);
-      bg.strokeStyle = profile.isVeryLight ? 'rgba(70,46,24,0.5)' : colorWithAlpha(s.ink, 0.55);
-      bg.lineWidth = 1.6 * k;
-      rr(bg, ox + x0 + 0.4, y0 + 0.4, bw - 0.8, bh - 0.8, bw * 0.16);
-      bg.stroke();
+    const bg = blockCanvas.getContext('2d');
+    if (sg && bg) {
+      sg.drawImage(sheet, 0, 0, SW, SH);
+      sg.globalCompositeOperation = 'multiply';
+      sg.fillStyle = '#bfbfbf';
+      sg.fillRect(0, 0, SW, SH);
+
+      bg.drawImage(blockMask, 0, 0, SW, SH);
+      bg.globalCompositeOperation = 'source-in';
+      bg.fillStyle = profile.hex;
+      bg.fillRect(0, 0, SW, SH);
+      bg.globalCompositeOperation = 'soft-light';
+      bg.globalAlpha = profile.isVeryDark ? 0.7 : 0.9;
+      bg.drawImage(shading, 0, 0);
+      bg.globalAlpha = 1;
+      bg.globalCompositeOperation = 'destination-in';
+      bg.drawImage(blockMask, 0, 0, SW, SH);
+      // Glossy chiclet lighting matching the board tiles: soft top-left lift, shaded lower-right, crisp contour.
+      bg.globalCompositeOperation = 'source-atop';
+      const { x0, y0, x1, y1 } = layout.block;
+      const bw = x1 - x0;
+      const bh = y1 - y0;
+      for (let i = 0; i < RACCOON_WALK_FRAMES; i += 1) {
+        const ox = i * frame;
+        const shade = bg.createLinearGradient(ox + x0, y0, ox + x1, y1);
+        shade.addColorStop(0, colorWithAlpha(s.rimLight, profile.isVeryDark ? 0.5 : 0.32));
+        shade.addColorStop(0.35, colorWithAlpha(s.rimLight, 0));
+        shade.addColorStop(0.68, 'rgba(0,0,0,0)');
+        shade.addColorStop(1, profile.isVeryLight ? 'rgba(60,40,20,0.2)' : colorWithAlpha(s.ink, 0.32));
+        bg.fillStyle = shade;
+        bg.fillRect(ox + x0 - 2, y0 - 2, bw + 4, bh + 4);
+        const hx = ox + x0 + bw * 0.3;
+        const hy = y0 + bh * 0.25;
+        const spec = bg.createRadialGradient(hx, hy, 0, hx, hy, bw * 0.26);
+        spec.addColorStop(0, 'rgba(255,255,255,0.72)');
+        spec.addColorStop(0.5, 'rgba(255,255,255,0.18)');
+        spec.addColorStop(1, 'rgba(255,255,255,0)');
+        bg.fillStyle = spec;
+        bg.fillRect(ox + x0 - 2, y0 - 2, bw + 4, bh + 4);
+        bg.strokeStyle = profile.isVeryLight ? 'rgba(70,46,24,0.5)' : colorWithAlpha(s.ink, 0.55);
+        bg.lineWidth = 1.6 * k;
+        rr(bg, ox + x0 + 0.4, y0 + 0.4, bw - 0.8, bh - 0.8, bw * 0.16);
+        bg.stroke();
+      }
+      g.globalCompositeOperation = 'source-over';
+      g.globalAlpha = 1;
+      g.drawImage(blockCanvas, 0, 0);
     }
-    g.globalCompositeOperation = 'source-over';
-    g.globalAlpha = 1;
-    g.drawImage(blockCanvas, 0, 0);
   }
 
   // 6. Mask cleanly back to the exact anti-aliased sprite alpha silhouette.
@@ -1921,12 +1996,13 @@ function getTintedRaccoonSheet(profile: BeeColorProfile, kind: RaccoonSheetKind 
   return finalSheet;
 }
 
-function getRaccoonShadowSprite(): HTMLCanvasElement {
+function getRaccoonShadowSprite(): HTMLCanvasElement | null {
   if (raccoonShadowSprite) return raccoonShadowSprite;
   const canvas = document.createElement('canvas');
   canvas.width = 64;
   canvas.height = 64;
-  const g = canvas.getContext('2d')!;
+  const g = canvas.getContext('2d');
+  if (!g) return null;
   const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
   grad.addColorStop(0, 'rgba(72, 38, 12, 0.48)');
   grad.addColorStop(0.55, 'rgba(72, 38, 12, 0.28)');
@@ -1989,21 +2065,25 @@ function drawClayRaccoon(
   carry: boolean,
   profile: BeeColorProfile,
   dpr: number,
+  allowEarTailLife = true,
+  allowSecondaryGlow = true,
 ) {
   const tau = Math.PI * 2;
   const phase = ((stride % tau) + tau) % tau;
   const frame = Math.floor(phase / (tau / RACCOON_WALK_FRAMES)) % RACCOON_WALK_FRAMES;
   const uprightSheet = carry ? getTintedRaccoonSheet(profile, 'upright') : null;
   const carrySheet = carry && !uprightSheet ? getTintedRaccoonSheet(profile, 'carry') : null;
+  const earTailHarmonic = allowEarTailLife ? Math.sin(stride * 2) * 0.026 : 0;
   // Soothing ±7° (0.122 rad) waddle rock synced to the walk cycle; upright carriers rock cheerfully on two legs.
   const waddleSin = Math.sin(stride);
-  const waddle = waddleSin * (uprightSheet ? 0.175 : carrySheet ? 0.166 : 0.122);
+  const waddle = waddleSin * (uprightSheet ? 0.175 : carrySheet ? 0.166 : 0.122) + earTailHarmonic;
   const perpX = -Math.sin(heading);
   const perpY = Math.cos(heading);
   const swayPx = waddleSin * sizePx * (carrySheet ? 0.03 : 0.024);
   const rx = uprightSheet ? x : x + perpX * swayPx;
   const ry = uprightSheet ? y : y + perpY * swayPx;
   const spriteAngle = heading + Math.PI * 0.5 + waddle;
+  const shadowSprite = getRaccoonShadowSprite();
 
   // Brief snappy squash-and-stretch grab hop (~140ms) right when a tile is harvested.
   let squashX = 1;
@@ -2031,7 +2111,7 @@ function drawClayRaccoon(
     const uprightPhase = (((stride * 0.95) % tau) + tau) % tau;
     const uprightFrame = Math.floor(uprightPhase / (tau / uprightFrames)) % uprightFrames;
     const frameTheta = (uprightFrame / uprightFrames) * tau;
-    const gentleSway = Math.sin(uprightPhase) * 0.052;
+    const gentleSway = Math.sin(uprightPhase) * 0.052 + earTailHarmonic * 0.7;
     const faceLeft =
       Math.cos(heading) < -0.15 || (Math.abs(Math.cos(heading)) <= 0.15 && rx > CANVAS_W * 0.5);
     // 1.08x matches the crawling raccoon's exact head, vest, and body scale 1:1.
@@ -2043,10 +2123,12 @@ function drawClayRaccoon(
     const anchorY = Math.max(uh * 0.49, ry - sizePx * 0.08);
 
     // 1. Compact grounded shadow locked right beneath the soles of its two striding feet.
-    ctx.save();
-    ctx.translate(rx, anchorY + uh * 0.44);
-    ctx.drawImage(getRaccoonShadowSprite(), -sizePx * 0.36, -sizePx * 0.15, sizePx * 0.72, sizePx * 0.3);
-    ctx.restore();
+    if (shadowSprite) {
+      ctx.save();
+      ctx.translate(rx, anchorY + uh * 0.44);
+      ctx.drawImage(shadowSprite, -sizePx * 0.36, -sizePx * 0.15, sizePx * 0.72, sizePx * 0.3);
+      ctx.restore();
+    }
 
     // 2. Upright bipedal raccoon + bright glossy 3D cube hugged snugly against its chest between both paws.
     ctx.save();
@@ -2070,6 +2152,11 @@ function drawClayRaccoon(
     const blockR = chicletRadius(blockPx, blockPx);
 
     // Subtle crisp outline halo so even same-color cubes pop cleanly against the stitched chest vest.
+    if (allowSecondaryGlow) {
+      ctx.fillStyle = hexToRgba(profile.hex, 0.22);
+      rr(ctx, cubeCx - blockPx * 0.5 - 2.3, cubeCy - blockPx * 0.5 - 2.1, blockPx + 4.6, blockPx + 4.6, blockR + 2.3);
+      ctx.fill();
+    }
     ctx.fillStyle = 'rgba(34, 18, 8, 0.36)';
     rr(ctx, cubeCx - blockPx * 0.5 - 1.1, cubeCy - blockPx * 0.5 - 0.9, blockPx + 2.2, blockPx + 2.2, blockR + 1.1);
     ctx.fill();
@@ -2096,16 +2183,18 @@ function drawClayRaccoon(
 
   // 1. Soft grounded drop shadow directly underneath, offset slightly down-right (reaching under the held tile).
   const shadowLead = carrySheet ? sizePx * 0.06 : 0;
-  ctx.save();
-  ctx.translate(
-    rx + sizePx * 0.045 + Math.cos(heading) * shadowLead,
-    ry + sizePx * 0.08 + Math.sin(heading) * shadowLead,
-  );
-  ctx.rotate(heading + Math.PI * 0.5);
-  const shadowW = sizePx * 0.66;
-  const shadowH = sizePx * (carrySheet ? 1.04 : 0.92);
-  ctx.drawImage(getRaccoonShadowSprite(), -shadowW * 0.5, -shadowH * 0.5, shadowW, shadowH);
-  ctx.restore();
+  if (shadowSprite) {
+    ctx.save();
+    ctx.translate(
+      rx + sizePx * 0.045 + Math.cos(heading) * shadowLead,
+      ry + sizePx * 0.08 + Math.sin(heading) * shadowLead,
+    );
+    ctx.rotate(heading + Math.PI * 0.5);
+    const shadowW = sizePx * 0.66;
+    const shadowH = sizePx * (carrySheet ? 1.04 : 0.92);
+    ctx.drawImage(shadowSprite, -shadowW * 0.5, -shadowH * 0.5, shadowW, shadowH);
+    ctx.restore();
+  }
 
   // 2. Color-tinted 3D clay raccoon sprite (or compact fallback while image decodes).
   const tintedSheet = carrySheet ? null : getTintedRaccoonSheet(profile);
@@ -2191,21 +2280,139 @@ function drawClayRaccoon(
   }
 }
 
-interface Particle {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  life: number;
-  maxLife: number;
-  size: number;
-  color: string;
-  kind: 'pollen' | 'sparkle' | 'ring' | 'popCube';
+function traceClockwiseRoundedRectProgress(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  fraction: number,
+): { tipX: number; tipY: number } {
+  const clamped = Math.max(0, Math.min(1, fraction));
+  const halfStraightTop = Math.max(0, w * 0.5 - r);
+  const straightV = Math.max(0, h - 2 * r);
+  const straightH = Math.max(0, w - 2 * r);
+  const arcLen = Math.PI * 0.5 * r;
+  const totalLen = 2 * straightH + 2 * straightV + 4 * arcLen;
+  let rem = totalLen * clamped;
+
+  let tipX = x + w * 0.5;
+  let tipY = y;
+
+  ctx.beginPath();
+  ctx.moveTo(tipX, tipY);
+
+  const lineStep = (dx: number, dy: number, len: number) => {
+    if (rem <= 0 || len <= 0) return false;
+    const take = Math.min(rem, len);
+    const frac = take / len;
+    tipX += dx * frac;
+    tipY += dy * frac;
+    ctx.lineTo(tipX, tipY);
+    rem -= take;
+    return rem > 0;
+  };
+
+  const arcStep = (cx: number, cy: number, startAngle: number, endAngle: number) => {
+    if (rem <= 0 || arcLen <= 0) return false;
+    const take = Math.min(rem, arcLen);
+    const angle = startAngle + (endAngle - startAngle) * (take / arcLen);
+    ctx.arc(cx, cy, r, startAngle, angle, false);
+    tipX = cx + Math.cos(angle) * r;
+    tipY = cy + Math.sin(angle) * r;
+    rem -= take;
+    return rem > 0;
+  };
+
+  // Top-center -> top-right -> right -> bottom-right -> bottom -> bottom-left -> left -> top-left -> top-center
+  if (
+    lineStep(halfStraightTop, 0, halfStraightTop) &&
+    arcStep(x + w - r, y + r, -Math.PI * 0.5, 0) &&
+    lineStep(0, straightV, straightV) &&
+    arcStep(x + w - r, y + h - r, 0, Math.PI * 0.5) &&
+    lineStep(-straightH, 0, straightH) &&
+    arcStep(x + r, y + h - r, Math.PI * 0.5, Math.PI) &&
+    lineStep(0, -straightV, straightV) &&
+    arcStep(x + r, y + r, Math.PI, Math.PI * 1.5)
+  ) {
+    lineStep(halfStraightTop, 0, halfStraightTop);
+  }
+
+  return { tipX, tipY };
+}
+
+/**
+ * Thin perforated postage-stamp border framing the puzzle board, advancing smoothly 0%..100%
+ * as tiles clear, with minimal 25% pulse, subtle 50%/75% milestone cues, and calm amber slot-tension rim.
+ */
+function drawPostageStampBorder(
+  ctx: CanvasRenderingContext2D,
+  progress: number,
+  milestonePulse: number,
+  slotTension: boolean,
+  allowSecondaryGlow: boolean,
+): { tipX: number; tipY: number } {
+  const bx = CARD.x + 5.5;
+  const by = CARD.y + 5.5;
+  const bw = CARD.w - 11;
+  const bh = CARD.h - 11;
+  const br = 15;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Calm amber inner rim cue when holding slots are nearly full (Tier 3 — never aggressive red flashing).
+  if (slotTension) {
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.30)';
+    ctx.lineWidth = 3.2;
+    rr(ctx, bx + 2.5, by + 2.5, bw - 5, bh - 5, Math.max(8, br - 2.5));
+    ctx.stroke();
+  }
+
+  // Subtle perforated stamp track background.
+  ctx.setLineDash([4.2, 4.4]);
+  ctx.strokeStyle = 'rgba(139, 87, 42, 0.18)';
+  ctx.lineWidth = 2.1;
+  rr(ctx, bx, by, bw, bh, br);
+  ctx.stroke();
+
+  let tipX = bx + bw * 0.5;
+  let tipY = by;
+
+  if (progress > 0.002) {
+    const tip = traceClockwiseRoundedRectProgress(ctx, bx, by, bw, bh, br, progress);
+    tipX = tip.tipX;
+    tipY = tip.tipY;
+
+    if (milestonePulse > 0.01 && allowSecondaryGlow) {
+      ctx.save();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = `rgba(245, 184, 46, ${(milestonePulse * 0.42).toFixed(2)})`;
+      ctx.lineWidth = 4.6;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.strokeStyle = milestonePulse > 0.18 ? '#d97706' : '#c84b31';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // Small crisp postage pin dot at the leading edge of the progress border.
+    ctx.setLineDash([]);
+    ctx.fillStyle = milestonePulse > 0.18 ? '#f59e0b' : '#c84b31';
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, milestonePulse > 0.18 ? 2.8 : 2.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+  return { tipX, tipY };
 }
 
 interface RaccoonWalkState {
   angle: number;
-  visualProg: number;
   phase: 'outbound' | 'returning';
   /** Trot cycle phase, advanced by distance walked so paws stop when the raccoon stops. */
   stride: number;
@@ -2213,31 +2420,210 @@ interface RaccoonWalkState {
   grabPop: number;
   lastX: number;
   lastY: number;
+  /** Tracks whether the subtle emergence dust puff was spawned for this collector. */
+  emergeDustDone: boolean;
 }
 
 interface BasketPulseState {
   bounce: number;
 }
 
+/** Dev-only diagnostic overlay drawing authoritative routes, road exits, reserved cubes, and inspected raccoon state. */
+function drawDevRoutingOverlay(
+  ctx: CanvasRenderingContext2D,
+  board: Tile[][],
+  collectors: readonly Collector[],
+  selectedCollectorId: number | null,
+  size: number,
+  cell: number,
+  left: number,
+  top: number,
+) {
+  ctx.save();
+  // 1. Highlight all reserved cubes with an amber dashed box
+  ctx.strokeStyle = 'rgba(245, 158, 11, 0.92)';
+  ctx.lineWidth = 1.4;
+  ctx.setLineDash([2.5, 2]);
+  for (let r = 0; r < size; r += 1) {
+    for (let c = 0; c < size; c += 1) {
+      if (board[r][c].state === 'RESERVED') {
+        ctx.strokeRect(left + c * cell + 0.5, top + r * cell + 0.5, cell - 1, cell - 1);
+      }
+    }
+  }
+  ctx.setLineDash([]);
+
+  const inspected =
+    selectedCollectorId !== null
+      ? collectors.filter((c) => c.id === selectedCollectorId)
+      : collectors.slice(0, 12);
+
+  for (const collector of inspected) {
+    const info = inspectCollectorRoute(collector, size);
+    const isPrimary = selectedCollectorId === collector.id || inspected.length === 1;
+    const alpha = isPrimary ? 0.95 : 0.6;
+
+    // 2. Perimeter road segment (blue dashed)
+    if (info.roadSegment.length >= 2) {
+      ctx.strokeStyle = `rgba(37, 99, 235, ${alpha})`;
+      ctx.lineWidth = isPrimary ? 2.6 : 1.7;
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      info.roadSegment.forEach((pt, idx) => {
+        const cp = boardPointToCanvas(pt.x, pt.y, size);
+        if (idx === 0) ctx.moveTo(cp.x, cp.y);
+        else ctx.lineTo(cp.x, cp.y);
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // 3. Off-road collection segment (crimson solid outbound / emerald returning)
+    if (info.offRoadSegment.length >= 2) {
+      ctx.strokeStyle =
+        collector.phase === 'returning' ? `rgba(16, 185, 129, ${alpha})` : `rgba(220, 38, 38, ${alpha})`;
+      ctx.lineWidth = isPrimary ? 2.8 : 1.8;
+      ctx.beginPath();
+      info.offRoadSegment.forEach((pt, idx) => {
+        const cp = boardPointToCanvas(pt.x, pt.y, size);
+        if (idx === 0) ctx.moveTo(cp.x, cp.y);
+        else ctx.lineTo(cp.x, cp.y);
+      });
+      ctx.stroke();
+    }
+
+    // 4. Road entry marker (green dot at picnic basket road entry)
+    const entryPt = boardPointToCanvas(info.roadEntry.x, info.roadEntry.y, size);
+    ctx.fillStyle = '#16a34a';
+    ctx.beginPath();
+    ctx.arc(entryPt.x, entryPt.y, isPrimary ? 4.2 : 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 5. Road exit marker (gold diamond on perimeter road)
+    const exitPt = boardPointToCanvas(info.roadExit.x, info.roadExit.y, size);
+    const dr = isPrimary ? 5.2 : 3.8;
+    ctx.fillStyle = '#f59e0b';
+    ctx.strokeStyle = '#1c1917';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(exitPt.x, exitPt.y - dr);
+    ctx.lineTo(exitPt.x + dr, exitPt.y);
+    ctx.lineTo(exitPt.x, exitPt.y + dr);
+    ctx.lineTo(exitPt.x - dr, exitPt.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // 6. Assigned target cube crosshair
+    const tx = left + (collector.target.x + 0.5) * cell;
+    const ty = top + (collector.target.y + 0.5) * cell;
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = isPrimary ? 2 : 1.3;
+    ctx.strokeRect(left + collector.target.x * cell - 1, top + collector.target.y * cell - 1, cell + 2, cell + 2);
+    if (isPrimary) {
+      ctx.beginPath();
+      ctx.moveTo(tx - 5, ty);
+      ctx.lineTo(tx + 5, ty);
+      ctx.moveTo(tx, ty - 5);
+      ctx.lineTo(tx, ty + 5);
+      ctx.stroke();
+    }
+  }
+
+  // 7. Compact top-left inspector badge (dev only)
+  const focus = inspected[0];
+  const label = focus
+    ? (() => {
+        const info = inspectCollectorRoute(focus, size);
+        return `#${focus.id} ${focus.phase} | tgt(${focus.target.x},${focus.target.y}) | exit(${info.roadExit.x},${info.roadExit.y}) | road:${info.roadSteps} off:${info.offRoadSteps}`;
+      })()
+    : `Routing Debug: ${collectors.length} active`;
+  ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+  const tw = Math.min(CANVAS_W - 24, ctx.measureText(label).width + 14);
+  ctx.fillStyle = 'rgba(24, 18, 14, 0.84)';
+  rr(ctx, 12, 10, tw, 20, 6);
+  ctx.fill();
+  ctx.fillStyle = '#fef3c7';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 19, 20.5, CANVAS_W - 38);
+  ctx.restore();
+}
+
 export function GameBoard({
   game,
   showAccessible,
+  showRoutingDebug = false,
+  selectedDebugCollectorId = null,
+  onSelectDebugCollector,
   speed,
   paused,
   hasSupporterPass = false,
+  particlesEnabled = true,
+  reducedMotionOverride,
+  pulsedKeyId = null,
+  competitiveClockRef,
+  gameRef,
+  isShowdown = false,
+  onFinalHarvestChange,
   dispatch,
 }: {
   game: GameState;
   showAccessible: boolean;
+  showRoutingDebug?: boolean;
+  selectedDebugCollectorId?: number | null;
+  onSelectDebugCollector?: (id: number | null) => void;
   speed: number;
   paused: boolean;
   hasSupporterPass?: boolean;
+  particlesEnabled?: boolean;
+  reducedMotionOverride?: boolean;
+  pulsedKeyId?: string | null;
+  competitiveClockRef?: { current: CompetitiveClockState };
+  gameRef?: { current: GameState };
+  isShowdown?: boolean;
+  onFinalHarvestChange?: (active: boolean) => void;
   dispatch: Dispatch<GameAction>;
 }) {
   const boardCanvasRef = useRef<HTMLCanvasElement>(null);
   const beeCanvasRef = useRef<HTMLCanvasElement>(null);
-  const latest = useRef({ game, showAccessible, hasSupporterPass });
-  latest.current = { game, showAccessible, hasSupporterPass };
+  const reducedMotion = usePrefersReducedMotion(reducedMotionOverride);
+  const boardProgress = computeBoardProgress(game);
+  const slotTension = !isComplete(game) && game.slots.length >= Math.max(1, game.slotCapacity - 1);
+  const [fxTierBadge, setFxTierBadge] = useState<FxTier>('full');
+  const latest = useRef({
+    game,
+    showAccessible,
+    showRoutingDebug,
+    selectedDebugCollectorId,
+    onSelectDebugCollector,
+    speed,
+    paused,
+    hasSupporterPass,
+    particlesEnabled,
+    reducedMotion,
+    pulsedKeyId,
+    competitiveClockRef,
+    gameRef,
+    isShowdown,
+    onFinalHarvestChange,
+  });
+  latest.current = {
+    game,
+    showAccessible,
+    showRoutingDebug,
+    selectedDebugCollectorId,
+    onSelectDebugCollector,
+    speed,
+    paused,
+    hasSupporterPass,
+    particlesEnabled,
+    reducedMotion,
+    pulsedKeyId,
+    competitiveClockRef,
+    gameRef,
+    isShowdown,
+    onFinalHarvestChange,
+  };
 
   useEffect(() => {
     ensureRaccoonSheetLoaded();
@@ -2248,32 +2634,55 @@ export function GameBoard({
     if (!boardCanvas || !beeCanvas || !boardCtx || !beeCtx) return;
 
     const getDpr = () =>
-      typeof window !== 'undefined' ? Math.min(3, Math.max(1, window.devicePixelRatio || 1)) : SCALE;
+      typeof window !== 'undefined' ? Math.min(2, Math.max(1, window.devicePixelRatio || 1)) : SCALE;
 
     let activeDpr = getDpr();
     syncCanvasDpr(boardCanvas, activeDpr);
     syncCanvasDpr(beeCanvas, activeDpr);
 
-    const backdrop = makeLayer(activeDpr);
+    const backdropCacheCanvas = makeLayer(activeDpr);
     const tiles = makeLayer(activeDpr);
-    let backdropSize = -1;
-    let backdropDpr = -1;
+    let backdropCacheKey = '';
     let drawnBoard: Tile[][] | null = null;
-    let drawnLevel = -1;
+    let drawnLevelKey = '';
+    let drawnSimSteps = -1;
     let drawnOverlay = false;
     let drawnDpr = -1;
     let celebrated = false;
-    const prevReturning = new Map<number, { hiveIndex: number; x: number; y: number; color: string }>();
-    const seenCollectorIds = new Set<number>();
     let tileComboIndex = 0;
     let lastTilePickupAt = 0;
-    const particles: Particle[] = [];
+    let lastMilestoneReached: 0 | 25 | 50 | 75 | 100 = 0;
+    let borderPulse = 0;
+    let displayedProgress = 0;
+
+    const prevReturning = new Map<number, { hiveIndex: number; x: number; y: number; color: string }>();
+    const seenCollectorIds = new Set<number>();
     const flightStates = new Map<number, RaccoonWalkState>();
-    const displayRoutes = new Map<string, Point[]>();
     const hivePulses = new Map<number, BasketPulseState>();
+    const prevColorCounts = new Map<number, number>();
+    const particlePool = createParticlePool(MAX_PARTICLES);
+    const perfMonitor = createPerfMonitor();
+    let reportedTier: FxTier = 'full';
     let previous = performance.now();
     let accum = 0;
     let frame = 0;
+
+    const resetLevelCaches = () => {
+      celebrated = false;
+      tileComboIndex = 0;
+      lastTilePickupAt = 0;
+      lastMilestoneReached = 0;
+      borderPulse = 0;
+      displayedProgress = 0;
+      seenCollectorIds.clear();
+      prevReturning.clear();
+      flightStates.clear();
+      hivePulses.clear();
+      prevColorCounts.clear();
+      particlePool.clear();
+      perfMonitor.reset();
+      sfx.resetTileCombo();
+    };
 
     const triggerBasketBounce = (hiveIndex: number) => {
       hivePulses.set(hiveIndex, { bounce: 1 });
@@ -2288,50 +2697,45 @@ export function GameBoard({
       cleanWater: boolean,
       withPopCube = false,
       popSize = 8,
+      allowRing = true,
     ) => {
       const profile = getBeeColorProfile(tileHex);
       if (withPopCube) {
-        particles.push({
+        particlePool.spawn({
           x,
           y,
-          vx: 0,
-          vy: 0,
-          life: 0,
-          maxLife: 0.20,
+          maxLife: 0.16,
           size: popSize,
           color: tileHex,
           kind: 'popCube',
         });
       }
 
-      // Color-matched expanding harvest ring
-      particles.push({
-        x,
-        y,
-        vx: 0,
-        vy: 0,
-        life: 0,
-        maxLife: 0.34,
-        size: Math.max(3.2, popSize * 0.36),
-        color: profile.isVeryLight ? '#38bdf8' : profile.shades.light,
-        kind: 'ring',
-      });
+      if (allowRing) {
+        particlePool.spawn({
+          x,
+          y,
+          maxLife: 0.30,
+          size: Math.max(3.0, popSize * 0.34),
+          color: profile.isVeryLight ? '#38bdf8' : profile.shades.light,
+          kind: 'ring',
+        });
+      }
 
       const paletteChoices = cleanWater
         ? [tileHex, profile.shades.light, '#8cebff', '#ffe474']
         : [tileHex, profile.shades.light, '#ffd43b', '#fff9db'];
 
       for (let i = 0; i < count; i += 1) {
-        const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.55;
-        const speedPx = power * (0.38 + Math.random() * 0.65);
-        particles.push({
-          x: x + (Math.random() - 0.5) * 2.4,
-          y: y + (Math.random() - 0.5) * 2.4,
+        const angle = (Math.PI * 2 * i) / Math.max(1, count) + (Math.random() - 0.5) * 0.55;
+        const speedPx = power * (0.35 + Math.random() * 0.55);
+        particlePool.spawn({
+          x: x + (Math.random() - 0.5) * 2.0,
+          y: y + (Math.random() - 0.5) * 2.0,
           vx: Math.cos(angle) * speedPx,
-          vy: Math.sin(angle) * speedPx - 15 - Math.random() * 14,
-          life: 0,
-          maxLife: 0.40 + Math.random() * 0.32,
-          size: 1.55 + Math.random() * 1.85,
+          vy: Math.sin(angle) * speedPx - 12 - Math.random() * 10,
+          maxLife: 0.34 + Math.random() * 0.22,
+          size: 1.35 + Math.random() * 1.45,
           color: paletteChoices[i % paletteChoices.length],
           kind: i % 2 === 0 ? 'sparkle' : 'pollen',
         });
@@ -2339,26 +2743,87 @@ export function GameBoard({
     };
 
     const draw = (now: number) => {
-      const realDelta = Math.min((now - previous) / 1000, 0.05);
+      let current = latest.current;
+      const activePaused = current.paused;
+      const activeSpeed = current.speed;
+      const effectivePaused = activePaused || (typeof document !== 'undefined' && document.hidden);
+      const rawDeltaMs = Math.max(0, now - previous);
+      const realDelta = Math.min(rawDeltaMs / 1000, 0.05);
       previous = now;
-      if (!paused) {
-        accum += realDelta * speed;
-        const steps = Math.floor(accum / SIM_STEP_SECONDS);
-        if (steps > 0) {
-          accum -= steps * SIM_STEP_SECONDS;
-          dispatch({ type: 'STEP', steps });
+
+      const liveGame = current.gameRef?.current ?? current.game;
+      const speedSetting: 1 | 2 = activeSpeed >= 2 && !current.isShowdown ? 2 : 1;
+      let playbackSpeed: number = speedSetting;
+      let renderGame = liveGame;
+
+      if (current.competitiveClockRef) {
+        const wallDeltaCapMs = hasActiveSimulationWork(liveGame) ? 100 : 250;
+        const res = advanceNormalizedClockAndSimulation(
+          liveGame,
+          current.competitiveClockRef.current,
+          effectivePaused ? 0 : Math.min(rawDeltaMs, wallDeltaCapMs),
+          {
+            speed: speedSetting,
+            paused: effectivePaused,
+            isShowdown: Boolean(current.isShowdown),
+            maxStepsPerTick: 36,
+          },
+        );
+        current.competitiveClockRef.current = res.clock;
+        accum = res.clock.accumSimMs / 1000;
+        playbackSpeed = res.playbackSpeed;
+        if (current.onFinalHarvestChange) {
+          current.onFinalHarvestChange(res.clock.finalHarvestActive);
+        }
+        if (res.stepsExecuted > 0) {
+          renderGame = res.state;
+          if (current.gameRef) {
+            current.gameRef.current = res.state;
+          }
+          dispatch({ type: 'RESTORE', state: res.state });
+        }
+        if (!effectivePaused && rawDeltaMs > 0 && rawDeltaMs < 200) {
+          perfMonitor.recordFrameDelta(rawDeltaMs);
+        }
+      } else {
+        renderGame = current.game;
+        if (!effectivePaused) {
+          accum += realDelta * activeSpeed;
+          const steps = Math.floor(accum / SIM_STEP_SECONDS);
+          if (steps > 0) {
+            accum -= steps * SIM_STEP_SECONDS;
+            dispatch({ type: 'STEP', steps });
+          }
+          if (rawDeltaMs > 0 && rawDeltaMs < 200) {
+            perfMonitor.recordFrameDelta(rawDeltaMs);
+          }
         }
       }
 
-      const current = latest.current;
+      // Frame-synchronized state view: guarantees collectors, board tiles, and sub-step `accum`
+      // always match the exact same simulation step (eliminating 1x/2x/Final Harvest sawtooth jitter).
+      if (renderGame !== current.game) {
+        current = { ...current, game: renderGame };
+      }
+
+      const fxTier = perfMonitor.getFxTier();
+      if (fxTier !== reportedTier) {
+        reportedTier = fxTier;
+        setFxTierBadge(fxTier);
+      }
+      const fxBudget = fxBudgetForTier(fxTier, current.particlesEnabled, current.reducedMotion);
+      if (!fxBudget.particlesEnabled && particlePool.activeCount() > 0) {
+        particlePool.clear();
+      }
+
       const level = activeLevel(current.game);
       const board = current.game.board;
       const size = board.length;
       const { cell, left, top } = boardMetrics(size);
-      const renderOffset = paused ? 0 : accum * collectorSpeedForState(current.game);
+      const renderOffset = effectivePaused ? 0 : accum * collectorSpeedForState(current.game);
       const hiveAnchors = computeHiveAnchors(levelHomePoints(level), size);
 
-      // Keep both canvases razor-sharp on high-DPI mobile WebViews (Android + iOS).
+      // Keep both canvases sharp up to 2x DPR for mobile battery & crispness.
       const nextDpr = getDpr();
       if (nextDpr !== activeDpr) {
         activeDpr = nextDpr;
@@ -2366,41 +2831,101 @@ export function GameBoard({
         syncCanvasDpr(beeCanvas, activeDpr);
       }
 
-      if (backdropSize !== size || backdropDpr !== activeDpr) {
-        drawBackdrop(backdrop, size, activeDpr);
-        backdropSize = size;
-        backdropDpr = activeDpr;
+      const nextBackdropKey = `${level.key}:${size}:${activeDpr}`;
+      if (backdropCacheKey !== nextBackdropKey) {
+        drawBackdrop(backdropCacheCanvas, size, activeDpr);
+        backdropCacheKey = nextBackdropKey;
+      }
+
+      const levelOrAttemptChanged =
+        drawnLevelKey !== level.key || current.game.simSteps < drawnSimSteps;
+      if (levelOrAttemptChanged) {
+        resetLevelCaches();
+        drawnBoard = null;
+        accum = 0;
       }
 
       const needsBoardComposite =
+        levelOrAttemptChanged ||
         board !== drawnBoard ||
-        drawnLevel !== level.id ||
         drawnOverlay !== current.showAccessible ||
         drawnDpr !== activeDpr;
 
       if (needsBoardComposite) {
-        // Phase 3: Harvest Pop — on touchdown, pop/clear the 3D cube with color-matched pollen sparkles & pluck!
-        if (drawnBoard && drawnLevel === level.id && drawnBoard.length === size) {
-          let newlyCleared = 0;
-          const pickupParticles = size >= 28 ? 6 : 8;
-          const faceSize = Math.max(5.5, cell * 0.88);
-          board.forEach((row, r) =>
-            row.forEach((tile, c) => {
-              if (tile.state === 'EMPTY' && drawnBoard![r][c].state !== 'EMPTY') {
-                newlyCleared += 1;
+
+        // Count remaining tiles per color to detect Tier 4 full color clears.
+        const currentColorCounts = new Map<number, number>();
+        const clearedColorSumX = new Map<number, number>();
+        const clearedColorSumY = new Map<number, number>();
+        const clearedColorCount = new Map<number, number>();
+
+        let newlyCleared = 0;
+        let newlyCrackedFrost = 0;
+        const basePickupCount = size >= 28 ? 2 : 3;
+        const pickupParticles = fxBudget.particlesEnabled
+          ? Math.max(0, Math.round(basePickupCount * fxBudget.particleDensity))
+          : 0;
+        const faceSize = Math.max(5.5, cell * 0.88);
+        const canCompareBoard =
+          Boolean(drawnBoard) && drawnLevelKey === level.key && drawnBoard!.length === size;
+
+        for (let r = 0; r < size; r += 1) {
+          const row = board[r];
+          for (let c = 0; c < size; c += 1) {
+            const tile = row[c];
+            if (tile.state !== 'EMPTY') {
+              currentColorCounts.set(tile.colorId, (currentColorCounts.get(tile.colorId) ?? 0) + 1);
+              // Project 8: detect intact frost cracked (`frostHealth: 2 -> 1`) for restrained icy micro-shatter!
+              if (canCompareBoard && drawnBoard![r][c].frostHealth === 2 && tile.frostHealth === 1) {
+                newlyCrackedFrost += 1;
+                if (fxBudget.particlesEnabled) {
+                  const cx = left + (c + 0.5) * cell;
+                  const cy = top + (r + 0.44) * cell;
+                  spawnPollenBurst(
+                    cx,
+                    cy,
+                    '#cceeff',
+                    Math.max(1, pickupParticles),
+                    36,
+                    current.hasSupporterPass,
+                    false,
+                    faceSize,
+                    false,
+                  );
+                }
+              }
+              continue;
+            }
+            if (canCompareBoard && drawnBoard![r][c].state !== 'EMPTY') {
+              newlyCleared += 1;
+              const cx = left + (c + 0.5) * cell;
+              const cy = top + (r + 0.44) * cell;
+              clearedColorSumX.set(tile.colorId, (clearedColorSumX.get(tile.colorId) ?? 0) + cx);
+              clearedColorSumY.set(tile.colorId, (clearedColorSumY.get(tile.colorId) ?? 0) + cy);
+              clearedColorCount.set(tile.colorId, (clearedColorCount.get(tile.colorId) ?? 0) + 1);
+
+              // Tier 1: Individual tile pickup — very subtle micro pop + tiny pooled color puff.
+              if (fxBudget.particlesEnabled) {
                 spawnPollenBurst(
-                  left + (c + 0.5) * cell,
-                  top + (r + 0.44) * cell,
+                  cx,
+                  cy,
                   level.palette[tile.colorId],
                   pickupParticles,
-                  44,
+                  32,
                   current.hasSupporterPass,
-                  true,
+                  !fxBudget.reducedMotion,
                   faceSize,
+                  fxBudget.allowSecondaryGlow,
                 );
               }
-            }),
-          );
+            }
+          }
+        }
+
+        if (canCompareBoard) {
+          if (newlyCrackedFrost > 0) {
+            sfx.playFrostCrack();
+          }
           if (newlyCleared > 0) {
             if (now - lastTilePickupAt > 900) {
               tileComboIndex = 0;
@@ -2409,27 +2934,52 @@ export function GameBoard({
             tileComboIndex += newlyCleared;
             lastTilePickupAt = now;
           }
+
+          // Tier 4: Full color clear — moderate celebratory ring & glow accent + chime.
+          let clearedFullColor = false;
+          for (const [colorId, prevCount] of prevColorCounts) {
+            if (prevCount > 0 && (currentColorCounts.get(colorId) ?? 0) === 0) {
+              clearedFullColor = true;
+              const n = clearedColorCount.get(colorId) ?? 0;
+              if (n > 0 && fxBudget.particlesEnabled) {
+                const avgX = (clearedColorSumX.get(colorId) ?? GRID_LEFT + GRID_PX * 0.5) / n;
+                const avgY = (clearedColorSumY.get(colorId) ?? GRID_TOP + GRID_PX * 0.5) / n;
+                const accentHex = level.palette[colorId] ?? '#ffd43b';
+                const burstCount = Math.max(0, Math.round(10 * fxBudget.particleDensity));
+                spawnPollenBurst(
+                  avgX,
+                  avgY,
+                  accentHex,
+                  burstCount,
+                  64,
+                  current.hasSupporterPass,
+                  false,
+                  Math.max(12, cell * 1.45),
+                  true,
+                );
+              }
+            }
+          }
+          if (clearedFullColor) {
+            sfx.playColorClearChime();
+          }
         }
-        if (drawnLevel !== level.id) {
-          celebrated = false;
-          tileComboIndex = 0;
-          lastTilePickupAt = 0;
-          seenCollectorIds.clear();
-          prevReturning.clear();
-          flightStates.clear();
-          hivePulses.clear();
-          sfx.resetTileCombo();
+
+        prevColorCounts.clear();
+        for (const [cid, count] of currentColorCounts) {
+          prevColorCounts.set(cid, count);
         }
+
         drawTileLayer(tiles, board, level.palette, current.showAccessible, activeDpr);
         drawnBoard = board;
-        drawnLevel = level.id;
+        drawnLevelKey = level.key;
         drawnOverlay = current.showAccessible;
         drawnDpr = activeDpr;
 
         // Composite static perimeter-track frame + 3D cube layer + hive stone aprons onto `boardCanvas`.
         boardCtx.setTransform(1, 0, 0, 1, 0, 0);
         boardCtx.clearRect(0, 0, boardCanvas.width, boardCanvas.height);
-        boardCtx.drawImage(backdrop, 0, 0);
+        boardCtx.drawImage(backdropCacheCanvas, 0, 0);
         boardCtx.drawImage(tiles, 0, 0);
         boardCtx.setTransform(activeDpr, 0, 0, activeDpr, 0, 0);
         for (const anchor of hiveAnchors) {
@@ -2444,12 +2994,56 @@ export function GameBoard({
         }
       }
 
-      // Clear and paint the lightweight 60fps overlay: picnic basket + grounded raccoons + particles.
+      // Compute board progress & Tier 2 (25%) / Tier 3 (50%, 75%) postage-border milestone cues.
+      const progressInfo = computeBoardProgress(current.game);
+      if (current.reducedMotion || displayedProgress === 0) {
+        displayedProgress = progressInfo.ratio;
+      } else {
+        displayedProgress += (progressInfo.ratio - displayedProgress) * Math.min(1, realDelta * 10);
+      }
+
+      if (progressInfo.milestone > lastMilestoneReached && progressInfo.milestone < 100) {
+        lastMilestoneReached = progressInfo.milestone;
+        borderPulse = progressInfo.milestone === 25 ? 0.55 : 0.85;
+      }
+      if (!activePaused && borderPulse > 0) {
+        borderPulse = Math.max(0, borderPulse - realDelta * 1.45);
+      }
+
+      // Clear and paint the lightweight 60fps overlay: postage border + picnic basket + grounded raccoons + particles.
       beeCtx.setTransform(activeDpr, 0, 0, activeDpr, 0, 0);
       beeCtx.clearRect(0, 0, CANVAS_W, CANVAS_H);
 
+      const isSlotTension =
+        !isComplete(current.game) &&
+        current.game.slots.length >= Math.max(1, current.game.slotCapacity - 1);
+
+      const borderTip = drawPostageStampBorder(
+        beeCtx,
+        displayedProgress,
+        borderPulse,
+        isSlotTension,
+        fxBudget.allowSecondaryGlow,
+      );
+
+      // Tier 2 (25%) / Tier 3 (50%, 75%): tiny light sparkle at the postage border milestone tip once.
+      if (borderPulse > 0.52 && borderPulse < 0.86 && fxBudget.particlesEnabled && fxBudget.allowSecondaryGlow) {
+        if (Math.random() < 0.25) {
+          particlePool.spawn({
+            x: borderTip.tipX + (Math.random() - 0.5) * 4,
+            y: borderTip.tipY + (Math.random() - 0.5) * 4,
+            vx: (Math.random() - 0.5) * 20,
+            vy: -8 - Math.random() * 14,
+            maxLife: 0.35,
+            size: 1.6,
+            color: '#ffd43b',
+            kind: 'sparkle',
+          });
+        }
+      }
+
       // Subtle color-coordinated highlight on exposed tiles a raccoon is walking over to collect.
-      const pulse = 0.44 + Math.sin(now / 145) * 0.24;
+      const pulse = fxBudget.reducedMotion ? 0.5 : 0.44 + Math.sin(now / 145) * 0.24;
       const pulseInset = Math.min(1.0, cell * 0.06);
       const pulseLift = tileLift(cell);
       const pulseRadius = chicletRadius(cell - pulseInset * 2, cell - pulseInset * 2);
@@ -2481,6 +3075,13 @@ export function GameBoard({
           prevReturning.delete(id);
         }
       }
+      // Immediately prune finished collectors so Maps never accumulate across long or repeated levels.
+      for (const id of flightStates.keys()) {
+        if (!activeIds.has(id)) {
+          flightStates.delete(id);
+          seenCollectorIds.delete(id);
+        }
+      }
       for (const collector of current.game.collectors) {
         const hive = resolveHiveForCollector(collector, hiveAnchors);
         const laneHex = level.palette[collector.colorId];
@@ -2498,9 +3099,9 @@ export function GameBoard({
         }
       }
 
-      if (!paused && realDelta > 0) {
+      if (!effectivePaused && realDelta > 0) {
         for (const [idx, hp] of hivePulses) {
-          hp.bounce = Math.max(0, hp.bounce - realDelta * 3.2 * Math.max(1, speed * 0.75));
+          hp.bounce = Math.max(0, hp.bounce - realDelta * 3.2 * Math.max(1, playbackSpeed * 0.75));
           if (hp.bounce <= 0.001) hivePulses.delete(idx);
         }
       }
@@ -2516,131 +3117,75 @@ export function GameBoard({
       const halfStepPx = raccoonSizePx * 0.28;
       const reachPx = raccoonSizePx * 0.42;
 
-      // Resolve cached display routes first so we can separate consecutive raccoons cleanly along each rail stream.
-      const routedCollectors = current.game.collectors.map((engineCollector) => {
-        const routeKey = `${engineCollector.id}:${engineCollector.phase}`;
-        let route = displayRoutes.get(routeKey);
-        if (!route) {
-          route = displayRoute(engineCollector, board);
-          displayRoutes.set(routeKey, route);
-        }
-        return { ...engineCollector, path: route };
-      });
-
-      // Calming parade spacing along the perimeter track: separate consecutive raccoons in the same travel
-      // direction while tapering lag smoothly to 0 near the tile & basket so none vanish early or miss pickups.
-      const streamGroups = new Map<string, Array<{ collector: Collector; rawProg: number }>>();
-      for (const collector of routedCollectors) {
-        const rawProg = collector.progress + renderOffset;
-        const p0 = collector.path[0];
-        const p1 = collector.path[Math.min(1, collector.path.length - 1)];
-        const pEnd = collector.path[collector.path.length - 1];
-        const pPrev = collector.path[Math.max(0, collector.path.length - 2)];
-        const homeDx =
-          collector.phase === 'outbound'
-            ? (p1?.x ?? 0) - (p0?.x ?? 0)
-            : (pPrev?.x ?? 0) - (pEnd?.x ?? 0);
-        const sideKey = homeDx < -0.1 ? 'L' : homeDx > 0.1 ? 'R' : 'C';
-        const key = `${collector.phase}:${sideKey}`;
-        let group = streamGroups.get(key);
-        if (!group) {
-          group = [];
-          streamGroups.set(key, group);
-        }
-        group.push({ collector, rawProg });
-      }
-
-      const spacedProgById = new Map<number, number>();
-      const maxVisualLag = size >= 28 ? 3.4 : 2.8;
-      for (const group of streamGroups.values()) {
-        group.sort((a, b) => b.rawProg - a.rawProg);
-        let leaderProg = Infinity;
-        for (const item of group) {
-          const maxS = Math.max(0, item.collector.path.length - 1);
-          const minGap =
-            item.collector.phase === 'returning'
-              ? size >= 28
-                ? 2.05
-                : 1.85
-              : size >= 28
-                ? 1.75
-                : 1.6;
-          const clampedRaw = Math.max(0, Math.min(maxS, item.rawProg));
-          const unclampedTarget = Math.min(clampedRaw, leaderProg - minGap);
-          const requestedLag = Math.max(0, clampedRaw - unclampedTarget);
-          // Smoothly relax separation near the destination so every raccoon reaches its tile and basket on cue,
-          // while keeping newly spawned outbound raccoons neatly spaced right out of the picnic basket.
-          const endEase =
-            item.collector.phase === 'outbound'
-              ? smoothstep(0, 3.6, maxS - clampedRaw)
-              : smoothstep(0, 3.2, maxS - clampedRaw) * smoothstep(0, 1.5, clampedRaw);
-          const appliedLag = Math.min(requestedLag, maxVisualLag * endEase);
-          const desired = Math.max(0, Math.min(maxS, clampedRaw - appliedLag));
-          spacedProgById.set(item.collector.id, desired);
-          leaderProg = desired;
-        }
-      }
-
-      const poses = routedCollectors
+      // Follow authoritative engine routes (`collector.path`) directly at exact `collector.progress + renderOffset`:
+      // zero route overrides, zero diagonal shortcuts, zero cross-route lag clumping, and zero phase-flip snapping.
+      const poses = current.game.collectors
         .map((collector) => {
           const hive = resolveHiveForCollector(collector, hiveAnchors);
-          const rawProg = collector.progress + renderOffset;
-          const targetSpacedProg = spacedProgById.get(collector.id) ?? rawProg;
+          const maxS = Math.max(0, collector.path.length - 1);
+          const prog = Math.max(0, Math.min(maxS, collector.progress + renderOffset));
+          const sample = samplePerimeterTrackFlight(collector, prog, size, cell, reachPx, hive);
 
           let state = flightStates.get(collector.id);
           if (!state) {
-            const initSample = samplePerimeterTrackFlight(
-              collector,
-              targetSpacedProg,
-              size,
-              cell,
-              reachPx,
-              hive,
-            );
             const initAngle =
-              Math.hypot(initSample.tx, initSample.ty) > 0.001
-                ? Math.atan2(initSample.ty, initSample.tx)
+              Math.hypot(sample.tx, sample.ty) > 0.001
+                ? Math.atan2(sample.ty, sample.tx)
                 : -Math.PI / 2;
             state = {
               angle: initAngle,
-              visualProg: targetSpacedProg,
               phase: collector.phase,
               stride: collector.id * 1.7,
               grabPop: 0,
-              lastX: initSample.x,
-              lastY: initSample.y,
+              lastX: sample.x,
+              lastY: sample.y,
+              emergeDustDone: false,
             };
             flightStates.set(collector.id, state);
           } else if (state.phase !== collector.phase) {
-            // Harvested: trigger snappy 140ms squash-and-stretch grab hop and head home along the rail.
+            // Harvested: trigger snappy 140ms squash-and-stretch grab hop and head home along the exact reverse route.
             state.phase = collector.phase;
-            state.visualProg = targetSpacedProg;
             if (collector.phase === 'returning') {
               state.grabPop = 1;
             }
-          } else if (!paused && realDelta > 0) {
-            const progBlend = 1 - Math.exp(-realDelta * 22 * speed);
-            state.visualProg += (targetSpacedProg - state.visualProg) * progBlend;
           }
 
-          if (!paused && realDelta > 0 && state.grabPop > 0) {
+          if (!effectivePaused && realDelta > 0 && state.grabPop > 0) {
             state.grabPop = Math.max(0, state.grabPop - realDelta / 0.14);
           }
 
-          const prog = paused ? targetSpacedProg : state.visualProg;
-          const sample = samplePerimeterTrackFlight(collector, prog, size, cell, reachPx, hive);
+          // Subtle basket-exit dust puff when a searching raccoon accelerates onto the rail (suppressed in reduced/minimal).
+          if (
+            !state.emergeDustDone &&
+            collector.phase === 'outbound' &&
+            sample.fromHive >= 0.65 &&
+            fxBudget.particlesEnabled &&
+            fxBudget.allowDust
+          ) {
+            state.emergeDustDone = true;
+            particlePool.spawn({
+              x: sample.x,
+              y: sample.y + 4,
+              vx: -Math.cos(state.angle) * 14,
+              vy: -6,
+              maxLife: 0.28,
+              size: 2.3,
+              color: 'rgba(246, 230, 196, 0.85)',
+              kind: 'dust',
+            });
+          }
 
           const targetAngle =
             Math.hypot(sample.tx, sample.ty) > 0.001 ? Math.atan2(sample.ty, sample.tx) : state.angle;
-          if (!paused && realDelta > 0) {
-            state.angle = lerpAngle(state.angle, targetAngle, 1 - Math.exp(-realDelta * 16 * speed));
+          if (!effectivePaused && realDelta > 0) {
+            state.angle = lerpAngle(state.angle, targetAngle, 1 - Math.exp(-realDelta * 20 * playbackSpeed));
           }
 
-          // Locked to the rail centerline: no lateral weave, hover, or drift.
+          // Locked to the authoritative route centerline: no lateral weave, hover, or drift.
           const renderX = sample.x;
           const renderY = sample.y;
           const walked = Math.hypot(renderX - state.lastX, renderY - state.lastY);
-          if (!paused && walked < cell * 3) {
+          if (!effectivePaused && walked < cell * 3) {
             state.stride += (walked / halfStepPx) * Math.PI;
           }
           state.lastX = renderX;
@@ -2690,9 +3235,11 @@ export function GameBoard({
           heading,
           stride,
           grabPop,
-          collector.phase === 'returning',
+          collector.phase === 'returning' && !collector.crackedFrost,
           profile,
           activeDpr,
+          fxBudget.allowEarTailLife,
+          fxBudget.allowSecondaryGlow,
         );
         beeCtx.restore();
       };
@@ -2712,51 +3259,45 @@ export function GameBoard({
         if (pose.sample.fromHive >= 0.72) drawPose(pose);
       }
 
-      if (flightStates.size > 200) {
-        for (const id of flightStates.keys()) {
-          if (!activeIds.has(id)) flightStates.delete(id);
-        }
-        for (const key of displayRoutes.keys()) {
-          if (!activeIds.has(Number(key.split(':')[0]))) displayRoutes.delete(key);
-        }
-      }
-      if (seenCollectorIds.size > 600) {
-        for (const id of seenCollectorIds) {
-          if (!activeIds.has(id)) seenCollectorIds.delete(id);
-        }
-      }
-
       if (!celebrated && isComplete(current.game)) {
         celebrated = true;
-        const colors = Object.values(level.palette);
-        for (let i = 0; i < 22; i += 1) {
-          spawnPollenBurst(
-            GRID_LEFT + Math.random() * GRID_PX,
-            GRID_TOP + Math.random() * GRID_PX,
-            colors[i % colors.length],
-            6,
-            90,
-            current.hasSupporterPass,
-          );
+        if (fxBudget.particlesEnabled) {
+          const colors = Object.values(level.palette);
+          const count = Math.max(2, Math.round(14 * fxBudget.particleDensity));
+          for (let i = 0; i < count; i += 1) {
+            spawnPollenBurst(
+              GRID_LEFT + Math.random() * GRID_PX,
+              GRID_TOP + Math.random() * GRID_PX,
+              colors[i % colors.length],
+              Math.max(1, Math.round(3 * fxBudget.particleDensity)),
+              75,
+              current.hasSupporterPass,
+              false,
+              9,
+              fxBudget.allowSecondaryGlow,
+            );
+          }
         }
       }
 
-      // 5. Render harvest-pop 3D cube flashes, expanding rings & color-matched pollen sparkle bursts.
-      for (let i = particles.length - 1; i >= 0; i -= 1) {
-        const particle = particles[i];
-        particle.life += realDelta;
-        if (particle.life >= particle.maxLife) {
-          particles.splice(i, 1);
-          continue;
-        }
+      // 5. Step and render pooled particles in-place (zero per-frame allocations).
+      if (!activePaused) {
+        particlePool.step(realDelta);
+      }
+      drawnSimSteps = current.game.simSteps;
+
+      const poolSlots = particlePool.slots;
+      for (let i = 0; i < particlePool.capacity; i += 1) {
+        const particle = poolSlots[i];
+        if (!particle.active) continue;
         const t = particle.life / particle.maxLife;
         const fade = Math.pow(1 - t, 1.35);
 
         if (particle.kind === 'popCube') {
-          const popScale = 1.04 + 0.36 * Math.sin(t * Math.PI * 0.82);
+          const popScale = 1.03 + 0.28 * Math.sin(t * Math.PI * 0.82);
           const w = particle.size * popScale;
           beeCtx.save();
-          beeCtx.globalAlpha = 0.88 * (1 - t);
+          beeCtx.globalAlpha = 0.82 * (1 - t);
           drawBlockTileAt(beeCtx, particle.x - w * 0.5, particle.y - w * 0.5, w, w, shades(particle.color));
           beeCtx.restore();
           continue;
@@ -2764,20 +3305,24 @@ export function GameBoard({
 
         if (particle.kind === 'ring') {
           const ringR = particle.size + t * (cell * 0.65 + 6.5);
-          beeCtx.globalAlpha = 0.72 * (1 - t);
+          beeCtx.globalAlpha = 0.68 * (1 - t);
           beeCtx.strokeStyle = particle.color;
-          beeCtx.lineWidth = Math.max(0.8, 1.85 * (1 - t));
+          beeCtx.lineWidth = Math.max(0.8, 1.8 * (1 - t));
           beeCtx.beginPath();
           beeCtx.arc(particle.x, particle.y, ringR, 0, Math.PI * 2);
           beeCtx.stroke();
           continue;
         }
 
-        const drag = Math.pow(0.18, realDelta);
-        particle.vx *= drag;
-        particle.vy = particle.vy * drag - 12 * realDelta;
-        particle.x += particle.vx * realDelta;
-        particle.y += particle.vy * realDelta;
+        if (particle.kind === 'dust') {
+          beeCtx.globalAlpha = 0.45 * (1 - t);
+          beeCtx.fillStyle = particle.color;
+          const dr = particle.size * (1 + t * 0.45);
+          beeCtx.beginPath();
+          beeCtx.arc(particle.x, particle.y, dr, 0, Math.PI * 2);
+          beeCtx.fill();
+          continue;
+        }
 
         beeCtx.globalAlpha = fade;
         beeCtx.fillStyle = particle.color;
@@ -2802,13 +3347,63 @@ export function GameBoard({
           beeCtx.fill();
         }
       }
+      // Project 7: Subtle non-punishing key-tile pulse highlight when player taps a matching padlocked tray block.
+      if (current.pulsedKeyId) {
+        const lift = Math.max(0.45, Math.min(2.6, cell * 0.145));
+        for (let r = 0; r < current.game.board.length; r += 1) {
+          const row = current.game.board[r];
+          for (let c = 0; c < row.length; c += 1) {
+            const tile = row[c];
+            if (tile.keyId !== current.pulsedKeyId || tile.state === 'EMPTY') continue;
+            const cx = GRID_LEFT + (c + 0.5) * cell;
+            const cy = GRID_TOP + (r + 0.5) * cell - lift;
+            const wave = current.reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(now * 0.015);
+            const ringR = cell * (0.68 + wave * 0.45);
+            beeCtx.save();
+            beeCtx.strokeStyle = tile.keyHex ?? '#ffd026';
+            beeCtx.lineWidth = Math.max(2.2, cell * 0.16);
+            beeCtx.globalAlpha = 0.92 - wave * 0.28;
+            beeCtx.beginPath();
+            beeCtx.arc(cx, cy, ringR, 0, Math.PI * 2);
+            beeCtx.stroke();
+            beeCtx.strokeStyle = '#ffffff';
+            beeCtx.lineWidth = Math.max(1.2, cell * 0.08);
+            beeCtx.globalAlpha = 0.85;
+            beeCtx.beginPath();
+            beeCtx.arc(cx, cy, cell * (0.55 + wave * 0.14), 0, Math.PI * 2);
+            beeCtx.stroke();
+            beeCtx.restore();
+          }
+        }
+      }
+
+      if (typeof import.meta.env !== 'undefined' && import.meta.env.DEV && current.showRoutingDebug) {
+        drawDevRoutingOverlay(
+          beeCtx,
+          board,
+          current.game.collectors,
+          current.selectedDebugCollectorId ?? null,
+          size,
+          cell,
+          left,
+          top,
+        );
+      }
+
       beeCtx.globalAlpha = 1;
 
       frame = requestAnimationFrame(draw);
     };
     frame = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(frame);
-  }, [dispatch, speed, paused]);
+    return () => {
+      cancelAnimationFrame(frame);
+      resetLevelCaches();
+      backdropCacheCanvas.width = 0;
+      backdropCacheCanvas.height = 0;
+      tiles.width = 0;
+      tiles.height = 0;
+    };
+  }, [dispatch]);
 
   const layout = activeLevel(game).campaignLayout;
   const pollination = layout?.pollination;
@@ -2817,7 +3412,12 @@ export function GameBoard({
   const keysLeft = boardKeys?.length ? remainingKeyCount(game.board) : 0;
   return (
     <>
-      <div className="board-stage">
+      <div
+        className={`board-stage ${slotTension ? 'is-slot-tension' : ''}`}
+        data-board-progress={boardProgress.percent}
+        data-board-milestone={boardProgress.milestone}
+        data-fx-tier={fxTierBadge}
+      >
         <canvas ref={boardCanvasRef} className="board-canvas" aria-hidden="true" />
         {/* Sits in the open strip beside the hive under the board, so it doesn't take a row of screen height. */}
         {pollination && (
@@ -2839,6 +3439,30 @@ export function GameBoard({
           className="board-bee-canvas"
           role="img"
           aria-label="Puzzle board: raccoons trot out of the picnic basket, around the wooden rail to their matching tiles, and carry them home"
+          onClick={
+            typeof import.meta.env !== 'undefined' && import.meta.env.DEV && showRoutingDebug && onSelectDebugCollector
+              ? (event) => {
+                  const canvas = beeCanvasRef.current;
+                  if (!canvas) return;
+                  const rect = canvas.getBoundingClientRect();
+                  const cx = ((event.clientX - rect.left) / Math.max(1, rect.width)) * CANVAS_W;
+                  const cy = ((event.clientY - rect.top) / Math.max(1, rect.height)) * CANVAS_H;
+                  const activeGame = gameRef?.current ?? game;
+                  const bSize = activeGame.board.length;
+                  let nearestId: number | null = null;
+                  let nearestDist = 28;
+                  for (const c of activeGame.collectors) {
+                    const pt = sampleAuthoritativeRoutePoint(c.path, c.progress, bSize);
+                    const d = Math.hypot(pt.x - cx, pt.y - cy);
+                    if (d < nearestDist) {
+                      nearestDist = d;
+                      nearestId = c.id;
+                    }
+                  }
+                  onSelectDebugCollector(nearestId);
+                }
+              : undefined
+          }
         />
       </div>
     </>
@@ -2851,6 +3475,8 @@ export function Cube({
   color,
   count,
   mystery = false,
+  revealing = false,
+  unlocking = false,
   locked = false,
   lockColor,
   status,
@@ -2859,6 +3485,8 @@ export function Cube({
   color: string;
   count: number;
   mystery?: boolean;
+  revealing?: boolean;
+  unlocking?: boolean;
   locked?: boolean;
   lockColor?: string;
   status?: SlotStatus;
@@ -2870,7 +3498,7 @@ export function Cube({
   const crateTint = locked ? (lockColor ? '#4a3d4e' : '#63574d') : mystery ? '#c89b66' : color;
   return (
     <span
-      className={`cube ${mystery ? 'cube-mystery' : ''} ${locked ? 'cube-locked' : ''} ${locked && lockColor ? 'cube-key-locked' : ''} ${status ? `cube-${status.toLowerCase()}` : ''} ${reachable && !concealed ? 'cube-reachable' : ''}`}
+      className={`cube ${mystery ? 'cube-mystery' : ''} ${revealing ? 'cube-mystery-revealing' : ''} ${unlocking ? 'cube-key-unlocking' : ''} ${locked ? 'cube-locked' : ''} ${locked && lockColor ? 'cube-key-locked' : ''} ${status ? `cube-${status.toLowerCase()}` : ''} ${reachable && !concealed ? 'cube-reachable' : ''}`}
       style={cubeVars(crateTint)}
     >
       {locked ? (
@@ -2895,7 +3523,10 @@ export function Cube({
           <path d="M18 26 v4.6" stroke="#1e1510" strokeWidth="2.6" strokeLinecap="round" />
         </svg>
       ) : mystery ? (
-        <span className="cube-question">?</span>
+        <>
+          <span className="cube-basket-rim" aria-hidden="true" />
+          <span className="cube-question">?</span>
+        </>
       ) : (
         <span className="cube-number">{count}</span>
       )}
@@ -2949,7 +3580,15 @@ export function SlotTornado({ color }: { color: string }) {
   );
 }
 
-export function SlotTornadoLayer({ game, palette }: { game: GameState; palette: Record<number, string> }) {
+export function SlotTornadoLayer({
+  game,
+  palette,
+  particlesEnabled = true,
+}: {
+  game: GameState;
+  palette: Record<number, string>;
+  particlesEnabled?: boolean;
+}) {
   const previous = useRef(game);
   const [exits, setExits] = useState<{ id: string; boxIndex: number; color: string }[]>([]);
 
@@ -2970,13 +3609,14 @@ export function SlotTornadoLayer({ game, palette }: { game: GameState; palette: 
       return deliveries >= slot.remainingCount;
     });
     if (finished.length === 0) return;
+    sfx.playTornadoWhirl();
+    if (!particlesEnabled) return;
     setExits((current) => [...current, ...finished.map((slot) => ({
       id: slot.id,
       boxIndex: slot.boxIndex,
       color: palette[slot.colorId],
     }))]);
-    sfx.playTornadoWhirl();
-  }, [game, palette]);
+  }, [game, palette, particlesEnabled]);
 
   return <div className="slot-exit-layer" aria-hidden="true">
     {exits.map((exit) => <div

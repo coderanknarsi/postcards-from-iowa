@@ -2,13 +2,29 @@ import { STORAGE_PREFIX } from '../../brand';
 import {
   BLOCKED_BRAND_TERMS,
   buildDefaultDevSponsorStore,
-  findSponsorshipConflicts,
+  checkSponsorshipConflicts,
+  chicagoDateRangeToHalfOpen,
+  computeAdminRevenueSummary,
+  computeOfferRedemptionMetrics,
+  dateRangesOverlap,
+  DEFAULT_SPONSOR_STATE,
+  formatCampaignDisplayName,
   isSponsorClearedToPublish,
+  normalizeCountyList,
+  normalizeInventoryBucket,
+  normalizeStateCode,
   notifySponsorBundleChanged,
+  SPONSORSHIP_INVENTORY_RULES,
+  statusIsPubliclyActive,
   validateSponsorInput,
   validateSponsorLogoMeta,
+  type CanonicalSponsorshipPlacement,
+  type ExclusivityScope,
+  type OfferLifecycleStatus,
+  type OfferServiceAreaMode,
   type OfferUnlockRule,
   type SponsorAdminRecord,
+  type SponsorCampaignSummary,
   type SponsorCategory,
   type SponsorDayBreakdown,
   type SponsorMonthlyReport,
@@ -16,8 +32,10 @@ import {
   type SponsorPrivateInfo,
   type SponsorPublic,
   type SponsorSurfaceBreakdown,
+  type SponsorshipContractInfo,
   type SponsorshipCreative,
   type SponsorshipFlight,
+  type SponsorshipPaymentStatus,
   type SponsorshipPlacement,
   type SponsorshipStatus,
 } from '../../sponsors';
@@ -321,12 +339,38 @@ export async function listAdminFlights(): Promise<SponsorshipFlight[]> {
   }
 
   const sb = getAdminSupabase();
-  const { data, error } = await withTimeout(
-    sb.from('sponsorships').select('*, sponsors(*)').order('starts_on', { ascending: false }),
+  const primaryRes = await withTimeout(
+    sb.from('sponsorships').select('*, sponsors(*), sponsorship_contracts(*)').order('starts_on', { ascending: false }),
   );
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as Record<string, unknown>[]).map((row) => {
+  let rows: Record<string, unknown>[] = [];
+  if (primaryRes.error && /sponsorship_contracts|relationship|schema cache/i.test(primaryRes.error.message)) {
+    const fallbackRes = await withTimeout(
+      sb.from('sponsorships').select('*, sponsors(*)').order('starts_on', { ascending: false }),
+    );
+    if (fallbackRes.error) throw new Error(fallbackRes.error.message);
+    rows = (fallbackRes.data ?? []) as Record<string, unknown>[];
+  } else {
+    if (primaryRes.error) throw new Error(primaryRes.error.message);
+    rows = (primaryRes.data ?? []) as Record<string, unknown>[];
+  }
+
+  return rows.map((row) => {
     const sp = (row.sponsors ?? {}) as Record<string, unknown>;
+    const rawContract = Array.isArray(row.sponsorship_contracts)
+      ? (row.sponsorship_contracts[0] as Record<string, unknown> | undefined)
+      : (row.sponsorship_contracts as Record<string, unknown> | undefined);
+    const rawCounties = Array.isArray(row.counties) ? (row.counties as string[]) : [];
+    const countyStr = row.county ? String(row.county) : null;
+    const counties = normalizeCountyList(rawCounties, countyStr);
+    const contract: SponsorshipContractInfo | undefined = rawContract
+      ? {
+          contractValueCents:
+            typeof rawContract.contract_value_cents === 'number' ? rawContract.contract_value_cents : null,
+          paymentStatus: ((rawContract.payment_status as SponsorshipPaymentStatus) ?? 'unpaid'),
+          internalNotes: String(rawContract.internal_notes ?? ''),
+        }
+      : undefined;
+
     return {
       id: String(row.id),
       sponsorId: String(row.sponsor_id),
@@ -335,17 +379,25 @@ export async function listAdminFlights(): Promise<SponsorshipFlight[]> {
       sponsorLogoUrl: sp.logo_url ? String(sp.logo_url) : undefined,
       sponsorUrl: sp.website_url ? String(sp.website_url) : undefined,
       category: (sp.category as SponsorCategory) ?? 'food_dining',
+      industryCategory: row.industry_category ? String(row.industry_category) : ((sp.category as SponsorCategory) ?? 'food_dining'),
       brandColor: String(sp.brand_color ?? '#b85a1a'),
       homeTown: String(sp.home_town ?? ''),
       homeCounty: String(sp.home_county ?? ''),
       placement: row.placement as SponsorshipPlacement,
+      state: normalizeStateCode(row.state ? String(row.state) : DEFAULT_SPONSOR_STATE),
       periodKind: (row.period_kind as LeaderboardPeriod | null) ?? null,
       periodKey: row.period_key ? String(row.period_key) : null,
-      county: row.county ? String(row.county) : null,
+      county: countyStr ?? (counties.length === 1 ? counties[0] : null),
+      counties,
       startsOn: String(row.starts_on),
       endsOn: String(row.ends_on),
+      startsAt: row.starts_at ? String(row.starts_at) : null,
+      endsAt: row.ends_at ? String(row.ends_at) : null,
       status: (row.status as SponsorshipStatus) ?? 'draft',
+      exclusivityScope: ((row.exclusivity_scope as ExclusivityScope) ?? 'placement_default'),
+      pauseReleasesInventory: Boolean(row.pause_releases_inventory),
       creative: (row.creative as SponsorshipCreative) ?? {},
+      contract,
     };
   });
 }
@@ -368,27 +420,26 @@ export async function saveAdminFlight(
     throw new Error('End date must be on or after start date.');
   }
 
+  const normalizedState = normalizeStateCode(input.state);
+  const normalizedCounties = normalizeCountyList(input.counties, input.county);
+  const singleCounty = normalizedCounties.length === 1 ? normalizedCounties[0] : input.county?.trim() || null;
+  const halfOpen = chicagoDateRangeToHalfOpen(input.startsOn, input.endsOn);
+  const startsAt = input.startsAt ?? halfOpen.startsAt;
+  const endsAt = input.endsAt ?? halfOpen.endsAt;
+  const exclusivityScope: ExclusivityScope = input.exclusivityScope ?? 'placement_default';
+  const pauseReleasesInventory = Boolean(input.pauseReleasesInventory);
+
   if (isAdminDevSandboxActive()) {
     const store = readSandboxSponsorStore();
     const sponsor = store.sponsors.find((s) => s.id === input.sponsorId);
     if (!sponsor) throw new Error('Select a valid sponsor.');
     const id = input.id ?? `fl-${Date.now()}`;
-    if (
-      (input.status === 'approved' || input.status === 'live') &&
-      !isSponsorClearedToPublish(sponsor, sponsor.privateInfo)
-    ) {
+    if (statusIsPubliclyActive(input.status) && !isSponsorClearedToPublish(sponsor, sponsor.privateInfo)) {
       throw new Error(
-        'Cannot mark approved/live until signed agreement date, brand-use permission, and logo approval (if a logo is set) are checked on this sponsor.',
+        'Cannot mark active/approved/live until signed agreement date, brand-use permission, and logo approval (if a logo is set) are checked on this sponsor.',
       );
     }
-    const conflicts = findSponsorshipConflicts({ ...input, id }, store.flights);
-    if (conflicts.length > 0) {
-      const first = conflicts[0];
-      throw new Error(
-        `Exclusivity conflict with ${first.sponsorName} (${first.placement}${first.county ? ` · ${first.county}` : ''}, ${first.startsOn} to ${first.endsOn}).`,
-      );
-    }
-    const saved: SponsorshipFlight = {
+    const candidate: SponsorshipFlight = {
       ...input,
       id,
       sponsorName: sponsor.name,
@@ -396,22 +447,37 @@ export async function saveAdminFlight(
       sponsorLogoUrl: sponsor.logoUrl,
       sponsorUrl: sponsor.websiteUrl,
       category: sponsor.category,
+      industryCategory: input.industryCategory ?? sponsor.category,
       brandColor: sponsor.brandColor,
       homeTown: sponsor.homeTown,
       homeCounty: sponsor.homeCounty,
+      state: normalizedState,
+      county: singleCounty,
+      counties: normalizedCounties,
+      startsAt,
+      endsAt,
+      exclusivityScope,
+      pauseReleasesInventory,
+      contract: input.contract,
     };
+    const conflicts = checkSponsorshipConflicts(candidate, store.flights);
+    if (conflicts.length > 0) {
+      throw new Error(conflicts[0].reason);
+    }
     const idx = store.flights.findIndex((f) => f.id === id);
-    if (idx >= 0) store.flights[idx] = saved;
-    else store.flights.unshift(saved);
+    if (idx >= 0) store.flights[idx] = candidate;
+    else store.flights.unshift(candidate);
     writeSandboxSponsorStore(store);
     recordSandboxAudit(idx >= 0 ? 'sponsorship.update' : 'sponsorship.create', 'sponsorship', id, {
-      placement: saved.placement,
-      status: saved.status,
-      startsOn: saved.startsOn,
-      endsOn: saved.endsOn,
+      placement: candidate.placement,
+      state: candidate.state,
+      status: candidate.status,
+      exclusivityScope: candidate.exclusivityScope,
+      startsOn: candidate.startsOn,
+      endsOn: candidate.endsOn,
     });
     notifySponsorBundleChanged();
-    return saved;
+    return candidate;
   }
 
   const sb = getAdminSupabase();
@@ -419,21 +485,74 @@ export async function saveAdminFlight(
     ...(input.id ? { id: input.id } : {}),
     sponsor_id: input.sponsorId,
     placement: input.placement,
+    state: normalizedState,
     period_kind: input.periodKind ?? null,
     period_key: input.periodKey ?? null,
-    county: input.county?.trim() || null,
+    county: singleCounty,
+    counties: normalizedCounties,
+    industry_category: input.industryCategory ?? null,
     starts_on: input.startsOn,
     ends_on: input.endsOn,
+    starts_at: startsAt,
+    ends_at: endsAt,
     status: input.status,
+    exclusivity_scope: exclusivityScope,
+    pause_releases_inventory: pauseReleasesInventory,
     creative: input.creative ?? {},
   };
   const { data, error } = await withTimeout(
-    sb.from('sponsorships').upsert(payload).select('*, sponsors(*)').single(),
+    sb.from('sponsorships').upsert(payload).select('id').single(),
   );
-  if (error || !data) throw new Error(error?.message ?? 'Could not save sponsorship flight.');
+  if (error || !data) throw new Error(error?.message ?? 'Could not save sponsorship.');
+  const savedId = String((data as Record<string, unknown>).id);
+
+  if (input.contract) {
+    const { error: contractErr } = await withTimeout(
+      sb.from('sponsorship_contracts').upsert({
+        sponsorship_id: savedId,
+        contract_value_cents: input.contract.contractValueCents,
+        payment_status: input.contract.paymentStatus,
+        internal_notes: input.contract.internalNotes.trim(),
+        updated_at: new Date().toISOString(),
+      }),
+    );
+    if (contractErr) throw new Error(contractErr.message);
+  }
+
   notifySponsorBundleChanged();
   const all = await listAdminFlights();
-  return all.find((f) => f.id === String((data as Record<string, unknown>).id))!;
+  return all.find((f) => f.id === savedId)!;
+}
+
+export interface SponsorshipInventoryReadiness {
+  ok: boolean;
+  issueCount: number;
+  issues: Array<{ sponsorship_id?: string; conflicting_id?: string | null; kind: string; message: string }>;
+}
+
+export async function checkAdminSponsorshipReadiness(): Promise<SponsorshipInventoryReadiness> {
+  if (isAdminDevSandboxActive()) {
+    const flights = readSandboxSponsorStore().flights;
+    const issues: SponsorshipInventoryReadiness['issues'] = [];
+    for (let i = 0; i < flights.length; i += 1) {
+      const f = flights[i];
+      const conflicts = checkSponsorshipConflicts(f, flights.slice(i + 1));
+      for (const c of conflicts) {
+        issues.push({
+          sponsorship_id: f.id,
+          conflicting_id: c.conflictingFlight?.id ?? null,
+          kind: c.code.toLowerCase(),
+          message: c.reason,
+        });
+      }
+    }
+    return { ok: issues.length === 0, issueCount: issues.length, issues };
+  }
+
+  const sb = getAdminSupabase();
+  const { data, error } = await withTimeout(sb.rpc('check_sponsorship_inventory_readiness'));
+  if (error || !data) throw new Error(error?.message ?? 'Could not run sponsorship readiness check.');
+  return data as SponsorshipInventoryReadiness;
 }
 
 export async function listAdminOffers(): Promise<
@@ -455,6 +574,15 @@ export async function listAdminOffers(): Promise<
         sponsorLogoUrl: sp?.logoUrl,
         sponsorUrl: sp?.websiteUrl,
         brandColor: sp?.brandColor ?? '#b85a1a',
+        category: sp?.category,
+        primaryCounty: o.primaryCounty ?? sp?.homeCounty ?? null,
+        primaryTown: o.primaryTown ?? sp?.homeTown ?? null,
+        state: normalizeStateCode(o.state),
+        serviceAreaMode:
+          o.serviceAreaMode ?? (o.serviceCounties && o.serviceCounties.length > 1 ? 'multi_county' : 'single_county'),
+        serviceCounties: normalizeCountyList(o.serviceCounties, null),
+        redemptionLocations: o.redemptionLocations ?? '',
+        featuredCounties: normalizeCountyList(o.featuredCounties, null),
         title: o.title,
         summary: o.summary,
         terms: o.terms,
@@ -462,6 +590,8 @@ export async function listAdminOffers(): Promise<
         unlockCounty: o.unlockCounty ?? null,
         startsOn: o.startsOn,
         endsOn: o.endsOn,
+        publishedAt: o.publishedAt ?? `${o.startsOn}T12:00:00.000Z`,
+        status: o.status ?? (o.active ? 'active' : 'paused'),
         remainingCodes: Math.max(0, o.codes.length - claimedCount),
         totalCodes: o.codes.length,
         claimedCount,
@@ -505,6 +635,18 @@ export async function listAdminOffers(): Promise<
         sponsorLogoUrl: sp.logo_url ? String(sp.logo_url) : undefined,
         sponsorUrl: sp.website_url ? String(sp.website_url) : undefined,
         brandColor: String(sp.brand_color ?? '#b85a1a'),
+        category: (sp.category as SponsorCategory) ?? 'food_dining',
+        primaryCounty: row.primary_county ? String(row.primary_county) : sp.home_county ? String(sp.home_county) : null,
+        primaryTown: row.primary_town ? String(row.primary_town) : sp.home_town ? String(sp.home_town) : null,
+        state: normalizeStateCode(row.state ? String(row.state) : DEFAULT_SPONSOR_STATE),
+        serviceAreaMode: ((row.service_area_mode as OfferServiceAreaMode) ?? 'single_county'),
+        serviceCounties: Array.isArray(row.service_counties)
+          ? normalizeCountyList(row.service_counties as string[], null)
+          : [],
+        redemptionLocations: String(row.redemption_locations ?? ''),
+        featuredCounties: Array.isArray(row.featured_counties)
+          ? normalizeCountyList(row.featured_counties as string[], null)
+          : [],
         title: String(row.title),
         summary: String(row.summary ?? ''),
         terms: String(row.terms ?? ''),
@@ -512,6 +654,8 @@ export async function listAdminOffers(): Promise<
         unlockCounty: row.unlock_county ? String(row.unlock_county) : null,
         startsOn: String(row.starts_on),
         endsOn: String(row.ends_on),
+        publishedAt: row.created_at ? String(row.created_at) : null,
+        status: ((row.status as OfferLifecycleStatus) ?? (Boolean(row.active) ? 'active' : 'paused')),
         remainingCodes: Math.max(0, tot - clm),
         totalCodes: tot,
         claimedCount: clm,
@@ -526,6 +670,13 @@ export async function saveAdminOfferWithCodes(input: {
   id?: string;
   sponsorId: string;
   sponsorshipId?: string | null;
+  primaryCounty?: string | null;
+  primaryTown?: string | null;
+  state?: string;
+  serviceAreaMode?: OfferServiceAreaMode;
+  serviceCounties?: string[];
+  redemptionLocations?: string;
+  featuredCounties?: string[];
   title: string;
   summary: string;
   terms: string;
@@ -533,6 +684,7 @@ export async function saveAdminOfferWithCodes(input: {
   unlockCounty?: string | null;
   startsOn: string;
   endsOn: string;
+  status?: OfferLifecycleStatus;
   active?: boolean;
   codesCsv: string;
 }): Promise<{ offerId: string; insertedCodes: number; skippedDuplicates: number }> {
@@ -545,6 +697,17 @@ export async function saveAdminOfferWithCodes(input: {
   if (input.unlockRule === 'county_complete' && !input.unlockCounty?.trim()) {
     throw new Error('Select the Iowa county required to unlock this county-completion perk.');
   }
+
+  const normalizedState = normalizeStateCode(input.state);
+  const serviceAreaMode: OfferServiceAreaMode = input.serviceAreaMode ?? 'single_county';
+  const normalizedServiceCounties =
+    serviceAreaMode === 'statewide' ? [] : normalizeCountyList(input.serviceCounties, null);
+  const normalizedFeaturedCounties = normalizeCountyList(input.featuredCounties, null);
+  const status: OfferLifecycleStatus = input.status ?? (input.active === false ? 'paused' : 'active');
+  const active = status === 'active';
+  const primaryCounty = input.primaryCounty?.trim() || null;
+  const primaryTown = input.primaryTown?.trim() || null;
+  const redemptionLocations = (input.redemptionLocations ?? '').trim();
 
   const validation = parseAndValidateCouponCodes(input.codesCsv);
   if (validation.rejectedCodes.length > 0) {
@@ -572,6 +735,13 @@ export async function saveAdminOfferWithCodes(input: {
     if (existing) {
       existing.sponsorId = input.sponsorId;
       existing.sponsorshipId = input.sponsorshipId ?? null;
+      existing.primaryCounty = primaryCounty ?? sponsor.homeCounty ?? null;
+      existing.primaryTown = primaryTown ?? sponsor.homeTown ?? null;
+      existing.state = normalizedState;
+      existing.serviceAreaMode = serviceAreaMode;
+      existing.serviceCounties = normalizedServiceCounties;
+      existing.redemptionLocations = redemptionLocations;
+      existing.featuredCounties = normalizedFeaturedCounties;
       existing.title = input.title.trim();
       existing.summary = input.summary.trim();
       existing.terms = input.terms.trim();
@@ -579,7 +749,8 @@ export async function saveAdminOfferWithCodes(input: {
       existing.unlockCounty = input.unlockRule === 'county_complete' ? (input.unlockCounty?.trim() ?? null) : null;
       existing.startsOn = input.startsOn;
       existing.endsOn = input.endsOn;
-      existing.active = input.active ?? existing.active;
+      existing.status = status;
+      existing.active = active;
       const have = new Set(existing.codes.map((c) => c.code.toUpperCase()));
       for (const code of validation.acceptedCodes) {
         if (have.has(code.toUpperCase())) {
@@ -597,6 +768,13 @@ export async function saveAdminOfferWithCodes(input: {
         id: offerId,
         sponsorId: input.sponsorId,
         sponsorshipId: input.sponsorshipId ?? null,
+        primaryCounty: primaryCounty ?? sponsor.homeCounty ?? null,
+        primaryTown: primaryTown ?? sponsor.homeTown ?? null,
+        state: normalizedState,
+        serviceAreaMode,
+        serviceCounties: normalizedServiceCounties,
+        redemptionLocations,
+        featuredCounties: normalizedFeaturedCounties,
         title: input.title.trim(),
         summary: input.summary.trim(),
         terms: input.terms.trim(),
@@ -604,7 +782,9 @@ export async function saveAdminOfferWithCodes(input: {
         unlockCounty: input.unlockRule === 'county_complete' ? (input.unlockCounty?.trim() ?? null) : null,
         startsOn: input.startsOn,
         endsOn: input.endsOn,
-        active: input.active ?? true,
+        publishedAt: new Date().toISOString(),
+        status,
+        active,
         codes: validation.acceptedCodes.map((code) => ({ code })),
       });
     }
@@ -613,33 +793,51 @@ export async function saveAdminOfferWithCodes(input: {
       insertedCodes,
       skippedDuplicates,
       unlockRule: input.unlockRule,
+      serviceAreaMode,
+      status,
     });
     notifySponsorBundleChanged();
     return { offerId, insertedCodes, skippedDuplicates };
   }
 
   const sb = getAdminSupabase();
-  const { data, error } = await withTimeout(
-    sb
-      .from('sponsor_offers')
-      .upsert({
-        ...(input.id ? { id: input.id } : {}),
-        sponsor_id: input.sponsorId,
-        sponsorship_id: input.sponsorshipId ?? null,
-        title: input.title.trim(),
-        summary: input.summary.trim(),
-        terms: input.terms.trim(),
-        unlock_rule: input.unlockRule,
-        unlock_county: input.unlockRule === 'county_complete' ? (input.unlockCounty?.trim() || null) : null,
-        starts_on: input.startsOn,
-        ends_on: input.endsOn,
-        active: input.active ?? true,
-      })
-      .select('id')
-      .single(),
+  const basePayload = {
+    ...(input.id ? { id: input.id } : {}),
+    sponsor_id: input.sponsorId,
+    sponsorship_id: input.sponsorshipId ?? null,
+    title: input.title.trim(),
+    summary: input.summary.trim(),
+    terms: input.terms.trim(),
+    unlock_rule: input.unlockRule,
+    unlock_county: input.unlockRule === 'county_complete' ? (input.unlockCounty?.trim() || null) : null,
+    starts_on: input.startsOn,
+    ends_on: input.endsOn,
+    active,
+  };
+  const extendedPayload = {
+    ...basePayload,
+    state: normalizedState,
+    primary_county: primaryCounty,
+    primary_town: primaryTown,
+    service_area_mode: serviceAreaMode,
+    service_counties: normalizedServiceCounties,
+    redemption_locations: redemptionLocations,
+    featured_counties: normalizedFeaturedCounties,
+    status,
+  };
+
+  let saveRes = await withTimeout(
+    sb.from('sponsor_offers').upsert(extendedPayload).select('id').single(),
   );
-  if (error || !data) throw new Error(error?.message ?? 'Could not save Neighbor Perk offer.');
-  const offerId = String((data as Record<string, unknown>).id);
+  if (saveRes.error && /column|schema cache/i.test(saveRes.error.message)) {
+    saveRes = await withTimeout(
+      sb.from('sponsor_offers').upsert(basePayload).select('id').single(),
+    );
+  }
+  if (saveRes.error || !saveRes.data) {
+    throw new Error(saveRes.error?.message ?? 'Could not save Neighbor Perk offer.');
+  }
+  const offerId = String((saveRes.data as Record<string, unknown>).id);
 
   let insertedCodes = 0;
   let skippedDuplicates = validation.duplicateCodes.length;
@@ -700,6 +898,25 @@ export async function importAdminRedeemedCodes(offerId: string, codesCsv: string
   return Number(data ?? 0);
 }
 
+function toCampaignSummary(f: SponsorshipFlight): SponsorCampaignSummary {
+  const bucket = normalizeInventoryBucket(f.placement, f.periodKind);
+  const placementLabel =
+    bucket in SPONSORSHIP_INVENTORY_RULES
+      ? SPONSORSHIP_INVENTORY_RULES[bucket as CanonicalSponsorshipPlacement].label
+      : f.placement.replace(/_/g, ' ');
+  return {
+    id: f.id,
+    campaignName: formatCampaignDisplayName(f),
+    placement: f.placement,
+    placementLabel,
+    state: normalizeStateCode(f.state),
+    counties: normalizeCountyList(f.counties, f.county),
+    startsOn: f.startsOn,
+    endsOn: f.endsOn,
+    status: f.status,
+  };
+}
+
 export async function getAdminSponsorReport(
   sponsorId: string,
   from: string,
@@ -711,6 +928,16 @@ export async function getAdminSponsorReport(
     const store = readSandboxSponsorStore();
     const sponsor = store.sponsors.find((s) => s.id === sponsorId);
     if (!sponsor) throw new Error('Sponsor not found.');
+    const sponsorFlights = store.flights.filter((f) => f.sponsorId === sponsorId);
+    const windowCampaigns = sponsorFlights
+      .filter((f) => f.status !== 'draft' && f.status !== 'cancelled' && dateRangesOverlap(f.startsOn, f.endsOn, from, to))
+      .map(toCampaignSummary);
+    const campaigns =
+      windowCampaigns.length > 0
+        ? windowCampaigns
+        : sponsorFlights.filter((f) => f.status !== 'draft' && f.status !== 'cancelled').map(toCampaignSummary);
+    const adminRevenue = computeAdminRevenueSummary(sponsorFlights, from, to);
+
     const rows = store.stats.filter((r) => r.sponsorId === sponsorId && r.day >= from && r.day <= to);
     const impressions = rows.reduce((sum, r) => sum + r.impressions, 0);
     const taps = rows.reduce((sum, r) => sum + r.taps, 0);
@@ -718,22 +945,46 @@ export async function getAdminSponsorReport(
     const surfMap = new Map<string, SponsorSurfaceBreakdown>();
     const dayMap = new Map<string, SponsorDayBreakdown>();
     for (const r of rows) {
-      const s = surfMap.get(r.surface) ?? { surface: r.surface, impressions: 0, taps: 0, uniquePlayers: 0 };
+      const s = surfMap.get(r.surface) ?? {
+        surface: r.surface,
+        impressions: 0,
+        taps: 0,
+        dailyReachSum: 0,
+        uniquePlayers: 0,
+      };
       s.impressions += r.impressions;
       s.taps += r.taps;
+      s.dailyReachSum = (s.dailyReachSum ?? 0) + r.uniquePlayers;
       s.uniquePlayers += r.uniquePlayers;
       surfMap.set(r.surface, s);
 
-      const d = dayMap.get(r.day) ?? { day: r.day, impressions: 0, taps: 0, uniquePlayers: 0 };
+      const d = dayMap.get(r.day) ?? {
+        day: r.day,
+        impressions: 0,
+        taps: 0,
+        dailyReachSum: 0,
+        uniquePlayers: 0,
+      };
       d.impressions += r.impressions;
       d.taps += r.taps;
+      d.dailyReachSum = Math.max(d.dailyReachSum ?? 0, r.uniquePlayers);
       d.uniquePlayers = Math.max(d.uniquePlayers, r.uniquePlayers);
       dayMap.set(r.day, d);
     }
 
     const byDay = Array.from(dayMap.values()).sort((a, b) => a.day.localeCompare(b.day));
-    const dailyReachSum = byDay.reduce((sum, d) => sum + d.uniquePlayers, 0);
+    const dailyReachSum = byDay.reduce((sum, d) => sum + (d.dailyReachSum ?? d.uniquePlayers), 0);
     const { privateInfo: _priv, ...publicSponsor } = sponsor;
+    const offers = store.offers
+      .filter((o) => o.sponsorId === sponsorId)
+      .map((o) => ({
+        id: o.id,
+        title: o.title,
+        totalCodes: o.codes.length,
+        claimedCount: o.codes.filter((c) => Boolean(c.claimedAt)).length,
+        redeemedCount: o.codes.filter((c) => Boolean(c.redeemedAt)).length,
+      }));
+    const offerTotals = computeOfferRedemptionMetrics(offers);
 
     return {
       sponsor: publicSponsor,
@@ -746,15 +997,10 @@ export async function getAdminSponsorReport(
       uniquePlayers: dailyReachSum,
       bySurface: Array.from(surfMap.values()).sort((a, b) => b.impressions - a.impressions),
       byDay,
-      offers: store.offers
-        .filter((o) => o.sponsorId === sponsorId)
-        .map((o) => ({
-          id: o.id,
-          title: o.title,
-          totalCodes: o.codes.length,
-          claimedCount: o.codes.filter((c) => Boolean(c.claimedAt)).length,
-          redeemedCount: o.codes.filter((c) => Boolean(c.redeemedAt)).length,
-        })),
+      offers,
+      offerTotals,
+      campaigns,
+      adminRevenue,
       activeBoardPlayers: 184,
       boardPopCansEarned: 142_650,
       winners: [
@@ -772,9 +1018,10 @@ export async function getAdminSponsorReport(
   }
 
   const sb = getAdminSupabase();
-  const { data, error } = await withTimeout(
-    sb.rpc('sponsor_report', { p_sponsor_id: sponsorId, p_from: from, p_to: to }),
-  );
+  const [{ data, error }, allFlights] = await Promise.all([
+    withTimeout(sb.rpc('sponsor_report', { p_sponsor_id: sponsorId, p_from: from, p_to: to })),
+    listAdminFlights().catch(() => [] as SponsorshipFlight[]),
+  ]);
   if (error || !data) throw new Error(error?.message ?? 'Could not build sponsor report.');
   const raw = data as Record<string, unknown>;
   const spRaw = (raw.sponsor ?? {}) as Record<string, unknown>;
@@ -795,7 +1042,32 @@ export async function getAdminSponsorReport(
     logoApprovedAt: (spRaw.logoApprovedAt ?? spRaw.logo_approved_at ?? null) as string | null,
     active: Boolean(spRaw.active ?? true),
   };
+  const sponsorFlights = allFlights.filter((f) => f.sponsorId === sponsorId);
+  const windowCampaigns = sponsorFlights
+    .filter((f) => f.status !== 'draft' && f.status !== 'cancelled' && dateRangesOverlap(f.startsOn, f.endsOn, from, to))
+    .map(toCampaignSummary);
+  const campaigns =
+    windowCampaigns.length > 0
+      ? windowCampaigns
+      : sponsorFlights.filter((f) => f.status !== 'draft' && f.status !== 'cancelled').map(toCampaignSummary);
+  const adminRevenue = computeAdminRevenueSummary(sponsorFlights, from, to);
+
   const dailyReachSum = Number(raw.dailyReachSum ?? raw.uniquePlayers ?? 0);
+  const offers = Array.isArray(raw.offers) ? (raw.offers as SponsorMonthlyReport['offers']) : [];
+  const offerTotals = computeOfferRedemptionMetrics(offers);
+  const bySurface = Array.isArray(raw.bySurface)
+    ? (raw.bySurface as SponsorSurfaceBreakdown[]).map((row) => ({
+        ...row,
+        dailyReachSum: Number(row.dailyReachSum ?? row.uniquePlayers ?? 0),
+      }))
+    : [];
+  const byDay = Array.isArray(raw.byDay)
+    ? (raw.byDay as SponsorDayBreakdown[]).map((row) => ({
+        ...row,
+        dailyReachSum: Number(row.dailyReachSum ?? row.uniquePlayers ?? 0),
+      }))
+    : [];
+
   return {
     sponsor,
     from: String(raw.from ?? from),
@@ -805,9 +1077,12 @@ export async function getAdminSponsorReport(
     ctrPct: Number(raw.ctrPct ?? 0),
     dailyReachSum,
     uniquePlayers: dailyReachSum,
-    bySurface: Array.isArray(raw.bySurface) ? (raw.bySurface as SponsorSurfaceBreakdown[]) : [],
-    byDay: Array.isArray(raw.byDay) ? (raw.byDay as SponsorDayBreakdown[]) : [],
-    offers: Array.isArray(raw.offers) ? (raw.offers as SponsorMonthlyReport['offers']) : [],
+    bySurface,
+    byDay,
+    offers,
+    offerTotals,
+    campaigns,
+    adminRevenue,
     activeBoardPlayers: Number(raw.activeBoardPlayers ?? 0),
     boardPopCansEarned: Number(raw.boardPopCansEarned ?? 0),
     winners: Array.isArray(raw.winners) ? (raw.winners as SponsorMonthlyReport['winners']) : [],
@@ -820,6 +1095,7 @@ export {
   uploadAdminSponsorLogo as adminUploadSponsorLogo,
   listAdminFlights as adminListFlights,
   saveAdminFlight as adminSaveFlight,
+  checkAdminSponsorshipReadiness as adminCheckSponsorshipReadiness,
   listAdminOffers as adminListOffers,
   saveAdminOfferWithCodes as adminSaveOfferWithCodes,
   importAdminRedeemedCodes as adminImportRedeemedCodes,

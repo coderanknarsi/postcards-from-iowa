@@ -13,6 +13,8 @@ export interface BoardKeySpec {
 export interface CampaignLayout {
   pollination?: { flowers: Point[]; region: Point[]; cache?: boolean };
   keys?: BoardKeySpec[];
+  /** Project 8: 2-hit Frozen Tiles (`frostHealth: 2 -> 1 -> 0`, 2 raccoon units total per tile). */
+  frozen?: Point[];
   queueVariant?: number;
 }
 
@@ -66,7 +68,10 @@ function computeTileDepths(board: number[][]): number[][] {
 }
 
 function pollinationFor(level: Level): CampaignLayout['pollination'] {
+  // Keep >= 20 pollination levels and >= 8 Field Caches across Chapters 3–10 while leaving
+  // Level 44 (Ch 5 Key & Lock intro band) and Level 64 (Ch 7 Frozen Tiles intro band) unstacked.
   if (level.id < 24 || ![4, 8, 10].includes(level.chapterStep)) return undefined;
+  if (level.id === 44 || level.id === 64) return undefined;
   const { board } = level;
   const size = board.length;
   const mid = (size - 1) / 2;
@@ -113,23 +118,53 @@ function pollinationFor(level: Level): CampaignLayout['pollination'] {
 }
 
 /**
- * Places 1–3 Color-Matched Keys in buried interior pockets of the artwork (never on Pollination levels
- * or Easy chapter openers, preserving a crisp 1–2 mechanic spotlight per level).
+ * Places 1–3 Color-Matched Keys in buried interior pockets of the artwork following the 100-level
+ * (and 990-level scalable) schedule:
+ *   - Lv 1–40: ZERO Key & Lock (Lv 1–20 Core only; Lv 21–40 Mystery Baskets).
+ *   - Lv 41–50: Introduce Key & Lock cleanly (Lv 43 single-key pure intro, Lv 44/47/49 2-key stops).
+ *   - Lv 51–60: Combine Key & Lock with existing mechanics (Lv 53, 56, 57, 59).
+ *   - Lv 61–70: Preserve clean room for Frozen Tiles intro on Lv 63–64 (Keys on Lv 66, 67, 69).
+ *   - Lv 71–90: Selectively combine Key & Lock with Mystery/Frozen (Lv 73, 77, 79, 83, 86, 87).
+ *   - Lv 91–100: Advanced strategic mastery combinations (Lv 93, 96, 97, 99).
+ *   - Lv 101+: Repeats cleanly on non-Easy, non-Recovery, non-Finale steps across 99+ counties.
+ * Never placed on Pollination stops, Easy openers (Steps 1–2), Recovery (Step 5), or County Finales (Step 10).
  */
 function boardKeysFor(level: Level, hasPollination: boolean): BoardKeySpec[] | undefined {
-  if (hasPollination || level.id < 6 || level.difficulty.tier === 'Easy') return undefined;
   const step = level.chapterStep;
+  if (hasPollination || level.id < 41 || step === 1 || step === 2 || step === 5 || step === 10) {
+    return undefined;
+  }
   let desiredCount = 0;
-  if (level.id === 6) {
-    desiredCount = 1; // Chapter 1 gentle Key & Padlock intro
-  } else if (step === 4 && level.id < 24) {
-    desiredCount = 2;
-  } else if (step === 7) {
-    desiredCount = level.id >= 47 ? 3 : 2;
-  } else if (step === 9) {
-    desiredCount = level.id >= 59 ? 3 : 2;
-  } else if (step === 10 && level.id < 24) {
-    desiredCount = 2;
+  if (level.id <= 50) {
+    // Chapter 5 (Lv 41–50): Key & Lock intro band (4 stops: Lv 43, 44, 47, 49)
+    if (step === 3) desiredCount = 1; // Gentle single-key pure intro on Level 43
+    else if (step === 4 || step === 7 || step === 9) desiredCount = 2;
+  } else if (level.id <= 60) {
+    // Chapter 6 (Lv 51–60): Combine Key & Lock with Mystery Baskets (4 stops: Lv 53, 56, 57, 59)
+    if (step === 3 || step === 6 || step === 7) desiredCount = 2;
+    else if (step === 9) desiredCount = 3;
+  } else if (level.id <= 70) {
+    // Chapter 7 (Lv 61–70): Frozen Tiles intro on Steps 3–4; Key & Lock on Steps 6, 7, 9 (3 stops)
+    if (step === 6) desiredCount = 2;
+    else if (step === 7 || step === 9) desiredCount = 3;
+  } else if (level.id <= 80) {
+    // Chapter 8 (Lv 71–80): Selective combinations (3 stops: Lv 73, 77, 79)
+    if (step === 3 || step === 7) desiredCount = 2;
+    else if (step === 9) desiredCount = 3;
+  } else if (level.id <= 90) {
+    // Chapter 9 (Lv 81–90): Selective combinations (3 stops: Lv 83, 86, 87)
+    if (step === 3 || step === 6) desiredCount = 2;
+    else if (step === 7) desiredCount = 3;
+  } else if (level.id <= 100) {
+    // Chapter 10 (Lv 91–100): Mastery combinations (4 stops: Lv 93, 96, 97, 99)
+    if (step === 3 || step === 6) desiredCount = 2;
+    else if (step === 7 || step === 9) desiredCount = 3;
+  } else {
+    // Expanded chapters (Lv 101–990+): clean scalable cadence on non-recovery, non-finale stops
+    if (step === 3 && level.chapter % 2 === 0) desiredCount = 2;
+    else if (step === 6 && level.chapter % 2 === 1) desiredCount = 2;
+    else if (step === 7) desiredCount = 3;
+    else if (step === 9 && level.chapter % 3 !== 0) desiredCount = 3;
   }
   if (desiredCount <= 0) return undefined;
 
@@ -206,38 +241,184 @@ function boardKeysFor(level: Level, hasPollination: boolean): BoardKeySpec[] | u
   return picked.length > 0 ? picked : undefined;
 }
 
+/**
+ * Deterministically picks a cohesive cluster of interior/mid-depth solid tiles for 2-hit Frozen Tiles
+ * (avoiding seals, flowers, keys, and tiny colors with <4 tiles so crumb folding stays exact).
+ * Reusable by both campaign levels (Lv 63–990+) and Project 11's Frozen Iowa seasonal collection.
+ */
+export function pickFrozenCluster(
+  board: number[][],
+  desiredCount: number,
+  seed: number,
+  forbiddenCoords?: ReadonlySet<number>,
+): Point[] {
+  if (desiredCount <= 0) return [];
+  const size = board.length;
+  const depths = computeTileDepths(board);
+  const colorTotals = new Map<number, number>();
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const c = board[y][x];
+      if (c > 0) colorTotals.set(c, (colorTotals.get(c) ?? 0) + 1);
+    }
+  }
+
+  const eligible: Array<Point & { depth: number }> = [];
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const c = board[y][x];
+      if (c <= 0) continue;
+      if ((colorTotals.get(c) ?? 0) < 4) continue;
+      const idx = y * size + x;
+      if (forbiddenCoords?.has(idx)) continue;
+      const d = depths[y][x];
+      if (d >= 1 && d <= Math.max(4, Math.floor(size * 0.22))) {
+        eligible.push({ x, y, depth: d });
+      }
+    }
+  }
+  if (eligible.length === 0) return [];
+
+  const eligibleMap = new Map<number, Point & { depth: number }>();
+  for (const pt of eligible) eligibleMap.set(pt.y * size + pt.x, pt);
+
+  const mid = (size - 1) / 2;
+  const anchorOrder = [...eligible].sort((a, b) => {
+    const scoreA = Math.abs(a.depth - 2) * 8 + ((a.x - mid) ** 2 + (a.y - mid) ** 2) * 0.05 + (((a.x * 31 + a.y * 17 + seed) >>> 0) % 7);
+    const scoreB = Math.abs(b.depth - 2) * 8 + ((b.x - mid) ** 2 + (b.y - mid) ** 2) * 0.05 + (((b.x * 31 + b.y * 17 + seed) >>> 0) % 7);
+    return scoreA - scoreB;
+  });
+
+  const picked: Point[] = [];
+  const pickedSet = new Set<number>();
+  const target = Math.min(desiredCount, Math.max(4, Math.floor(eligible.length * 0.14)));
+
+  // Grow 1–2 cohesive frost patches via orthogonal BFS so frozen tiles read cleanly on the mosaic.
+  for (const seedPt of anchorOrder) {
+    if (picked.length >= target) break;
+    const startIdx = seedPt.y * size + seedPt.x;
+    if (pickedSet.has(startIdx)) continue;
+    const patchCap = Math.min(target - picked.length, Math.max(6, Math.ceil(target * 0.55)));
+    const q: Point[] = [{ x: seedPt.x, y: seedPt.y }];
+    pickedSet.add(startIdx);
+    let qHead = 0;
+    let addedInPatch = 0;
+    while (qHead < q.length && addedInPatch < patchCap && picked.length < target) {
+      const cur = q[qHead++];
+      picked.push(cur);
+      addedInPatch += 1;
+      for (const [dx, dy] of ORTHO) {
+        const nx = cur.x + dx;
+        const ny = cur.y + dy;
+        const nIdx = ny * size + nx;
+        if (pickedSet.has(nIdx)) continue;
+        if (!eligibleMap.has(nIdx)) continue;
+        pickedSet.add(nIdx);
+        q.push({ x: nx, y: ny });
+      }
+    }
+  }
+
+  return picked;
+}
+
+/**
+ * Project 8 Frozen Tiles schedule (100-level campaign + 990-level scalable):
+ *   - Lv 1–60: ZERO Frozen Tiles.
+ *   - Lv 61–70: Introduce Frozen Tiles cleanly (Lv 63 pure single-mechanic intro, Lv 64 pure Frozen).
+ *   - Lv 71–90: Selectively combine Frozen Tiles with Mystery Baskets & Key & Lock (Lv 76, 79, 87, 89).
+ *   - Lv 91–100: Mastery combinations (Lv 93, 97, 99).
+ *   - Lv 101–990+: Repeats cleanly on selective non-Easy, non-Recovery, non-Pollination, non-Finale stops.
+ */
+function frozenTilesFor(
+  level: Level,
+  hasPollination: boolean,
+  keys?: BoardKeySpec[],
+): Point[] | undefined {
+  const step = level.chapterStep;
+  if (hasPollination || level.id < 61 || step === 1 || step === 2 || step === 5 || step === 10) {
+    return undefined;
+  }
+
+  let desiredCount = 0;
+  if (level.id <= 70) {
+    // Chapter 7 (Lv 61–70): Pure Frozen Tiles intro band (Lv 63 & Lv 64)
+    if (step === 3) desiredCount = 12; // Gentle pure Frozen intro on Level 63
+    else if (step === 4) desiredCount = 16;
+  } else if (level.id <= 80) {
+    // Chapter 8 (Lv 71–80): Selective combinations (Lv 76 Mystery+Frozen, Lv 79 Key+Frozen)
+    if (step === 6) desiredCount = 14;
+    else if (step === 9) desiredCount = 18;
+  } else if (level.id <= 90) {
+    // Chapter 9 (Lv 81–90): Selective combinations (Lv 87 Key+Frozen, Lv 89 Mystery+Frozen)
+    if (step === 7) desiredCount = 16;
+    else if (step === 9) desiredCount = 18;
+  } else if (level.id <= 100) {
+    // Chapter 10 (Lv 91–100): Mastery combinations (Lv 93 Key+Frozen, Lv 97 & 99 Key+Mystery+Frozen)
+    if (step === 3) desiredCount = 16;
+    else if (step === 7 || step === 9) desiredCount = 20;
+  } else {
+    // Expanded chapters (Lv 101–990+): clean scalable cadence
+    if (step === 4 || (step === 7 && level.chapter % 2 === 0) || (step === 9 && level.chapter % 2 === 1)) {
+      desiredCount = 18;
+    }
+  }
+
+  if (desiredCount <= 0) return undefined;
+
+  const size = level.board.length;
+  const forbidden = new Set<number>();
+  for (const k of keys ?? []) forbidden.add(k.y * size + k.x);
+  const picked = pickFrozenCluster(level.board, desiredCount, level.difficulty.seed ^ 0x51f2a9, forbidden);
+  return picked.length > 0 ? picked : undefined;
+}
+
 export function generateCampaignLayout(level: Level): Level & { campaignLayout: CampaignLayout } {
   const pollination = pollinationFor(level);
   const keys = boardKeysFor(level, Boolean(pollination));
+  const frozen = frozenTilesFor(level, Boolean(pollination), keys);
   const step = level.chapterStep;
   const isEasy = level.difficulty.tier === 'Easy';
 
   // Focused 0–2 mechanic identity per level (no mechanic soup):
-  //   Step 1–2 (Easy): Pure spatial flow
-  //   Step 3 (Normal): Pure spatial flow
-  //   Step 4 (Normal): Color Keys (<Lv.24) OR Pollination (>=Lv.24)
-  //   Step 5 (Normal): Linked pairs (+ Triple from Lv.45+)
-  //   Step 6 (Normal): Color Key intro (Lv.6) OR Mystery "?" crates (Lv.16+)
-  //   Step 7 (Hard):   Color Keys & Padlocks (2–3 keys)
-  //   Step 8 (Hard):   Linked pairs + (Pollination Cache OR Hidden board tiles)
-  //   Step 9 (Super Hard): Wide 5-col tray + Linked pairs + Color Keys (2–3 keys)
-  //   Step 10 (Super Hard): Finale — Pollination+Cache (or Color Keys) + Triple (Lv.45+)
+  //   Lv 1–20: Core mechanics ONLY (0 Mystery Baskets, 0 Key & Lock, 0 Frozen Tiles).
+  //   Lv 21–30: Introduce Mystery Baskets cleanly (Steps 3 & 6 — pure single-mechanic).
+  //   Lv 31–40: Gradually ramp Mystery Baskets (Steps 3, 6, 7).
+  //   Lv 41–50: Introduce Key & Lock cleanly (Lv 43 pure 1-key intro, Lv 44/47/49 2-key; Lv 46 Mystery).
+  //   Lv 51–60: Combine Key & Lock + Mystery Baskets (Lv 56, 57).
+  //   Lv 61–70: Frozen Tiles intro band (Steps 3–4 reserved for P8; no Mystery on Lv 66).
+  //   Lv 71–100+ (scales to 990 levels): Selective combinations while preserving Easy/Recovery (Steps 1, 2, 5)
+  //     and clean County Finales (Step 10 — zero Mystery, zero Key & Lock, zero Frozen).
   let mysteryRate = 0;
   let hitchPairs = 0;
   let hitchTriples = 0;
   let hiddenTileRate = 0;
 
-  if (!isEasy && level.id > 2) {
-    if (step === 5) {
+  if (step !== 1 && step !== 2 && level.id > 2) {
+    if (step === 3 && level.id >= 21 && level.id <= 40 && !keys && !pollination) {
+      mysteryRate = level.id <= 30 ? 0.14 : 0.18;
+    } else if (step === 5) {
       hitchPairs = level.id >= 45 ? 0 : level.id >= 15 ? 2 : 1;
       hitchTriples = level.id >= 45 ? 1 : 0;
-    } else if (step === 6 && level.id >= 16) {
-      mysteryRate = 0.16;
+    } else if (step === 6 && level.id >= 21) {
+      // Keep Lv 66 pure Key & Lock during Frozen intro chapter; combine Mystery cleanly elsewhere
+      if (level.id !== 66) {
+        mysteryRate = level.id <= 30 ? 0.18 : level.id <= 40 ? 0.22 : 0.18;
+      }
+    } else if (step === 7) {
+      if (level.id >= 31 && level.id <= 40 && !keys) {
+        mysteryRate = 0.22;
+      } else if (level.id === 57 || level.id === 77 || level.id === 97 || (level.id > 100 && level.chapter % 2 === 1)) {
+        mysteryRate = 0.16;
+      }
     } else if (step === 8) {
       hitchPairs = 2;
       if (!pollination && level.id >= 18) hiddenTileRate = 0.14;
     } else if (step === 9) {
       hitchPairs = 2;
+      if (level.id === 89 || level.id === 99 || (level.id > 100 && level.chapter % 3 === 0)) {
+        mysteryRate = 0.16;
+      }
     } else if (step === 10) {
       hitchTriples = level.id >= 45 ? 1 : 0;
       if (!hitchTriples) hitchPairs = 1;
@@ -253,6 +434,7 @@ export function generateCampaignLayout(level: Level): Level & { campaignLayout: 
     campaignLayout: {
       ...(pollination ? { pollination } : {}),
       ...(keys ? { keys } : {}),
+      ...(frozen ? { frozen } : {}),
     },
     difficulty: {
       ...level.difficulty,
