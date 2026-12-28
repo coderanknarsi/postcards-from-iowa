@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { loadAndVerifyStagedManifest, parseStrictKeyFilter } from './staged-config.mjs';
 
 const bundle = buildSync({ entryPoints: ['src/game.ts'], bundle: true, format: 'esm', write: false, loader: { '.json': 'json' } });
 const engine = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
@@ -13,9 +14,26 @@ const diffMod = await import(`data:text/javascript;base64,${Buffer.from(diffBund
 const mapBundle = buildSync({ entryPoints: ['src/countyIntroMap.ts'], bundle: true, format: 'esm', write: false, loader: { '.json': 'json' } });
 const introMap = await import(`data:text/javascript;base64,${Buffer.from(mapBundle.outputFiles[0].text).toString('base64')}`);
 
-const filter = process.argv.find((arg) => arg.startsWith('--key='))?.slice(6).split(',');
-const levels = filter ? engine.LEVELS.filter((level) => filter.includes(level.key)) : engine.LEVELS;
+const stagedArg = process.argv.find((arg) => arg.startsWith('--staged='))?.slice(9) ?? null;
+const outDirArg = process.argv.find((arg) => arg.startsWith('--out-dir='))?.slice(10) ?? null;
+const stagedContext = stagedArg ? loadAndVerifyStagedManifest(engine, diffMod, stagedArg) : null;
+const sourceLevels = stagedContext ? stagedContext.resolvedLevels : engine.LEVELS;
+
+const keyArgRaw = process.argv.find((arg) => arg.startsWith('--key='))?.slice(6) ?? null;
+const filter = stagedContext
+  ? parseStrictKeyFilter(keyArgRaw, new Set(sourceLevels.map((l) => l.key)))
+  : keyArgRaw
+    ? keyArgRaw.split(',')
+    : null;
+const levels = filter ? sourceLevels.filter((level) => filter.includes(level.key)) : sourceLevels;
 assert.ok(levels.length, 'No matching campaign levels');
+if (stagedContext && filter) {
+  assert.equal(
+    levels.length,
+    filter.length,
+    `Expected exactly ${filter.length} distinct requested keys, resolved ${levels.length}`,
+  );
+}
 
 if (process.argv.includes('--recipes')) {
   const recipes = {};
@@ -51,6 +69,7 @@ let pollinationLevels = 0;
 let cacheLevels = 0;
 let keyLockLevels = 0;
 let frozenLevels = 0;
+let coverLevels = 0;
 let quiltLevels = 0;
 let tinyCrumbBlocks = 0;
 const tails = [];
@@ -93,6 +112,20 @@ for (const level of levels) {
     `Key & Lock dependency graph invalid on ${level.key}: ${JSON.stringify(keyLockGraph)}`,
   );
   const layout = level.campaignLayout;
+  if (layout?.boardCovers?.length) {
+    const size = level.board.length;
+    const forbidden = new Set();
+    for (const pt of layout.pollination?.region ?? []) forbidden.add(pt.y * size + pt.x);
+    for (const pt of layout.pollination?.flowers ?? []) forbidden.add(pt.y * size + pt.x);
+    for (const k of layout.keys ?? []) forbidden.add(k.y * size + k.x);
+    for (const pt of layout.frozen ?? []) forbidden.add(pt.y * size + pt.x);
+    const coverValidation = engine.validateBoardCovers(level.board, level.palette, layout.boardCovers, forbidden);
+    assert.equal(
+      coverValidation.valid,
+      true,
+      `Invalid boardCovers on ${level.key}: ${JSON.stringify(coverValidation.issues)}`,
+    );
+  }
   const colorCounts = (colors) => {
     const counts = new Map();
     for (const { color, units } of colors) counts.set(color, (counts.get(color) ?? 0) + units);
@@ -113,6 +146,7 @@ for (const level of levels) {
   let sealOpened = false;
   let cacheDispatched = false;
   let allKeysCollected = false;
+  let allCoversUnlocked = false;
   let lastPickStep = 0;
   let finalHarvestStartStep = null;
   let testedBundleCapacity = false;
@@ -147,6 +181,21 @@ for (const level of levels) {
         if (index >= 0 && needed > 0) assert.equal(engine.gameReducer(state, { type: 'SELECT', column: index }), state);
         if (!needed && state.slots.some((slot) => slot.pollenCache)) cacheDispatched = true;
       }
+    }
+    if (layout.boardCovers?.length && state.boardCovers?.length) {
+      for (const cov of state.boardCovers) {
+        if (!cov.unlocked) {
+          for (let r = cov.rect.r0; r <= cov.rect.r1; r += 1) {
+            for (let c = cov.rect.c0; c <= cov.rect.c1; c += 1) {
+              const t = state.board[r][c];
+              if (t.state !== 'EMPTY') {
+                assert.ok(t.isCovered && !t.isAccessible, `Locked cover ${cov.id} leaked accessibility on ${level.key}`);
+              }
+            }
+          }
+        }
+      }
+      if (state.boardCovers.every((c) => c.unlocked)) allCoversUnlocked = true;
     }
     if (level.difficulty.hitchTriples && !testedBundleCapacity && !engine.isJam(state)) {
       const index = state.columns.findIndex((column) => column[0] && engine.supplyBundleSize(state.columns, column[0]) === 3);
@@ -183,6 +232,10 @@ for (const level of levels) {
     }
     if (layout.frozen?.length) {
       frozenLevels += 1;
+    }
+    if (layout.boardCovers?.length) {
+      assert.ok(allCoversUnlocked, `Board covers never unlocked: ${level.key}`);
+      coverLevels += 1;
     }
     if (level.difficulty.hitchTriples) {
       assert.ok(testedBundleCapacity, `Triple never became a legal choice: ${level.key}`);
@@ -314,7 +367,7 @@ assert.equal(
   'The campaign redesign must not change Daily Harvest',
 );
 tails.sort((a, b) => a - b);
-console.log(`\n${cutoutLevels} authored cutouts, ${keyLockLevels} Color Key & Padlock levels, ${frozenLevels} Frozen Tile levels, ${pollinationLevels} pollination levels (${cacheLevels} with Field Caches), ${quiltLevels} triple-bundle levels, ${tinyCrumbBlocks} crumb blocks (<5 tiles).`);
+console.log(`\n${cutoutLevels} authored cutouts, ${keyLockLevels} Color Key & Padlock levels, ${frozenLevels} Frozen Tile levels, ${coverLevels} Board Cover levels, ${pollinationLevels} pollination levels (${cacheLevels} with Field Caches), ${quiltLevels} triple-bundle levels, ${tinyCrumbBlocks} crumb blocks (<5 tiles).`);
 if (tails.length) console.log(`Settled-plan final tap to clear: median ${tails[Math.floor(tails.length / 2)]?.toFixed(2)}s; p90 ${tails[Math.floor(tails.length * 0.9)]?.toFixed(2)}s.`);
 if (!filter) assert.ok(tails[Math.floor(tails.length / 2)] <= 6, 'The typical settled-plan finale must finish within six seconds.');
 
@@ -362,7 +415,7 @@ for (const chapter of engine.CHAPTERS) {
   }
 }
 
-if (!filter) {
+if (!filter && !stagedContext) {
   const auditDir = path.join(process.cwd(), 'reports');
   fs.mkdirSync(auditDir, { recursive: true });
   const medianTail = tails.length ? Number(tails[Math.floor(tails.length / 2)].toFixed(2)) : null;
@@ -392,6 +445,73 @@ if (!filter) {
   const auditPath = path.join(auditDir, 'level-audit.json');
   fs.writeFileSync(auditPath, JSON.stringify(auditReport, null, 2) + '\n', 'utf8');
   console.log(`\nWrote static level quality audit to ${auditPath}`);
+}
+
+if (stagedContext) {
+  const stagedOutDir = path.resolve(outDirArg ?? path.dirname(stagedContext.manifestPath));
+  fs.mkdirSync(stagedOutDir, { recursive: true });
+  const proposedSet = new Set(stagedContext.overriddenKeys);
+  const keepSet = new Set(stagedContext.keepKeys);
+  const keepExceptionSet = new Set(stagedContext.keepExceptionKeys ?? []);
+  const unresolvedSet = new Set(stagedContext.unresolvedKeys);
+  const proposedAudits = auditLevels.filter((l) => proposedSet.has(l.key));
+  const keepAudits = auditLevels.filter((l) => keepSet.has(l.key));
+  const keepExceptionAudits = auditLevels.filter((l) => keepExceptionSet.has(l.key));
+  const unresolvedAudits = auditLevels.filter((l) => unresolvedSet.has(l.key));
+  const blindGuessKeys = auditLevels.filter((l) => l.humanSolvableStatus === 'blind_guess_risk').map((l) => l.key);
+  const timeoutKeys = auditLevels
+    .filter((l) => l.solverStatus === 'unverified_timeout' || l.humanSolvableStatus === 'unverified_timeout')
+    .map((l) => l.key);
+  const failedProposed = proposedAudits.filter(
+    (l) => l.solverStatus !== 'solved_booster_free' || !l.engineReplayOk || l.humanSolvableStatus === 'blind_guess_risk',
+  );
+  if (failedProposed.length > 0) {
+    failures += failedProposed.length;
+    console.error(`\n[STAGED FAIL] ${failedProposed.length} proposed override(s) failed solver/replay/fairness gate: ${failedProposed.map((l) => l.key).join(', ')}`);
+  }
+  if (tinyCrumbBlocks > 0) {
+    failures += 1;
+    console.error(`\n[STAGED FAIL] Found ${tinyCrumbBlocks} tiny (<5 tile) crumb block(s) in staged pilot run.`);
+  }
+  const stagedSummary = {
+    schemaVersion: 1,
+    generatedAt: new Date().toISOString(),
+    stagedManifest: path.relative(process.cwd(), stagedContext.manifestPath).replace(/\\/g, '/'),
+    requestedKeyCount: filter ? filter.length : auditLevels.length,
+    verifiedDistinctKeys: auditLevels.length,
+    dispositions: {
+      proposed: proposedAudits.map((l) => l.key),
+      keep: keepAudits.map((l) => l.key),
+      keepException: keepExceptionAudits.map((l) => l.key),
+      unresolved: unresolvedAudits.map((l) => l.key),
+    },
+    totals: {
+      solvedBoosterFree: auditLevels.filter((l) => l.solverStatus === 'solved_booster_free').length,
+      realEngineReplayVerified: auditLevels.filter((l) => l.engineReplayOk).length,
+      humanSolvable: auditLevels.filter((l) => l.humanSolvableStatus === 'human_solvable').length,
+      blindGuessRisk: blindGuessKeys.length,
+      blindGuessKeys,
+      timeouts: timeoutKeys.length,
+      timeoutKeys,
+      tinyCrumbBlocks,
+    },
+    campaignMechanicCounts: stagedContext.campaignMechanicCounts,
+    levels: auditLevels,
+  };
+  const stagedVerifyPath = path.join(stagedOutDir, 'staged-verify-levels.json');
+  fs.writeFileSync(stagedVerifyPath, JSON.stringify(stagedSummary, null, 2) + '\n', 'utf8');
+  console.log('\n=== Staged Pilot Verification Summary (verify-levels) ===');
+  console.log(`  Distinct keys verified:  ${auditLevels.length}${filter ? ` / ${filter.length} requested` : ''}`);
+  console.log(`  PROPOSED overrides (${proposedAudits.length}): ${proposedAudits.map((l) => l.key).join(', ') || '(none)'}`);
+  console.log(`  KEEP originals     (${keepAudits.length}): ${keepAudits.map((l) => l.key).join(', ') || '(none)'}`);
+  if (keepExceptionAudits.length > 0) {
+    console.log(`  KEEP_EXCEPTION     (${keepExceptionAudits.length}): ${keepExceptionAudits.map((l) => l.key).join(', ')}`);
+  }
+  console.log(`  UNRESOLVED         (${unresolvedAudits.length}): ${unresolvedAudits.map((l) => l.key).join(', ') || '(none)'}`);
+  console.log(`  Booster-free solved:     ${stagedSummary.totals.solvedBoosterFree} / ${auditLevels.length}`);
+  console.log(`  Real-engine replay OK:   ${stagedSummary.totals.realEngineReplayVerified} / ${auditLevels.length}`);
+  console.log(`  Human-info solvable:     ${stagedSummary.totals.humanSolvable} / ${auditLevels.length} (blind_guess_risk=${blindGuessKeys.length}, timeouts=${timeoutKeys.length})`);
+  console.log(`  Wrote pilot summary ->   ${stagedVerifyPath}`);
 }
 
 if (failures > 0) {

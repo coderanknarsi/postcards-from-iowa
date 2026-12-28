@@ -1,9 +1,42 @@
 import { LEVELS } from './levels';
 import type { BoardKeySpec, CampaignLayout } from './campaignLayout';
 import type { LevelDifficultyTag } from './levelDifficulty';
+import {
+  applyCollectedCubesToCovers,
+  cellInsideCoverRect,
+  cloneInitialBoardCovers,
+  coverStateSignature,
+  hasLockedBoardCovers,
+  type BoardCover,
+} from './boardCovers';
 
 export { CHAPTERS, dailyChallengeLevel, ILLUSTRATED_LEVEL_KEYS, LEGACY_CAMPAIGN_LEVELS, LEVELS, withBackground } from './levels';
 export { SHOWCASE_CATEGORIES, STOP_CATEGORIES, showcaseCoverage } from './countyShowcase';
+export {
+  activeCoverColorIds,
+  applyCollectedCubesToCovers,
+  cellInsideCoverRect,
+  cloneBoardCovers,
+  cloneInitialBoardCovers,
+  COVER_KIND_TO_MODE,
+  COVER_MODE_TO_KIND,
+  coverHeight,
+  coverStateSignature,
+  coverWidth,
+  DEFAULT_SEED_SACK_BRAND_LABEL,
+  hasLockedBoardCovers,
+  rectsOverlap,
+  requirementMatchesColor,
+  resolveRequirementColorId,
+  validateBoardCovers,
+  type BoardCover,
+  type BoardCoverKind,
+  type BoardCoverMode,
+  type BoardCoverRect,
+  type BoardCoverRequirement,
+  type CoverValidationIssue,
+  type CoverValidationResult,
+} from './boardCovers';
 
 export type TileState = 'SOLID' | 'RESERVED' | 'EMPTY';
 export type SlotStatus = 'SPAWNING' | 'PARKED';
@@ -22,6 +55,8 @@ export interface Tile {
   pollen?: boolean;
   seal?: boolean;
   isSealed?: boolean;
+  /** True while this cell lies inside a currently locked Midwest Board Cover (`boardCovers`). */
+  isCovered?: boolean;
   /** Color-matched key sitting in a recessed keyhole on this tile; collected as soon as a path reaches it. */
   keyId?: string;
   keyHex?: string;
@@ -140,6 +175,7 @@ interface Snapshot {
   slots: HoldingSlot[];
   collectors: Collector[];
   nextCollectorId: number;
+  boardCovers?: BoardCover[];
 }
 
 export type LoggedAction =
@@ -611,13 +647,23 @@ function hasClearedNeighbor(board: Tile[][], x: number, y: number): boolean {
   return false;
 }
 
-export function refreshAccessibility(board: Tile[][], dual = false): Tile[][] {
+export function refreshAccessibility(
+  board: Tile[][],
+  dual = false,
+  boardCovers?: ReadonlyArray<BoardCover>,
+): Tile[][] {
   const reach = computeReach(board, dual);
   const pollenNeeded = remainingPollen(board);
+  const lockedCovers = boardCovers?.length ? boardCovers.filter((cover) => !cover.unlocked) : null;
+  const hasCoversField = Boolean(boardCovers && boardCovers.length > 0);
   return board.map((row, r) =>
     row.map((tile, c) => {
       const isSealed = tile.seal ? pollenNeeded > 0 : undefined;
-      const isAccessible = tile.state === 'SOLID' && !isSealed && bestApproach(reach, { x: c, y: r }) >= 0;
+      const isCovered = hasCoversField
+        ? Boolean(lockedCovers && lockedCovers.some((cover) => cellInsideCoverRect(cover.rect, r, c)))
+        : undefined;
+      const isAccessible =
+        tile.state === 'SOLID' && !isSealed && !isCovered && bestApproach(reach, { x: c, y: r }) >= 0;
       const shouldReveal =
         Boolean(tile.isHidden) && (tile.state !== 'SOLID' || isAccessible || hasClearedNeighbor(board, c, r));
       const nextHidden = shouldReveal ? false : tile.isHidden;
@@ -628,11 +674,20 @@ export function refreshAccessibility(board: Tile[][], dual = false): Tile[][] {
         tile.isAccessible === isAccessible &&
         tile.isHidden === nextHidden &&
         tile.isSealed === isSealed &&
+        tile.isCovered === isCovered &&
         tile.keyId === nextKeyId
       ) {
         return tile;
       }
-      return { ...tile, isAccessible, isHidden: nextHidden, isSealed, keyId: nextKeyId, keyHex: nextKeyHex };
+      return {
+        ...tile,
+        isAccessible,
+        isHidden: nextHidden,
+        isSealed,
+        ...(isCovered !== undefined ? { isCovered } : {}),
+        keyId: nextKeyId,
+        keyHex: nextKeyHex,
+      };
     }),
   );
 }
@@ -741,7 +796,12 @@ export function validateKeyLockGraph(
   const canCollectKeyWhileLocked = (targetKeyId: string, blockedLocks: ReadonlySet<string>): boolean => {
     const visited = new Set<string>();
     let nodes = 0;
-    const dfs = (board: Tile[][], currentCols: SupplyBlock[][], slots: PlanSlot[]): boolean => {
+    const dfs = (
+      board: Tile[][],
+      currentCols: SupplyBlock[][],
+      slots: PlanSlot[],
+      covers?: BoardCover[],
+    ): boolean => {
       if (!remainingKeys(board).has(targetKeyId)) return true;
       if (slots.length >= SLOT_COUNT) return false;
       if (nodes >= nodeBudgetPerKey) return false;
@@ -749,7 +809,8 @@ export function validateKeyLockGraph(
 
       const colKey = currentCols.map((c) => c.map((b) => b.id).join('.')).join('/');
       const slotKey = slots.map((s) => `${s.colorId}:${s.remaining}`).sort().join(',');
-      const stateKey = `${colKey}|${slotKey}`;
+      const covTag = covers?.length ? `|cov:${coverStateSignature(covers)}` : '';
+      const stateKey = `${colKey}|${slotKey}${covTag}`;
       if (visited.has(stateKey)) return false;
       visited.add(stateKey);
 
@@ -765,13 +826,14 @@ export function validateKeyLockGraph(
         const move = takeTopChoice(currentCols, idx, SLOT_COUNT, slots.length, taper, awaitingPollen, lockedSet);
         if (!move) continue;
         const added = move.taken.map((item) => ({ colorId: item.colorId, remaining: item.count }));
-        const next = settle(board, [...slots, ...added], dual);
-        if (dfs(next.board, move.columns, next.slots)) return true;
+        const next = settle(board, [...slots, ...added], dual, covers, level.palette);
+        if (dfs(next.board, move.columns, next.slots, next.boardCovers)) return true;
       }
       return false;
     };
 
-    return dfs(board0, cols0, []);
+    const initialCovers = cloneInitialBoardCovers(level.campaignLayout?.boardCovers);
+    return dfs(board0, cols0, [], initialCovers);
   };
 
   // 1. Direct cycle detection (`Lock A -> Key A` even if all other locks were freely open)
@@ -829,7 +891,7 @@ function seedHiddenBoardTiles(board: Tile[][], rate: number, seed: number): Tile
   for (let r = 0; r < size - 1; r += 1) {
     for (let c = 0; c < size; c += 1) {
       const tile = board[r][c];
-      if (tile.state !== 'SOLID' || tile.isAccessible || tile.seal || tile.pollen || tile.keyId || tile.frostHealth) continue;
+      if (tile.state !== 'SOLID' || tile.isAccessible || tile.seal || tile.isCovered || tile.pollen || tile.keyId || tile.frostHealth) continue;
       if (hasClearedNeighbor(board, c, r)) continue;
       eligible.push({ x: c, y: r });
     }
@@ -859,7 +921,7 @@ function seedHiddenBoardTiles(board: Tile[][], rate: number, seed: number): Tile
   );
 }
 
-function freshBoard(level: Level, withHidden = true): Tile[][] {
+function freshBoard(level: Level, withHidden = true, boardCovers?: ReadonlyArray<BoardCover>): Tile[][] {
   const dual = levelHasDualBarns(level);
   const size = level.board.length;
   const objective = level.campaignLayout?.pollination;
@@ -873,6 +935,7 @@ function freshBoard(level: Level, withHidden = true): Tile[][] {
   for (const pt of level.campaignLayout?.frozen ?? []) {
     frozenSet.add(pt.y * size + pt.x);
   }
+  const initialCovers = boardCovers ?? cloneInitialBoardCovers(level.campaignLayout?.boardCovers);
   const base = refreshAccessibility(
     level.board.map((row, y) =>
       row.map((colorId, x) => {
@@ -893,6 +956,7 @@ function freshBoard(level: Level, withHidden = true): Tile[][] {
       }),
     ),
     dual,
+    initialCovers,
   );
   if (!withHidden || !(level.difficulty.hiddenTileRate && level.difficulty.hiddenTileRate > 0)) return base;
   return seedHiddenBoardTiles(base, level.difficulty.hiddenTileRate, level.difficulty.seed);
@@ -949,7 +1013,8 @@ function expectedColorUnits(level: Level): Map<number, number> {
 function emitBlocks(level: Level, difficulty: Difficulty): SupplyBlock[] {
   const { minBlock, maxBlock, layerSpan } = difficulty;
   const dual = levelHasDualBarns(level);
-  let board = freshBoard(level, false);
+  let covers = cloneInitialBoardCovers(level.campaignLayout?.boardCovers);
+  let board = freshBoard(level, false, covers);
   const ordered: SupplyBlock[] = [];
   const pending = new Map<number, { count: number; age: number }>();
   let serial = 0;
@@ -992,20 +1057,21 @@ function emitBlocks(level: Level, difficulty: Difficulty): SupplyBlock[] {
     }
 
     const peeled = new Set(frontier.map(({ x, y }) => y * board.length + x));
-    board = refreshAccessibility(
-      board.map((row, r) =>
-        row.map((tile, c) => {
-          if (!peeled.has(r * board.length + c)) return tile;
-          // Project 8: first hit cracks intact frost (2 -> 1) and keeps the tile SOLID blocking tiles behind it;
-          // second hit clears the thawed tile cleanly to EMPTY.
-          if (tile.frostHealth === 2) {
-            return { ...tile, frostHealth: 1 as const };
-          }
-          return { ...tile, state: 'EMPTY' as const, isAccessible: false, frostHealth: undefined };
-        }),
-      ),
-      dual,
+    const clearedByColor = new Map<number, number>();
+    const nextBoard = board.map((row, r) =>
+      row.map((tile, c) => {
+        if (!peeled.has(r * board.length + c)) return tile;
+        // Project 8: first hit cracks intact frost (2 -> 1) and keeps the tile SOLID blocking tiles behind it;
+        // second hit clears the thawed tile cleanly to EMPTY.
+        if (tile.frostHealth === 2) {
+          return { ...tile, frostHealth: 1 as const };
+        }
+        clearedByColor.set(tile.colorId, (clearedByColor.get(tile.colorId) ?? 0) + 1);
+        return { ...tile, state: 'EMPTY' as const, isAccessible: false, frostHealth: undefined };
+      }),
     );
+    covers = applyCollectedCubesToCovers(covers, clearedByColor, level.palette);
+    board = refreshAccessibility(nextBoard, dual, covers);
   }
   for (const [colorId, entry] of pending) emit(colorId, entry.count);
 
@@ -1133,7 +1199,7 @@ function dealVaried(order: SupplyBlock[], count: number, random: () => number): 
 
 /* ---------- abstract model: used to prove solvability and to measure difficulty ---------- */
 
-interface PlanSlot {
+export interface PlanSlot {
   colorId: number;
   remaining: number;
 }
@@ -1142,19 +1208,27 @@ function boardCleared(board: Tile[][]): boolean {
   return board.every((row) => row.every((tile) => tile.state === 'EMPTY'));
 }
 
-function reachableColors(board: Tile[][]): Set<number> {
+export function reachableColors(board: Tile[][]): Set<number> {
   const colors = new Set<number>();
   board.forEach((row) => row.forEach((tile) => tile.state === 'SOLID' && tile.isAccessible && colors.add(tile.colorId)));
   return colors;
 }
 
 // Runs every holding slot to a standstill: the result of placing a block and waiting for the crews.
-function settle(board: Tile[][], slots: PlanSlot[], dual = false): { board: Tile[][]; slots: PlanSlot[] } {
+export function settle(
+  board: Tile[][],
+  slots: PlanSlot[],
+  dual = false,
+  boardCovers?: BoardCover[],
+  palette?: Record<number, string>,
+): { board: Tile[][]; slots: PlanSlot[]; boardCovers?: BoardCover[] } {
   let current = board;
+  let currentCovers = boardCovers;
   let active = slots.map((slot) => ({ ...slot }));
   for (;;) {
     const reach = computeReach(current, dual);
     let next: Tile[][] | null = null;
+    const collectedByColor = new Map<number, number>();
     for (const slot of active) {
       const candidates: { x: number; y: number; d: number }[] = [];
       current.forEach((row, r) =>
@@ -1177,13 +1251,15 @@ function settle(board: Tile[][], slots: PlanSlot[], dual = false): { board: Tile
           grid[y][x] = { ...hit, frostHealth: 1 as const, isHidden: false };
         } else {
           grid[y][x] = { ...hit, state: 'EMPTY', isAccessible: false, isHidden: false, frostHealth: undefined };
+          collectedByColor.set(hit.colorId, (collectedByColor.get(hit.colorId) ?? 0) + 1);
         }
       });
       slot.remaining -= take.length;
     }
     active = active.filter((slot) => slot.remaining > 0);
-    if (!next) return { board: current, slots: active };
-    current = refreshAccessibility(next, dual);
+    if (!next) return { board: current, slots: active, ...(currentCovers ? { boardCovers: currentCovers } : {}) };
+    currentCovers = applyCollectedCubesToCovers(currentCovers, collectedByColor, palette);
+    current = refreshAccessibility(next, dual, currentCovers);
   }
 }
 
@@ -1232,7 +1308,7 @@ function stripOrphanHitches(columns: SupplyBlock[][]): SupplyBlock[][] {
   return changed ? cleaned : columns;
 }
 
-function normalizeColumns(columns: SupplyBlock[][], taper = false): SupplyBlock[][] {
+export function normalizeColumns(columns: SupplyBlock[][], taper = false): SupplyBlock[][] {
   return ensurePlayableLocks(stageQueueTail(stripOrphanHitches(columns), taper));
 }
 
@@ -1247,7 +1323,7 @@ export function supplyBundleSize(columns: SupplyBlock[][], block: SupplyBlock): 
  * Picks the top box of `columnIndex` and any other crates in its bundle.
  * Returns null if the box is padlocked or there aren't enough free holding slots for the selection.
  */
-function takeTopChoice(
+export function takeTopChoice(
   columns: SupplyBlock[][],
   columnIndex: number,
   slotLimit: number,
@@ -1336,7 +1412,12 @@ export function solveQueueDetailed(
   let nodes = 0;
   let timedOut = false;
 
-  const search = (board: Tile[][], currentCols: SupplyBlock[][], slots: PlanSlot[]): boolean => {
+  const search = (
+    board: Tile[][],
+    currentCols: SupplyBlock[][],
+    slots: PlanSlot[],
+    covers?: BoardCover[],
+  ): boolean => {
     if (boardCleared(board)) return true;
     if (slots.length >= SLOT_COUNT) return false;
     if (nodes >= nodeBudget) {
@@ -1349,7 +1430,8 @@ export function solveQueueDetailed(
       .map((col) => col.map((b) => (b.isLocked ? `${b.id}!` : b.id)).join('.'))
       .join('/');
     const keyTag = lockedKeys.size > 0 ? `|k:${[...lockedKeys].sort().join(',')}` : '';
-    const key = `${colKey}|${slots.map((slot) => `${slot.colorId}:${slot.remaining}`).sort().join(',')}${keyTag}`;
+    const covTag = covers?.length ? `|cov:${coverStateSignature(covers)}` : '';
+    const key = `${colKey}|${slots.map((slot) => `${slot.colorId}:${slot.remaining}`).sort().join(',')}${keyTag}${covTag}`;
     if (failed.has(key)) return false;
     const reachable = reachableColors(board);
     const awaitingPollen = Boolean(level.campaignLayout?.pollination?.cache) && remainingPollen(board) > 0;
@@ -1365,8 +1447,8 @@ export function solveQueueDetailed(
       if (!move) continue;
       picks.push(index);
       const added = move.taken.map((item) => ({ colorId: item.colorId, remaining: item.count }));
-      const next = settle(board, [...slots, ...added], dual);
-      if (search(next.board, move.columns, next.slots)) return true;
+      const next = settle(board, [...slots, ...added], dual, covers, level.palette);
+      if (search(next.board, move.columns, next.slots, next.boardCovers)) return true;
       picks.pop();
       if (timedOut) return false;
     }
@@ -1374,7 +1456,8 @@ export function solveQueueDetailed(
     return false;
   };
 
-  const ok = search(freshBoard(level), normalizeColumns(columns, taper), []);
+  const initialCovers = cloneInitialBoardCovers(level.campaignLayout?.boardCovers);
+  const ok = search(freshBoard(level, true, initialCovers), normalizeColumns(columns, taper), [], initialCovers);
   if (ok) {
     if (nodeBudget >= 10000 && !replaySettledPicks(level, columns, picks)) {
       const realPicks = solveQueueRealEngine(level, columns, 800);
@@ -1417,7 +1500,8 @@ function solveQueueRealEngine(level: Level, columns: SupplyBlock[][], maxNodes =
       '|' +
       remainingKeys(state.board).size +
       '|' +
-      remainingPollen(state.board);
+      remainingPollen(state.board) +
+      (state.boardCovers?.length ? `|cov:${coverStateSignature(state.boardCovers)}` : '');
     if (visited.has(key)) return null;
     visited.add(key);
 
@@ -1473,7 +1557,12 @@ export function solveQueueHumanInfo(
   let timedOut = false;
   let blindGuessChoices = 0;
 
-  const search = (board: Tile[][], currentCols: SupplyBlock[][], slots: PlanSlot[]): boolean => {
+  const search = (
+    board: Tile[][],
+    currentCols: SupplyBlock[][],
+    slots: PlanSlot[],
+    covers?: BoardCover[],
+  ): boolean => {
     if (boardCleared(board)) return true;
     if (slots.length >= SLOT_COUNT) return false;
     if (nodes >= nodeBudget) {
@@ -1486,7 +1575,8 @@ export function solveQueueHumanInfo(
       .map((col) => col.map((b) => (b.isLocked ? `${b.id}!` : b.id)).join('.'))
       .join('/');
     const keyTag = lockedKeys.size > 0 ? `|k:${[...lockedKeys].sort().join(',')}` : '';
-    const key = `${colKey}|${slots.map((slot) => `${slot.colorId}:${slot.remaining}`).sort().join(',')}${keyTag}`;
+    const covTag = covers?.length ? `|cov:${coverStateSignature(covers)}` : '';
+    const key = `${colKey}|${slots.map((slot) => `${slot.colorId}:${slot.remaining}`).sort().join(',')}${keyTag}${covTag}`;
     if (failed.has(key)) return false;
 
     const reachable = reachableColors(board);
@@ -1523,8 +1613,8 @@ export function solveQueueHumanInfo(
       if (!move) continue;
       picks.push(index);
       const added = move.taken.map((item) => ({ colorId: item.colorId, remaining: item.count }));
-      const next = settle(board, [...slots, ...added], dual);
-      if (search(next.board, move.columns, next.slots)) return true;
+      const next = settle(board, [...slots, ...added], dual, covers, level.palette);
+      if (search(next.board, move.columns, next.slots, next.boardCovers)) return true;
       picks.pop();
       if (timedOut) return false;
     }
@@ -1550,8 +1640,8 @@ export function solveQueueHumanInfo(
           if (!move) continue;
           picks.push(index);
           const added = move.taken.map((item) => ({ colorId: item.colorId, remaining: item.count }));
-          const next = settle(board, [...slots, ...added], dual);
-          if (search(next.board, move.columns, next.slots)) return true;
+          const next = settle(board, [...slots, ...added], dual, covers, level.palette);
+          if (search(next.board, move.columns, next.slots, next.boardCovers)) return true;
           picks.pop();
           if (timedOut) return false;
         } else {
@@ -1564,8 +1654,8 @@ export function solveQueueHumanInfo(
               break;
             }
             const added = move.taken.map((item) => ({ colorId: item.colorId, remaining: item.count }));
-            const next = settle(board, [...slots, ...added], dual);
-            const subOk = search(next.board, move.columns, next.slots);
+            const next = settle(board, [...slots, ...added], dual, covers, level.palette);
+            const subOk = search(next.board, move.columns, next.slots, next.boardCovers);
             if (timedOut) return false;
             if (!subOk) {
               allSafe = false;
@@ -1579,8 +1669,8 @@ export function solveQueueHumanInfo(
             if (move) {
               picks.push(savedPick);
               const added = move.taken.map((item) => ({ colorId: item.colorId, remaining: item.count }));
-              const next = settle(board, [...slots, ...added], dual);
-              if (search(next.board, move.columns, next.slots)) return true;
+              const next = settle(board, [...slots, ...added], dual, covers, level.palette);
+              if (search(next.board, move.columns, next.slots, next.boardCovers)) return true;
               picks.pop();
             }
           }
@@ -1608,8 +1698,8 @@ export function solveQueueHumanInfo(
           if (!move) continue;
           picks.push(index);
           const added = move.taken.map((item) => ({ colorId: item.colorId, remaining: item.count }));
-          const next = settle(board, [...slots, ...added], dual);
-          if (search(next.board, move.columns, next.slots)) return true;
+          const next = settle(board, [...slots, ...added], dual, covers, level.palette);
+          if (search(next.board, move.columns, next.slots, next.boardCovers)) return true;
           picks.pop();
           if (timedOut) return false;
         } else {
@@ -1623,8 +1713,8 @@ export function solveQueueHumanInfo(
               break;
             }
             const added = move.taken.map((item) => ({ colorId: item.colorId, remaining: item.count }));
-            const next = settle(board, [...slots, ...added], dual);
-            const subOk = search(next.board, move.columns, next.slots);
+            const next = settle(board, [...slots, ...added], dual, covers, level.palette);
+            const subOk = search(next.board, move.columns, next.slots, next.boardCovers);
             if (timedOut) return false;
             if (!subOk) {
               allSafe = false;
@@ -1639,8 +1729,8 @@ export function solveQueueHumanInfo(
             if (move) {
               picks.push(savedPick);
               const added = move.taken.map((item) => ({ colorId: item.colorId, remaining: item.count }));
-              const next = settle(board, [...slots, ...added], dual);
-              if (search(next.board, move.columns, next.slots)) return true;
+              const next = settle(board, [...slots, ...added], dual, covers, level.palette);
+              if (search(next.board, move.columns, next.slots, next.boardCovers)) return true;
               picks.pop();
             }
           }
@@ -1652,7 +1742,8 @@ export function solveQueueHumanInfo(
     return false;
   };
 
-  const ok = search(freshBoard(level), normalizeColumns(columns, taper), []);
+  const initialCovers = cloneInitialBoardCovers(level.campaignLayout?.boardCovers);
+  const ok = search(freshBoard(level, true, initialCovers), normalizeColumns(columns, taper), [], initialCovers);
   if (ok) {
     return { status: 'human_solvable', picks, nodesVisited: nodes, blindGuessChoices };
   }
@@ -1684,7 +1775,8 @@ export function analyzeLevelIntelligence(
 ): LevelIntelligenceMetrics {
   const dual = levelHasDualBarns(level);
   const taper = Boolean(level.campaignLayout);
-  let board = freshBoard(level);
+  let covers = cloneInitialBoardCovers(level.campaignLayout?.boardCovers);
+  let board = freshBoard(level, true, covers);
   let cols = normalizeColumns(columns, taper);
   let slots: PlanSlot[] = [];
 
@@ -1727,8 +1819,9 @@ export function analyzeLevelIntelligence(
       const added = move.taken.map((item) => ({ colorId: item.colorId, remaining: item.count }));
       const nextSlots = [...slots, ...added];
       peakSlots = Math.max(peakSlots, nextSlots.length);
-      const next = settle(board, nextSlots, dual);
+      const next = settle(board, nextSlots, dual, covers, level.palette);
       board = next.board;
+      covers = next.boardCovers;
       cols = move.columns;
       slots = next.slots;
     }
@@ -1779,7 +1872,8 @@ export function simulateCasualPlayer(
 ): boolean {
   const dual = levelHasDualBarns(level);
   const taper = Boolean(level.campaignLayout);
-  let board = freshBoard(level);
+  let covers = cloneInitialBoardCovers(level.campaignLayout?.boardCovers);
+  let board = freshBoard(level, true, covers);
   let slots: PlanSlot[] = [];
   let currentCols = normalizeColumns(columns, taper);
   for (;;) {
@@ -1813,7 +1907,10 @@ export function simulateCasualPlayer(
     if (!move) return false;
     currentCols = move.columns;
     const added = move.taken.map((item) => ({ colorId: item.colorId, remaining: item.count }));
-    ({ board, slots } = settle(board, [...slots, ...added], dual));
+    const settled = settle(board, [...slots, ...added], dual, covers, level.palette);
+    board = settled.board;
+    slots = settled.slots;
+    covers = settled.boardCovers;
   }
 }
 
@@ -2134,13 +2231,15 @@ export function createGame(levelOrId: number | Level = 1): GameState {
 }
 
 function initialGame(level: Level, columns: SupplyBlock[][]): GameState {
-  const board = freshBoard(level);
+  const boardCovers = cloneInitialBoardCovers(level.campaignLayout?.boardCovers);
+  const board = freshBoard(level, true, boardCovers);
   return {
     board,
     columns: normalizeColumns(columns, Boolean(level.campaignLayout)),
     slots: [],
     collectors: [],
     nextCollectorId: 1,
+    ...(boardCovers ? { boardCovers } : {}),
     levelId: level.id,
     customLevel: level,
     undoStack: [],
@@ -2184,6 +2283,7 @@ function snapshot(state: GameState): Snapshot {
     slots: state.slots,
     collectors: state.collectors,
     nextCollectorId: state.nextCollectorId,
+    ...(state.boardCovers ? { boardCovers: state.boardCovers } : {}),
   };
 }
 
@@ -2260,6 +2360,7 @@ function recallSlotToColumns(
   slot: HoldingSlot,
   dual: boolean,
   taper: boolean,
+  boardCovers?: ReadonlyArray<BoardCover>,
 ): { board: Tile[][]; columns: SupplyBlock[][]; collectors: Collector[] } {
   let nextBoard = board;
   let boardCopied = false;
@@ -2285,7 +2386,7 @@ function recallSlotToColumns(
     }
   }
 
-  if (boardCopied) nextBoard = refreshAccessibility(nextBoard, dual);
+  if (boardCopied) nextBoard = refreshAccessibility(nextBoard, dual, boardCovers);
   const returnedCount = slot.remainingCount - returningCount;
   if (returnedCount <= 0) {
     return { board: nextBoard, columns, collectors: keptCollectors };
@@ -2331,7 +2432,15 @@ function pickUpSlot(state: GameState, boxIndex: number): GameState {
   const slot = state.slots.find((item) => item.boxIndex === boxIndex);
   if (!slot) return state;
   const level = activeLevel(state);
-  const recalled = recallSlotToColumns(state.board, state.columns, state.collectors, slot, levelHasDualBarns(level), Boolean(level.campaignLayout));
+  const recalled = recallSlotToColumns(
+    state.board,
+    state.columns,
+    state.collectors,
+    slot,
+    levelHasDualBarns(level),
+    Boolean(level.campaignLayout),
+    state.boardCovers,
+  );
   const slots = stripOrphanSlotHitches(state.slots.filter((item) => item.id !== slot.id));
   return {
     ...state,
@@ -2377,24 +2486,31 @@ function shuffleQueue(state: GameState, seed: number): GameState {
 }
 
 export function canHarvestColor(board: Tile[][], colorId: number): boolean {
-  return !board.some((row) => row.some((tile) => tile.colorId === colorId && tile.state !== 'EMPTY' && tile.isSealed));
+  return !board.some((row) =>
+    row.some((tile) => tile.colorId === colorId && tile.state !== 'EMPTY' && (tile.isSealed || tile.isCovered)),
+  );
 }
 
 function clearColor(state: GameState, colorId: number): GameState {
-  // Harvest removes a whole color from the queue, so it cannot partially harvest a sealed color.
+  // Harvest removes a whole color from the queue, so it cannot partially harvest a sealed or covered color.
   if (!canHarvestColor(state.board, colorId)) return state;
   const level = activeLevel(state);
   const dual = levelHasDualBarns(level);
-  const board = refreshAccessibility(
-    state.board.map((row) =>
-      row.map((tile) =>
-        tile.colorId === colorId && tile.state !== 'EMPTY'
-          ? { ...tile, state: 'EMPTY' as const, isAccessible: false, isHidden: false, frostHealth: undefined }
-          : tile,
-      ),
-    ),
-    dual,
+  let clearedCount = 0;
+  const clearedGrid = state.board.map((row) =>
+    row.map((tile) => {
+      if (tile.colorId === colorId && tile.state !== 'EMPTY') {
+        clearedCount += 1;
+        return { ...tile, state: 'EMPTY' as const, isAccessible: false, isHidden: false, frostHealth: undefined };
+      }
+      return tile;
+    }),
   );
+  const nextCovers =
+    clearedCount > 0 && state.boardCovers?.length
+      ? applyCollectedCubesToCovers(state.boardCovers, new Map([[colorId, clearedCount]]), level.palette)
+      : state.boardCovers;
+  const board = refreshAccessibility(clearedGrid, dual, nextCovers);
   const revealOnRow0 = Boolean(level.campaignLayout);
   const columns = normalizeColumns(
     state.columns.map((column) => {
@@ -2423,6 +2539,7 @@ function clearColor(state: GameState, colorId: number): GameState {
   return {
     ...state,
     board: cleanedBoard,
+    ...(nextCovers ? { boardCovers: nextCovers } : {}),
     columns,
     slots,
     collectors: state.collectors.filter((collector) => collector.colorId !== colorId),
@@ -2441,7 +2558,15 @@ function reviveClearSlots(state: GameState, count = 2): GameState {
   let columns = state.columns;
   let collectors = state.collectors;
   for (const slot of returning) {
-    ({ board, columns, collectors } = recallSlotToColumns(board, columns, collectors, slot, dual, Boolean(level.campaignLayout)));
+    ({ board, columns, collectors } = recallSlotToColumns(
+      board,
+      columns,
+      collectors,
+      slot,
+      dual,
+      Boolean(level.campaignLayout),
+      state.boardCovers,
+    ));
   }
   const slots = stripOrphanSlotHitches(state.slots.slice(0, state.slots.length - takeCount));
   return { ...state, board, slots, columns, collectors, undoStack: [] };
@@ -2481,7 +2606,7 @@ function spawnTick(state: GameState): GameState {
       const row = board[r];
       for (let c = 0; c < row.length; c += 1) {
         const tile = row[c];
-        if (tile.colorId !== slot.colorId || tile.state !== 'SOLID' || !tile.isAccessible || tile.isSealed) continue;
+        if (tile.colorId !== slot.colorId || tile.state !== 'SOLID' || !tile.isAccessible || tile.isSealed || tile.isCovered) continue;
         const approach = bestApproach(reach, { x: c, y: r });
         if (approach >= 0 && reach.dist[approach] < bestDistance) {
           bestDistance = reach.dist[approach];
@@ -2525,10 +2650,13 @@ function advanceCollectors(state: GameState, deltaSeconds: number): GameState {
   if (state.collectors.length === 0) {
     return clockActive ? { ...state, elapsedSeconds } : state;
   }
-  const dual = levelHasDualBarns(activeLevel(state));
+  const level = activeLevel(state);
+  const dual = levelHasDualBarns(level);
   const collectorSpeed = collectorSpeedForState(state);
   let board = state.board;
+  let boardCovers = state.boardCovers;
   let pickedUp = false;
+  const collectedByColor = new Map<number, number>();
   const deliveredBySlot = new Map<string, number>();
   const collectors: Collector[] = [];
 
@@ -2559,6 +2687,7 @@ function advanceCollectors(state: GameState, deltaSeconds: number): GameState {
         isHidden: false,
         frostHealth: undefined,
       };
+      collectedByColor.set(hitTile.colorId, (collectedByColor.get(hitTile.colorId) ?? 0) + 1);
     }
     pickedUp = true;
     progress -= pathLength;
@@ -2570,7 +2699,10 @@ function advanceCollectors(state: GameState, deltaSeconds: number): GameState {
   }
 
   if (pickedUp) {
-    board = refreshAccessibility(board, dual);
+    if (boardCovers?.length && collectedByColor.size > 0) {
+      boardCovers = applyCollectedCubesToCovers(boardCovers, collectedByColor, level.palette);
+    }
+    board = refreshAccessibility(board, dual, boardCovers);
   }
 
   let slots = state.slots;
@@ -2597,7 +2729,7 @@ function advanceCollectors(state: GameState, deltaSeconds: number): GameState {
     slots = stripOrphanSlotHitches(updatedSlots);
   }
 
-  return { ...state, board, slots, collectors, elapsedSeconds };
+  return { ...state, board, ...(boardCovers ? { boardCovers } : {}), slots, collectors, elapsedSeconds };
 }
 
 function stepSimulation(state: GameState, steps = 1): GameState {
@@ -2622,8 +2754,17 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
     return {
       ...state,
       board: state.board.map((row) =>
-        row.map((tile) => ({ ...tile, state: 'EMPTY' as const, isAccessible: false, isHidden: false, frostHealth: undefined })),
+        row.map((tile) => ({ ...tile, state: 'EMPTY' as const, isAccessible: false, isHidden: false, isCovered: false, frostHealth: undefined })),
       ),
+      ...(state.boardCovers
+        ? {
+            boardCovers: state.boardCovers.map((cover) => ({
+              ...cover,
+              unlocked: true,
+              requirements: cover.requirements.map((req) => ({ ...req, remaining: 0 })),
+            })),
+          }
+        : {}),
       columns: state.columns.map(() => []),
       slots: [],
       collectors: [],
@@ -2840,6 +2981,7 @@ export function isFinalHarvestEligible(state: GameState): boolean {
   }
 
   // Condition 2: count remaining tile hits needed by color and confirm active slots cover all of them.
+  if (hasLockedBoardCovers(state.boardCovers)) return false;
   const neededHitsByColor = new Map<number, number>();
   let sealedActiveCount = 0;
   for (let r = 0; r < state.board.length; r += 1) {
@@ -2847,7 +2989,7 @@ export function isFinalHarvestEligible(state: GameState): boolean {
     for (let c = 0; c < row.length; c += 1) {
       const tile = row[c];
       if (tile.state === 'EMPTY') continue;
-      if (tile.isSealed) {
+      if (tile.isSealed || tile.isCovered) {
         sealedActiveCount += 1;
       }
       const hits = tile.frostHealth === 2 ? 2 : 1;

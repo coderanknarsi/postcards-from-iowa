@@ -1,4 +1,12 @@
 import type { Level, Point } from './game';
+import {
+  DEFAULT_SEED_SACK_BRAND_LABEL,
+  rectsOverlap,
+  validateBoardCovers,
+  type BoardCover,
+  type BoardCoverKind,
+  type BoardCoverRect,
+} from './boardCovers';
 
 export type KeyLockColor = 'cyan' | 'gold' | 'emerald' | 'rose';
 
@@ -15,6 +23,8 @@ export interface CampaignLayout {
   keys?: BoardKeySpec[];
   /** Project 8: 2-hit Frozen Tiles (`frostHealth: 2 -> 1 -> 0`, 2 raccoon units total per tile). */
   frozen?: Point[];
+  /** Unified Midwest Board Covers (Counties 8–10+): Barn Doors, Burlap Seed Sacks, Dual-Color Barn Quilts. */
+  boardCovers?: BoardCover[];
   queueVariant?: number;
 }
 
@@ -69,9 +79,9 @@ function computeTileDepths(board: number[][]): number[][] {
 
 function pollinationFor(level: Level): CampaignLayout['pollination'] {
   // Keep >= 20 pollination levels and >= 8 Field Caches across Chapters 3–10 while leaving
-  // Level 44 (Ch 5 Key & Lock intro band) and Level 64 (Ch 7 Frozen Tiles intro band) unstacked.
+  // Level 44 (Ch 5 Key & Lock intro), Level 64 (Ch 7 Frozen intro), and Level 100 (Ch 10 3-Cover Finale) unstacked.
   if (level.id < 24 || ![4, 8, 10].includes(level.chapterStep)) return undefined;
-  if (level.id === 44 || level.id === 64) return undefined;
+  if (level.id === 44 || level.id === 64 || level.id === 100) return undefined;
   const { board } = level;
   const size = board.length;
   const mid = (size - 1) / 2;
@@ -373,10 +383,327 @@ function frozenTilesFor(
   return picked.length > 0 ? picked : undefined;
 }
 
+interface CoverBlueprint {
+  kind: BoardCoverKind;
+  w: number;
+  h: number;
+  /** Target center anchor as [colFrac, rowFrac] in [0, 1]. */
+  anchor: [number, number];
+  /** Target fraction of available outside cubes (strictly <= 0.65 so headroom stays <= 70%). */
+  ratio: number;
+}
+
+/**
+ * Counties 8–10 (Levels 71–100) rollout plan for Unified Midwest Board Covers.
+ * Strictly leaves Counties 1–7 (Levels 1–70) and Level 75 (Queen II routing benchmark) 100% untouched.
+ *   - County 8 (Dickinson, Lv 71–80): Weathered Barn Doors (`barn_doors` / `ANY_COLOR`) on Lv 73, 76, 77, 79.
+ *   - County 9 (Allamakee, Lv 81–90): Burlap Seed Sacks (`seed_sack` / `SINGLE_COLOR`) on Lv 83, 85, 86, 87, 89.
+ *   - County 10 (Dubuque, Lv 91–100): Dual-Color Barn Quilts (`barn_quilt` / `MULTI_COLOR`) & combos on Lv 93, 95, 96, 97, 99, 100.
+ */
+function coverBlueprintsFor(level: Level): CoverBlueprint[] | undefined {
+  if (level.id <= 70) return undefined;
+  switch (level.id) {
+    // County 8 — Dickinson: Weathered Barn Doors introduction
+    case 73:
+      return [{ kind: 'barn_doors', w: 5, h: 5, anchor: [0.5, 0.5], ratio: 0.34 }];
+    case 76:
+      return [{ kind: 'barn_doors', w: 6, h: 6, anchor: [0.54, 0.5], ratio: 0.38 }];
+    case 77:
+      return [{ kind: 'barn_doors', w: 6, h: 6, anchor: [0.48, 0.52], ratio: 0.42 }];
+    case 79:
+      return [
+        { kind: 'barn_doors', w: 6, h: 6, anchor: [0.3, 0.36], ratio: 0.28 },
+        { kind: 'barn_doors', w: 6, h: 6, anchor: [0.7, 0.64], ratio: 0.5 },
+      ];
+
+    // County 9 — Allamakee: Sponsor-Ready Burlap Seed Sacks introduction
+    case 83:
+      return [{ kind: 'seed_sack', w: 5, h: 6, anchor: [0.52, 0.52], ratio: 0.48 }];
+    case 85:
+      return [{ kind: 'seed_sack', w: 5, h: 6, anchor: [0.5, 0.5], ratio: 0.52 }];
+    case 86:
+      return [
+        { kind: 'seed_sack', w: 6, h: 6, anchor: [0.32, 0.36], ratio: 0.48 },
+        { kind: 'seed_sack', w: 5, h: 6, anchor: [0.7, 0.64], ratio: 0.55 },
+      ];
+    case 87:
+      return [{ kind: 'seed_sack', w: 5, h: 5, anchor: [0.5, 0.52], ratio: 0.52 }];
+    case 89:
+      return [
+        { kind: 'barn_doors', w: 6, h: 6, anchor: [0.3, 0.38], ratio: 0.36 },
+        { kind: 'seed_sack', w: 5, h: 6, anchor: [0.7, 0.64], ratio: 0.54 },
+      ];
+
+    // County 10 — Dubuque: Dual-Color Barn Quilts & strategic combinations + Level 100 Finale Showcase
+    case 93:
+      return [{ kind: 'barn_quilt', w: 6, h: 6, anchor: [0.5, 0.5], ratio: 0.48 }];
+    case 95:
+      return [{ kind: 'barn_quilt', w: 6, h: 6, anchor: [0.5, 0.5], ratio: 0.52 }];
+    case 96:
+      return [
+        { kind: 'barn_doors', w: 5, h: 5, anchor: [0.32, 0.4], ratio: 0.36 },
+        { kind: 'seed_sack', w: 5, h: 5, anchor: [0.68, 0.62], ratio: 0.52 },
+      ];
+    case 97:
+      return [
+        { kind: 'barn_quilt', w: 6, h: 6, anchor: [0.32, 0.38], ratio: 0.5 },
+        { kind: 'seed_sack', w: 5, h: 6, anchor: [0.7, 0.64], ratio: 0.54 },
+      ];
+    case 99:
+      return [
+        { kind: 'barn_doors', w: 5, h: 5, anchor: [0.3, 0.36], ratio: 0.36 },
+        { kind: 'barn_quilt', w: 6, h: 6, anchor: [0.68, 0.64], ratio: 0.52 },
+      ];
+    case 100:
+      return [
+        { kind: 'barn_doors', w: 6, h: 6, anchor: [0.27, 0.33], ratio: 0.34 },
+        { kind: 'barn_quilt', w: 7, h: 7, anchor: [0.74, 0.43], ratio: 0.5 },
+        { kind: 'seed_sack', w: 6, h: 7, anchor: [0.56, 0.72], ratio: 0.54 },
+      ];
+    default:
+      return undefined;
+  }
+}
+
+function findCoverRect(
+  board: number[][],
+  w: number,
+  h: number,
+  anchor: [number, number],
+  forbidden: ReadonlySet<number>,
+  existingRects: ReadonlyArray<BoardCoverRect>,
+): BoardCoverRect | null {
+  const size = board.length;
+  const targetC = anchor[0] * (size - w);
+  const targetR = anchor[1] * (size - h);
+  const minSolid = Math.ceil(w * h * 0.85);
+
+  const tryMargin = (edgeMargin: number, gap: number): BoardCoverRect | null => {
+    let best: BoardCoverRect | null = null;
+    let bestScore = Number.POSITIVE_INFINITY;
+    const rMin = edgeMargin;
+    const cMin = edgeMargin;
+    const rMax = size - h - edgeMargin;
+    const cMax = size - w - edgeMargin;
+
+    for (let r0 = rMin; r0 <= rMax; r0 += 1) {
+      for (let c0 = cMin; c0 <= cMax; c0 += 1) {
+        const rect: BoardCoverRect = { r0, c0, r1: r0 + h - 1, c1: c0 + w - 1 };
+        const padded: BoardCoverRect = {
+          r0: rect.r0 - gap,
+          c0: rect.c0 - gap,
+          r1: rect.r1 + gap,
+          c1: rect.c1 + gap,
+        };
+        if (existingRects.some((other) => rectsOverlap(padded, other))) continue;
+
+        let blocked = false;
+        let solidCount = 0;
+        for (let r = rect.r0; r <= rect.r1 && !blocked; r += 1) {
+          for (let c = rect.c0; c <= rect.c1; c += 1) {
+            if (forbidden.has(r * size + c)) {
+              blocked = true;
+              break;
+            }
+            if (board[r][c] > 0) solidCount += 1;
+          }
+        }
+        if (blocked || solidCount < minSolid) continue;
+
+        const distSq = (r0 - targetR) ** 2 + (c0 - targetC) ** 2;
+        const emptyPenalty = (w * h - solidCount) * 20;
+        const score = distSq + emptyPenalty;
+        if (score < bestScore) {
+          bestScore = score;
+          best = rect;
+        }
+      }
+    }
+    return best;
+  };
+
+  return (
+    tryMargin(2, 2) ??
+    tryMargin(2, 1) ??
+    tryMargin(1, 1) ??
+    tryMargin(1, 0) ??
+    tryMargin(0, 0)
+  );
+}
+
+function boardCoversFor(
+  level: Level,
+  pollination?: CampaignLayout['pollination'],
+  keys?: BoardKeySpec[],
+  frozen?: Point[],
+): BoardCover[] | undefined {
+  const blueprints = coverBlueprintsFor(level);
+  if (!blueprints || blueprints.length === 0) return undefined;
+
+  const size = level.board.length;
+  const forbidden = new Set<number>();
+  for (const pt of pollination?.region ?? []) forbidden.add(pt.y * size + pt.x);
+  for (const pt of pollination?.flowers ?? []) forbidden.add(pt.y * size + pt.x);
+  for (const k of keys ?? []) forbidden.add(k.y * size + k.x);
+  for (const pt of frozen ?? []) forbidden.add(pt.y * size + pt.x);
+
+  const placed: Array<{ bp: CoverBlueprint; rect: BoardCoverRect }> = [];
+  for (const bp of blueprints) {
+    const rect = findCoverRect(
+      level.board,
+      bp.w,
+      bp.h,
+      bp.anchor,
+      forbidden,
+      placed.map((p) => p.rect),
+    );
+    if (!rect) {
+      throw new Error(`Could not place ${bp.kind} (${bp.w}x${bp.h}) without overlap on ${level.key}`);
+    }
+    placed.push({ bp, rect });
+  }
+
+  // Count cubes available OUTSIDE all placed covers so every target satisfies <= 70% headroom
+  // AND the multi-cover unlock graph is guaranteed acyclic on turn 0.
+  let totalOutside = 0;
+  const byColorOutside = new Map<number, number>();
+  for (let r = 0; r < size; r += 1) {
+    for (let c = 0; c < size; c += 1) {
+      const cid = level.board[r][c];
+      if (cid <= 0) continue;
+      if (placed.some(({ rect }) => r >= rect.r0 && r <= rect.r1 && c >= rect.c0 && c <= rect.c1)) {
+        continue;
+      }
+      totalOutside += 1;
+      byColorOutside.set(cid, (byColorOutside.get(cid) ?? 0) + 1);
+    }
+  }
+
+  // Sort abundant colors descending; prefer rich/saturated non-cream colors & distinct RGB contrast on Barn Quilts.
+  const parseRgb = (hex: string): [number, number, number] => {
+    const clean = hex.replace('#', '');
+    if (clean.length !== 6) return [128, 128, 128];
+    return [
+      parseInt(clean.slice(0, 2), 16),
+      parseInt(clean.slice(2, 4), 16),
+      parseInt(clean.slice(4, 6), 16),
+    ];
+  };
+  const colorDist = (hexA: string, hexB: string): number => {
+    const [r1, g1, b1] = parseRgb(hexA);
+    const [r2, g2, b2] = parseRgb(hexB);
+    return Math.hypot(r1 - r2, g1 - g2, b1 - b2);
+  };
+  const colorChroma = (hex: string): number => {
+    const [r, g, b] = parseRgb(hex);
+    return Math.max(r, g, b) - Math.min(r, g, b);
+  };
+
+  const rankedColors = [...byColorOutside.entries()]
+    .filter(([, count]) => count >= 18)
+    .sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+
+  const usedColorIds = new Set<number>();
+  const pickNextColor = (
+    exclude: ReadonlySet<number>,
+    contrastAgainstHex?: string,
+  ): [number, number] => {
+    const scorePool = (pool: Array<[number, number]>) =>
+      [...pool].sort((a, b) => {
+        const hexA = level.palette[a[0]] ?? '#888888';
+        const hexB = level.palette[b[0]] ?? '#888888';
+        // Avoid near-cream colors when vibrant abundant alternatives exist
+        const creamPenA = colorDist(hexA, '#fdf6e3') < 42 ? 1 : 0;
+        const creamPenB = colorDist(hexB, '#fdf6e3') < 42 ? 1 : 0;
+        // Prefer high visual contrast against partner quilt color
+        const distPenA = contrastAgainstHex && colorDist(hexA, contrastAgainstHex) < 95 ? 1 : 0;
+        const distPenB = contrastAgainstHex && colorDist(hexB, contrastAgainstHex) < 95 ? 1 : 0;
+        if (distPenA !== distPenB) return distPenA - distPenB;
+        if (creamPenA !== creamPenB) return creamPenA - creamPenB;
+        // Favor saturated colors among reasonably abundant options (>= 30 cubes)
+        const vividA = a[1] >= 30 && colorChroma(hexA) >= 48 ? 1 : 0;
+        const vividB = b[1] >= 30 && colorChroma(hexB) >= 48 ? 1 : 0;
+        if (vividA !== vividB) return vividB - vividA;
+        return b[1] - a[1] || a[0] - b[0];
+      });
+
+    const freshPool = rankedColors.filter(([cid]) => !exclude.has(cid) && !usedColorIds.has(cid));
+    if (freshPool.length > 0) {
+      const chosen = scorePool(freshPool)[0];
+      usedColorIds.add(chosen[0]);
+      return chosen;
+    }
+    const fallbackPool = rankedColors.filter(([cid]) => !exclude.has(cid));
+    if (fallbackPool.length === 0) {
+      throw new Error(`Insufficient abundant outside colors for boardCovers on ${level.key}`);
+    }
+    return scorePool(fallbackPool)[0];
+  };
+
+  const clampHeadroomTarget = (supply: number, ratio: number, step = 1): number => {
+    const maxSafe = Math.max(1, Math.floor(supply * 0.65));
+    const raw = Math.max(8, Math.round((supply * Math.min(ratio, 0.62)) / step) * step);
+    return Math.min(maxSafe, Math.max(1, raw));
+  };
+
+  const covers: BoardCover[] = placed.map(({ bp, rect }, idx) => {
+    const id = `${level.key}-cover-${idx + 1}`;
+    if (bp.kind === 'barn_doors') {
+      const target = clampHeadroomTarget(totalOutside, bp.ratio, 5);
+      return {
+        id,
+        mode: 'ANY_COLOR',
+        kind: 'barn_doors',
+        rect,
+        requirements: [{ color: 'any', target, remaining: target }],
+        unlocked: false,
+      };
+    }
+    if (bp.kind === 'seed_sack') {
+      const [cid, avail] = pickNextColor(new Set());
+      const target = clampHeadroomTarget(avail, bp.ratio, 1);
+      return {
+        id,
+        mode: 'SINGLE_COLOR',
+        kind: 'seed_sack',
+        rect,
+        requirements: [{ color: level.palette[cid], colorId: cid, target, remaining: target }],
+        brandLabel: DEFAULT_SEED_SACK_BRAND_LABEL,
+        unlocked: false,
+      };
+    }
+    // barn_quilt (MULTI_COLOR: 2 distinct cube colors with strong visual contrast)
+    const [cidA, availA] = pickNextColor(new Set());
+    const [cidB, availB] = pickNextColor(new Set([cidA]), level.palette[cidA]);
+    const targetA = clampHeadroomTarget(availA, bp.ratio, 1);
+    const targetB = clampHeadroomTarget(availB, Math.min(0.6, bp.ratio + 0.04), 1);
+    return {
+      id,
+      mode: 'MULTI_COLOR',
+      kind: 'barn_quilt',
+      rect,
+      requirements: [
+        { color: level.palette[cidA], colorId: cidA, target: targetA, remaining: targetA },
+        { color: level.palette[cidB], colorId: cidB, target: targetB, remaining: targetB },
+      ],
+      unlocked: false,
+    };
+  });
+
+  const validation = validateBoardCovers(level.board, level.palette, covers, forbidden);
+  if (!validation.valid) {
+    throw new Error(
+      `Invalid boardCovers on ${level.key}: ${validation.issues.map((i) => `${i.code}: ${i.message}`).join(' | ')}`,
+    );
+  }
+  return covers;
+}
+
 export function generateCampaignLayout(level: Level): Level & { campaignLayout: CampaignLayout } {
   const pollination = pollinationFor(level);
   const keys = boardKeysFor(level, Boolean(pollination));
   const frozen = frozenTilesFor(level, Boolean(pollination), keys);
+  const boardCovers = boardCoversFor(level, pollination, keys, frozen);
   const step = level.chapterStep;
   const isEasy = level.difficulty.tier === 'Easy';
 
@@ -435,6 +762,7 @@ export function generateCampaignLayout(level: Level): Level & { campaignLayout: 
       ...(pollination ? { pollination } : {}),
       ...(keys ? { keys } : {}),
       ...(frozen ? { frozen } : {}),
+      ...(boardCovers ? { boardCovers } : {}),
     },
     difficulty: {
       ...level.difficulty,

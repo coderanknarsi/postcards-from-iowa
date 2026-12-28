@@ -47,7 +47,17 @@ import {
   type GameState,
   type Level,
 } from './game';
-import { Cube, cubeVars, GameBoard, HitchLinks, SlotTornadoLayer } from './BoardRenderer';
+import { computeBoardProgress, Cube, cubeVars, GameBoard, HitchLinks, SlotTornadoLayer } from './BoardRenderer';
+import { GameplayMilestone } from './GameplayMilestone';
+import {
+  createMilestoneState,
+  dismissActiveMilestone,
+  evaluateMilestoneTransition,
+  isMilestoneSuppressed,
+  MILESTONE_DURATION_MS,
+  type GameplayMilestoneState,
+  type MilestoneThreshold,
+} from './milestoneState';
 import { NeighborPostcardCard, photoUrl } from './Postcard';
 import { CleanWaterPassCard, HomeScreen, WELCOME_INTRO_FEATURE, type HomeHarvestDrop } from './HomeView';
 import { AuthorPostcardsModal } from './CommunitySheets';
@@ -846,6 +856,10 @@ function App() {
   );
   const gameRef = useRef<GameState>(game);
   gameRef.current = game;
+  // Art-First Mosaic Reveal lifecycle (strictly visual; never affects simulation or competitive clock).
+  const [revealSessionId, setRevealSessionId] = useState(0);
+  const [revealEligible, setRevealEligible] = useState(false);
+  const [revealInterruptedManual, setRevealInterruptedManual] = useState(false);
   const [speed, setSpeed] = useState<1 | 2>(() => {
     const pref = effectiveSpeedSetting(progress);
     if (startupCheckpoint) {
@@ -1228,6 +1242,89 @@ function App() {
     popCanHelpOpen ||
     supporterPromptOpen;
 
+  // Vintage postal-stamp progress milestones (25% / 50% / 75%): strictly tile-only via
+  // computeBoardProgress().clearedTiles / totalTiles (excludes frozen-tile crack damage).
+  const milestoneBoardProgress = useMemo(
+    () => computeBoardProgress(game),
+    [game.board, level],
+  );
+  const milestoneRunKey = `${level.key}:${attempt}`;
+  const milestoneSuppressed = isMilestoneSuppressed({
+    screen,
+    isShowdown,
+    complete,
+    hasVictoryOverlay: hasVictoryOverlay || victorySnapshot !== null,
+    gameOver,
+    finalHarvestActive:
+      finalHarvestBanner || competitiveClockRef.current.finalHarvestActive,
+    paused,
+    frozen,
+    hasActiveModal: activeGameModal !== null,
+    hasCountyIntro: countyIntroActive,
+    hasActiveTutorial:
+      activeFtueStep !== null || activeMechanicTip !== null || introLevel !== null,
+  });
+  const milestoneRunKeyRef = useRef(milestoneRunKey);
+  const milestoneStateRef = useRef<GameplayMilestoneState | null>(null);
+  if (milestoneStateRef.current === null) {
+    milestoneStateRef.current = createMilestoneState(
+      milestoneBoardProgress.clearedTiles,
+      milestoneBoardProgress.totalTiles,
+    );
+  }
+  const [activeMilestone, setActiveMilestone] = useState<{
+    threshold: MilestoneThreshold;
+    activeId: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (milestoneRunKeyRef.current !== milestoneRunKey) {
+      milestoneRunKeyRef.current = milestoneRunKey;
+      milestoneStateRef.current = createMilestoneState(
+        milestoneBoardProgress.clearedTiles,
+        milestoneBoardProgress.totalTiles,
+      );
+      setActiveMilestone(null);
+      return;
+    }
+    const prev = milestoneStateRef.current!;
+    const next = evaluateMilestoneTransition(prev, {
+      clearedTiles: milestoneBoardProgress.clearedTiles,
+      totalTiles: milestoneBoardProgress.totalTiles,
+      suppressed: milestoneSuppressed,
+    });
+    if (next !== prev) {
+      milestoneStateRef.current = next;
+      if (next.active !== prev.active || next.activeId !== prev.activeId) {
+        setActiveMilestone(
+          next.active !== null ? { threshold: next.active, activeId: next.activeId } : null,
+        );
+      }
+    }
+  }, [
+    milestoneRunKey,
+    milestoneBoardProgress.clearedTiles,
+    milestoneBoardProgress.totalTiles,
+    milestoneSuppressed,
+  ]);
+
+  // Real wall-clock auto-dismiss (~1.0s, identical at 1x and 2x; StrictMode & unmount safe).
+  useEffect(() => {
+    if (!activeMilestone) return undefined;
+    const timerId = window.setTimeout(() => {
+      if (milestoneStateRef.current) {
+        milestoneStateRef.current = dismissActiveMilestone(
+          milestoneStateRef.current,
+          activeMilestone.activeId,
+        );
+      }
+      setActiveMilestone((curr) =>
+        curr && curr.activeId === activeMilestone.activeId ? null : curr,
+      );
+    }, MILESTONE_DURATION_MS);
+    return () => window.clearTimeout(timerId);
+  }, [activeMilestone]);
+
   const saveCheckpointForState = useCallback(
     (
       targetState: GameState,
@@ -1298,6 +1395,7 @@ function App() {
     const next = gameReducer(prev, action);
     if (next === prev) return false;
     gameRef.current = next;
+    setRevealInterruptedManual(true);
     if (!competitiveClockRef.current.started && next.clockStarted) {
       competitiveClockRef.current = { ...competitiveClockRef.current, started: true };
     }
@@ -1711,6 +1809,7 @@ function App() {
       archiveReplay?: boolean;
       seasonalPlay?: { collection: SeasonalCollection; postcard: SeasonalPostcardItem } | null;
       preserveCheckpoint?: boolean;
+      playReveal?: boolean;
     },
   ) => {
     // Invalidate any pending/late-loading interstitial so it can never pop up after the next puzzle starts.
@@ -1719,6 +1818,9 @@ function App() {
       clearActiveRunCheckpoint();
     }
     continuingRef.current = false;
+    setRevealSessionId((id) => id + 1);
+    setRevealEligible(Boolean(opts?.playReveal && !showdownMatch));
+    setRevealInterruptedManual(false);
     setHomeHarvest(null);
     pendingHarvestRef.current = null;
     setActiveShowdown(showdownMatch);
@@ -2416,8 +2518,10 @@ function App() {
         flashToast('Put a box into a holding slot first to pitch it back!');
         return;
       }
+      setRevealInterruptedManual(true);
       setArmed('pickUp');
     } else {
+      setRevealInterruptedManual(true);
       setArmed(booster.id);
     }
   };
@@ -2444,7 +2548,12 @@ function App() {
   const applyTrayCombine = (colorId: number) => {
     if (armed !== 'combine') return;
     if (!canHarvestColor(game.board, colorId)) {
-      flashToast('Collect the marked flowers to unseal this color before harvesting it.');
+      const hasLockedCover = Boolean(game.boardCovers?.some((c) => !c.unlocked));
+      flashToast(
+        hasLockedCover
+          ? 'Open the locked countdown cover before harvesting this color.'
+          : 'Collect the marked flowers to unseal this color before harvesting it.',
+      );
       return;
     }
     const nextCount = boostersUsedCountRef.current + 1;
@@ -2952,7 +3061,7 @@ function App() {
         had_roadside_postcard: false,
       });
       sfx.playTransitionWhoosh(progressRef.current.settings);
-      restart(targetLevelId);
+      restart(targetLevelId, undefined, null, { playReveal: true });
     } finally {
       continuingRef.current = false;
     }
@@ -2988,7 +3097,7 @@ function App() {
       had_roadside_postcard: true,
     });
     sfx.playTransitionWhoosh(progress.settings);
-    restart(target);
+    restart(target, undefined, null, { playReveal: true });
   };
 
   const play = () => {
@@ -3001,7 +3110,7 @@ function App() {
       return;
     }
     sfx.playTransitionWhoosh(progress.settings);
-    restart(targetLevelId);
+    restart(targetLevelId, undefined, null, { playReveal: true });
     setScreen('game');
   };
 
@@ -3010,7 +3119,7 @@ function App() {
     if (levelId > progress.unlockedLevel && !progress.cleared.includes(levelId)) return;
     if (!ensureDiesel()) return;
     sfx.playTransitionWhoosh(progress.settings);
-    restart(levelId);
+    restart(levelId, undefined, null, { playReveal: true });
     setScreen('game');
   };
 
@@ -3021,7 +3130,7 @@ function App() {
     const chosen = puzzleOverride !== undefined ? puzzleOverride : featuredToday;
     const weekly = chosen ? featuredLevel(chosen) : weeklyFallbackLevel(weekKey);
     setWeeklySpotlightPuzzle(null);
-    restart(weekly.id, weekly);
+    restart(weekly.id, weekly, null, { playReveal: true });
     setScreen('game');
   };
 
@@ -3042,7 +3151,7 @@ function App() {
     sfx.playUiPop(progress.settings);
     sfx.playTransitionWhoosh(progress.settings);
     const custom = featuredLevel(puzzle);
-    restart(custom.id, custom);
+    restart(custom.id, custom, null, { playReveal: true });
     setScreen('game');
   };
 
@@ -3050,7 +3159,7 @@ function App() {
     sfx.playUiPop(progress.settings);
     sfx.playTransitionWhoosh(progress.settings);
     const custom = featuredLevel(puzzle);
-    restart(custom.id, custom, null, { archiveReplay: true });
+    restart(custom.id, custom, null, { archiveReplay: true, playReveal: true });
     setScreen('game');
   };
 
@@ -3074,7 +3183,7 @@ function App() {
     }
     sfx.playUiPop(progressRef.current.settings);
     sfx.playTransitionWhoosh(progressRef.current.settings);
-    restart(built.id, built, null, { seasonalPlay: { collection, postcard } });
+    restart(built.id, built, null, { seasonalPlay: { collection, postcard }, playReveal: true });
     setScreen('game');
   };
 
@@ -4198,6 +4307,20 @@ function App() {
             gameRef={gameRef}
             isShowdown={isShowdown}
             onFinalHarvestChange={setFinalHarvestBanner}
+            revealSessionId={revealSessionId}
+            revealEligible={revealEligible}
+            revealBlocked={
+              frozen ||
+              activeGameModal !== null ||
+              (screen === 'game' && !isCustom && freshStart && !roadsideSnapshot && lastCountyIntroRef.current !== level.id)
+            }
+            revealInterrupted={
+              revealInterruptedManual ||
+              game.clockStarted ||
+              game.actionLog.length > 0 ||
+              game.slots.length > 0 ||
+              game.collectors.length > 0
+            }
             dispatch={dispatch}
           />
           {screen === 'game' && !isShowdown && !complete && !gameOver && !paused && finalHarvestBanner && (
@@ -4205,6 +4328,12 @@ function App() {
               <Sparkles size={14} />
               <span>Final Harvest!</span>
             </div>
+          )}
+          {!milestoneSuppressed && activeMilestone && (
+            <GameplayMilestone
+              threshold={activeMilestone.threshold}
+              activeId={activeMilestone.activeId}
+            />
           )}
           {activeFtueStep && (
             <FtueGuide step={activeFtueStep} onDismiss={dismissFtueStep} />
@@ -4550,7 +4679,12 @@ function App() {
                 )}
                 <label className="dev-row">
                   <span>Level</span>
-                  <select id="dev-level-select" name="dev-level-select" value={game.levelId} onChange={(event) => restart(Number(event.target.value))}>
+                  <select
+                    id="dev-level-select"
+                    name="dev-level-select"
+                    value={game.levelId}
+                    onChange={(event) => restart(Number(event.target.value), undefined, null, { playReveal: true })}
+                  >
                     {LEVELS.map((item) => (
                       <option key={item.id} value={item.id}>
                         {item.id}. {item.name}

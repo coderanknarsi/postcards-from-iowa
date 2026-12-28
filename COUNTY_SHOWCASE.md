@@ -38,13 +38,28 @@ The system lives in [`src/countyShowcase.ts`](src/countyShowcase.ts): every stop
 - The National Register of Historic Places listings for the county
 - Player photo submissions tagged with that county in the admin Photos queue
 
-## Adding or changing a stop
+## Adding or changing a stop (Mandatory G1 → G2 → G3 Sequence)
 
-1. Update the stop in `CHAPTER_DEFS` in `src/levels.ts` (name, town, two-sentence fact, photo).
-2. Tag it in `STOP_CATEGORIES` in `src/countyShowcase.ts`.
-3. Draw its board (see [ART_GUIDE.md](ART_GUIDE.md), "Illustrated campaign boards").
-4. If the stop is a place people would know, add it to the county intro map (see below).
-5. Run `npm run levels:verify` and read the **County showcase spread** and **County intro map labels** at the end.
+All new county chapters follow the strict three-stage pipeline so unverified, out-of-state, or illustrated photographs never enter the campaign:
+
+1. **Stage G1 — County Research, Multi-Source Photo Discovery & Human Approval:**
+   ```powershell
+   npm run county:discover -- --state IA --county <CountyName>
+   npm run county:review -- --state IA --county <CountyName>
+   npm run county:verify -- --state IA --county <CountyName>
+   ```
+   - Researches 30–40 authentic county subjects across both the county seat and smaller communities.
+   - Verifies official US Census TIGERweb `EPSG:4326` county geometry (`data/geo/ia-counties.geojson`), commercial + derivative licensing, native resolution, subject-aware mobile cropping, and Gemini Vision postcard quality (`>= 80/100`), staging results in `reports/county-generation/ia/<county>/county-review.html`.
+   - **Hard Gate:** Human developer approval of the selected real photographs in `review-decisions.json` is required before G2 begins. Never use AI-generated or illustrated postcard reveals, never auto-import first-result Wikimedia searches, and leave honest `NEEDS_LOCAL_PHOTO` requests when authentic local photography is missing.
+2. **Stage G2 — Approved Photograph to Recognizable Playable Mosaic:**
+   - Build each level's pixel-art mosaic from its G1 `mosaicBrief` (`OBJECT` | `LANDMARK` | `SCENIC`) so the completed mosaic on the Victory side-by-side screen unmistakably depicts the same subject and silhouette as the approved photograph (zero generic thematic substitutions; never shrink the `26×26`–`36×36` board-size ladder to manufacture easier gameplay).
+3. **Stage G3 — Strategic Queue Generation, Mechanics & Verification:**
+   - Update `CHAPTER_DEFS` in `src/levels.ts` and `STOP_CATEGORIES` in `src/countyShowcase.ts`, add notable places to `scripts/iowa-places.json` (`node scripts/build-iowa-map.mjs`), tune queues along the Three-Peak Rolling Wave (`Easy, Normal, Normal, Hard, Easy, Normal, Normal, Hard, Normal, Super Hard`), and run `npm run levels:verify` to confirm solvability, **County showcase spread**, and **County intro map labels**.
+
+Keep maintenance changes strictly separated:
+- **Photography-only replacements** update `public/postcards/` + `src/photo-credits.json` without touching mosaics or queues.
+- **Playable mosaic rebuilds (G2)** update `src/art/campaign-art.json` to match an approved photo without altering unrelated levels.
+- **Strategic queue generation (G3)** tunes queues/difficulty without modifying `src/art/campaign-art.json` or `public/postcards/`.
 
 ## County intro map (every new county)
 

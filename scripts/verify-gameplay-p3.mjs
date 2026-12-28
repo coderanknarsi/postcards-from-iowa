@@ -567,10 +567,13 @@ check('Reduced motion, calm amber slot tension, obstructed-tap micro-shake + SFX
   assert.ok(appCss.includes('@media (prefers-reduced-motion: reduce)'));
   assert.ok(boostCss.includes('@media (prefers-reduced-motion: reduce)'));
 
-  // Postage-stamp progress border & milestones
-  assert.ok(brSrc.includes('drawPostageStampBorder'));
+  // Animated perimeter progress removed; calm amber slot-tension rim, progress data attrs & milestone stamp preserved
+  assert.ok(!brSrc.includes('drawPostageStampBorder'), 'Animated perimeter progress border must stay removed');
+  assert.ok(!brSrc.includes('traceClockwiseRoundedRectProgress'), 'Perimeter progress trace helper must stay removed');
+  assert.ok(brSrc.includes('drawSlotTensionBorder'), 'Calm amber slot-tension border must remain preserved');
   assert.ok(brSrc.includes('data-board-progress={boardProgress.percent}'));
   assert.ok(brSrc.includes('data-board-milestone={boardProgress.milestone}'));
+  assert.ok(gameAppSrc.includes('<GameplayMilestone'), 'GameApp must mount vintage GameplayMilestone stamp');
 
   // Calm amber holding-slot tension (zero aggressive red flash animation)
   const tensionMatch = appCss.match(/\.slots\.is-slot-tension\s*\{([^}]*)\}/);

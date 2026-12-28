@@ -13,6 +13,18 @@ description: >-
 
 Use this rubric whenever authoring artwork, tuning generator knobs, adding board/tray mechanics, or auditing level fun.
 
+## 0. Mandatory G1 → G2 → G3 County Generation Sequence & Photo-Locked Rule
+- **Stage G1 (County Research & Approved Real Photography — MUST run and be approved first):**
+  - Run `npm run county:discover -- --state IA --county <County>`, `npm run county:review -- --state IA --county <County>`, and `npm run county:verify -- --state IA --county <County>` (regression suite: `npm run county:test`).
+  - Victory reveals MUST be **100% genuine, geographically verified (`data/geo/ia-counties.geojson` EPSG:4326), commercial + derivative eligible real photographs** approved by the developer in `reports/county-generation/ia/<county>/review-decisions.json`.
+  - **Strictly forbidden:** AI-generated Victory photographs, illustrated postcard substitutes, unverified first-result Wikimedia (`commons.mjs auto`) picks, out-of-county/out-of-state homonym photos, or lowering quality below `80/100` just to fill 10 slots (emit `NEEDS_LOCAL_PHOTO` requests instead).
+- **Stage G2 (Photograph-Locked Playable Mosaic — only after G1 photo approval):**
+  - Consume the G1 Stage I `mosaicBrief` (`OBJECT` | `LANDMARK` | `SCENIC`). Because the Victory screen displays the completed mosaic **side-by-side** with the real photograph, the playable mosaic MUST depict the approved photograph's actual primary subject, silhouette, and distinguishing features (**never** substitute a generic snowman, carnival ticket, or unrelated barn).
+  - **Never shrink mosaic grid dimensions** (`26×26` → `36×36`) to manufacture easier gameplay.
+- **Stage G3 (Strategic Queue Generation & Difficulty Tuning):**
+  - Establish the Three-Peak Rolling Wave (`Easy, Normal, Normal, Hard, Easy, Normal, Normal, Hard, Normal, Super Hard`) independently via basket queues, mechanics, and solver/bot tuning.
+  - Keep maintenance workflows strictly separated: **photography-only replacements** (`public/postcards/` + `src/photo-credits.json`), **playable mosaic rebuilds (G2)** (`src/art/campaign-art.json`), and **strategic queue generation (G3)** (`src/campaign-tuning.json` / `src/campaignLayout.ts`).
+
 ## 1. Artwork, Silhouettes & Color Palettes (Colony-Flow Style Standard)
 > **Canonical Visual Reference Library:** [`docs/colony-flow-references/README.md`](../../../docs/colony-flow-references/README.md) (**56 archived real Colony Flow screenshots** in `docs/colony-flow-references/examples/` + live **3×3 9-panel style sheet** at [`docs/colony-flow-references/style-board.jpg`](../../../docs/colony-flow-references/style-board.jpg)). Always consult and pass `style-board.jpg` into built-in Nano Banana 3 (`image-generator`) or the art pipeline when authoring or regenerating levels.
 

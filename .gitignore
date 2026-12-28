@@ -14,5 +14,7 @@ supabase/.branches/
 android/keystore.properties
 reports/
 tmp/
+assets/local-photos/*
+!assets/local-photos/README.md
 
 

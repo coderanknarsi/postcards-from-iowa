@@ -1,0 +1,101 @@
+/* Vintage postal-stamp gameplay progress milestone celebration (25% / 50% / 75%)
+ * - Calm ~1.0s lifecycle: ~150ms fade-in, ~600ms readable hold, ~250ms fade-out
+ * - Zero stars, sparkles, particles, icons, bounce, or rotation
+ * - Strictly non-blocking (pointer-events: none), zero reserved layout space, safe-area aware
+ */
+
+.gameplay-milestone-stamp {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 21;
+  pointer-events: none;
+  user-select: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 140px;
+  max-width: min(
+    190px,
+    calc(100% - max(28px, env(safe-area-inset-left, 0px) + env(safe-area-inset-right, 0px)))
+  );
+  min-height: 36px;
+  padding: 6px 16px;
+  border-radius: 10px;
+  border: 2px dashed #b03a2e;
+  background: linear-gradient(180deg, #fffaf0 0%, #f5e6c8 100%);
+  box-shadow:
+    inset 0 0 0 2px rgba(255, 250, 240, 0.94),
+    inset 0 0 0 3px rgba(176, 58, 46, 0.32),
+    0 5px 12px rgba(68, 32, 12, 0.22);
+  will-change: opacity, transform;
+  animation: gameplay-milestone-life 1000ms ease-out forwards;
+}
+
+.gameplay-milestone-inner {
+  font-family: var(--font-display, 'Fredoka', system-ui, -apple-system, sans-serif);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.015em;
+  color: #5b2316;
+  white-space: nowrap;
+  text-align: center;
+}
+
+@media (max-width: 374px) {
+  .gameplay-milestone-stamp {
+    min-width: 136px;
+    padding: 5px 14px;
+    min-height: 36px;
+  }
+
+  .gameplay-milestone-inner {
+    font-size: 13px;
+  }
+}
+
+@keyframes gameplay-milestone-life {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-4px);
+  }
+  15% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+  75% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-2px);
+  }
+}
+
+@keyframes gameplay-milestone-fade-reduced {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%);
+  }
+  15% {
+    opacity: 1;
+    transform: translateX(-50%);
+  }
+  75% {
+    opacity: 1;
+    transform: translateX(-50%);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gameplay-milestone-stamp {
+    animation: gameplay-milestone-fade-reduced 1000ms linear forwards;
+  }
+}

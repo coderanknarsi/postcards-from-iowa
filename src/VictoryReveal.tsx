@@ -175,6 +175,68 @@ export interface VictoryRevealProps {
 
 const PHASE_TIMINGS_MS: readonly number[] = [500, 1200, 1800, 2300, 2800];
 
+const mosaicThumbCache = new Map<string, string>();
+
+/**
+ * Renders the level's pure completed pixel-art mosaic once to an offscreen canvas data URL
+ * (cached per level; zero covers, Pollination seals, frost, keys, or `?` overlays; zero per-frame overhead).
+ */
+export function getCleanMosaicThumbnailUrl(level: Level): string | null {
+  const size = level.board.length;
+  if (size <= 0 || typeof document === 'undefined') return null;
+  const cacheKey = `${level.key}:${size}`;
+  const cached = mosaicThumbCache.get(cacheKey);
+  if (cached) return cached;
+  try {
+    const canvas = document.createElement('canvas');
+    const px = 256;
+    canvas.width = px;
+    canvas.height = px;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    // Warm cream tabletop background matching the puzzle frame
+    ctx.fillStyle = '#f5e6c8';
+    ctx.fillRect(0, 0, px, px);
+
+    const pad = 6;
+    const cell = (px - pad * 2) / size;
+    const radius = Math.max(0.8, Math.min(2.4, cell * 0.2));
+
+    for (let r = 0; r < size; r += 1) {
+      const row = level.board[r];
+      for (let c = 0; c < row.length; c += 1) {
+        const colorId = row[c];
+        if (colorId <= 0) continue;
+        const hex = level.palette[colorId] ?? '#d9c49c';
+        const x = pad + c * cell;
+        const y = pad + r * cell;
+        const w = cell + 0.15;
+        const h = cell + 0.15;
+        ctx.fillStyle = hex;
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.arcTo(x + w, y, x + w, y + h, radius);
+        ctx.arcTo(x + w, y + h, x, y + h, radius);
+        ctx.arcTo(x, y + h, x, y, radius);
+        ctx.arcTo(x, y, x + w, y, radius);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle soft cushion sheen on each tile so thumbnail matches the game's tactile mosaic feel
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx.fillRect(x + cell * 0.12, y + cell * 0.1, cell * 0.72, Math.max(0.8, cell * 0.22));
+      }
+    }
+
+    const url = canvas.toDataURL('image/png');
+    mosaicThumbCache.set(cacheKey, url);
+    return url;
+  } catch {
+    return null;
+  }
+}
+
 function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -346,6 +408,9 @@ export function VictoryReveal({
 
   const imgSrc = photoUrl(level);
   const photoSlug = level.photo?.replace(/^postcards\//, '').replace(/\.[a-z]+$/i, '') ?? '';
+  const mosaicThumbUrl = useMemo(() => getCleanMosaicThumbnailUrl(level), [level]);
+  const hasRealPhoto = Boolean(imgSrc && !photoFailed);
+  const hasSideBySide = hasRealPhoto || Boolean(level.landmark);
 
   const isRealNeighborCard = Boolean(
     isFeatured &&
@@ -771,90 +836,135 @@ export function VictoryReveal({
 
           <div className={`vr-flip-scene ${flipped ? 'is-flipped' : ''}`}>
             <div className="vr-flip-inner">
-              {/* FRONT: Large photograph + Phase 2 postmark stamp + rim actions */}
+              {/* FRONT: Restored Side-by-Side (Clean Completed Pixel Mosaic + Real Landmark Photo) + Phase 2 stamp + rim controls */}
               <div className="vr-face vr-face-front" aria-hidden={flipped}>
-                <div
-                  className="vr-photo-frame"
-                  onClick={handleOpenLightbox}
-                  role={imgSrc && !photoFailed ? 'button' : undefined}
-                  tabIndex={imgSrc && !photoFailed ? 0 : undefined}
-                  aria-label={imgSrc && !photoFailed ? `Enlarge postcard photo of ${level.name}` : undefined}
-                  onKeyDown={(e) => {
-                    if ((e.key === 'Enter' || e.key === ' ') && imgSrc && !photoFailed) {
-                      e.preventDefault();
-                      handleOpenLightbox(e as unknown as ReactMouseEvent);
-                    }
-                  }}
-                >
-                  {imgSrc && !photoFailed ? (
-                    <img
-                      className="vr-photo-img"
-                      src={imgSrc}
-                      alt={`${level.name} in ${placeLabel}`}
-                      onError={() => setPhotoFailed(true)}
-                    />
-                  ) : level.landmark ? (
-                    <PostcardArt level={level} />
-                  ) : (
-                    <PixelPostcard level={level} />
-                  )}
+                {hasSideBySide ? (
+                  <div className="vr-compare-grid" data-victory-compare="side-by-side">
+                    {/* Left: Pure completed bare pixel-art mosaic (ZERO covers, seals, frost, keys, or `?`) */}
+                    <div className="vr-compare-pane vr-mosaic-pane">
+                      {mosaicThumbUrl ? (
+                        <img
+                          className="vr-mosaic-img"
+                          src={mosaicThumbUrl}
+                          alt={`Completed pixel mosaic of ${level.name}`}
+                        />
+                      ) : (
+                        <PixelPostcard level={level} />
+                      )}
+                      <span className="vr-pane-pill vr-pane-pill-mosaic">Your Mosaic</span>
+                    </div>
 
-                  {/* Subtle corner county tag */}
-                  <span className="vr-photo-place-pill">
-                    <MapPin size={11} /> {placeLabel}
-                  </span>
+                    {/* Right: Real Iowa landmark photograph (strictly concealed until Victory) */}
+                    <div
+                      className="vr-compare-pane vr-photo-pane"
+                      onClick={hasRealPhoto ? handleOpenLightbox : undefined}
+                      role={hasRealPhoto ? 'button' : undefined}
+                      tabIndex={hasRealPhoto ? 0 : undefined}
+                      aria-label={hasRealPhoto ? `Enlarge postcard photo of ${level.name}` : undefined}
+                      onKeyDown={(e) => {
+                        if ((e.key === 'Enter' || e.key === ' ') && hasRealPhoto) {
+                          e.preventDefault();
+                          handleOpenLightbox(e as unknown as ReactMouseEvent);
+                        }
+                      }}
+                    >
+                      {hasRealPhoto && imgSrc ? (
+                        <img
+                          className="vr-photo-img"
+                          src={imgSrc}
+                          alt={`${level.name} in ${placeLabel}`}
+                          onError={() => setPhotoFailed(true)}
+                        />
+                      ) : (
+                        <PostcardArt level={level} />
+                      )}
+                      <span className="vr-pane-pill vr-pane-pill-photo">
+                        {isRealNeighborCard ? 'Neighbor Photo' : 'Real Landmark'}
+                      </span>
 
-                  {/* Phase 2 (1.2–1.8s): County postmark stamps onto the postcard */}
-                  <div className={`vr-postmark-wrap ${phase >= 2 ? 'is-stamped' : ''}`} aria-hidden="true">
-                    <PostmarkStamp
-                      town={stampTown}
-                      countyNumber={!isCustom ? chapter.index + 1 : undefined}
-                      sublabel={isDaily ? 'WEEKLY ★' : !isCustom ? `STOP ${chapterStep}/${chapterTotal}` : 'POSTCARD'}
-                    />
+                      {/* Phase 2 (1.2–1.8s): County postmark stamps onto the real postcard photograph */}
+                      <div className={`vr-postmark-wrap vr-postmark-compact ${phase >= 2 ? 'is-stamped' : ''}`} aria-hidden="true">
+                        <PostmarkStamp
+                          town={stampTown}
+                          countyNumber={!isCustom ? chapter.index + 1 : undefined}
+                          sublabel={isDaily ? 'WEEKLY ★' : !isCustom ? `STOP ${chapterStep}/${chapterTotal}` : 'POSTCARD'}
+                        />
+                      </div>
+
+                      {hasRealPhoto && (
+                        <span className="vr-pane-zoom-hint" aria-hidden="true">
+                          <ZoomIn size={12} />
+                        </span>
+                      )}
+                    </div>
                   </div>
+                ) : (
+                  <div className="vr-photo-frame">
+                    {mosaicThumbUrl ? (
+                      <img
+                        className="vr-mosaic-img"
+                        src={mosaicThumbUrl}
+                        alt={`Completed pixel mosaic of ${level.name}`}
+                      />
+                    ) : (
+                      <PixelPostcard level={level} />
+                    )}
+                    <div className={`vr-postmark-wrap ${phase >= 2 ? 'is-stamped' : ''}`} aria-hidden="true">
+                      <PostmarkStamp
+                        town={stampTown}
+                        countyNumber={!isCustom ? chapter.index + 1 : undefined}
+                        sublabel={isDaily ? 'WEEKLY ★' : !isCustom ? `STOP ${chapterStep}/${chapterTotal}` : 'POSTCARD'}
+                      />
+                    </div>
+                  </div>
+                )}
 
-                  {/* Interactive photograph toolbar: Enlarge / Flip / Save / Share */}
-                  <div className={`vr-photo-actions ${phase >= 2 ? 'is-visible' : ''}`}>
-                    {imgSrc && !photoFailed && (
+                {/* Compact non-overlapping bar beneath side-by-side: County Place + Enlarge / Story / Save / Share */}
+                <div className={`vr-compare-toolbar ${phase >= 2 ? 'is-visible' : ''}`}>
+                  <span className="vr-toolbar-place">
+                    <MapPin size={11} /> <span>{placeLabel}</span>
+                  </span>
+                  <div className="vr-toolbar-actions">
+                    {hasRealPhoto && (
                       <button
                         type="button"
-                        className="vr-photo-action-btn"
+                        className="vr-photo-action-btn vr-toolbar-btn"
                         onClick={handleOpenLightbox}
                         aria-label="Enlarge photograph"
                         title="Enlarge"
                       >
-                        <ZoomIn size={14} />
+                        <ZoomIn size={13} />
                       </button>
                     )}
                     <button
                       type="button"
-                      className="vr-photo-action-btn"
+                      className="vr-photo-action-btn vr-toolbar-btn"
                       onClick={handleToggleFlip}
                       aria-pressed={flipped}
                       aria-label="Flip postcard to read full story"
                       title="Flip"
                     >
-                      <RotateCw size={14} />
+                      <RotateCw size={13} />
                       <span>Story</span>
                     </button>
                     <button
                       type="button"
-                      className={`vr-photo-action-btn ${favorited ? 'is-saved' : ''}`}
+                      className={`vr-photo-action-btn vr-toolbar-btn ${favorited ? 'is-saved' : ''}`}
                       onClick={handleToggleSave}
                       aria-pressed={favorited}
                       aria-label={favorited ? 'Remove from favorites' : 'Save to favorites'}
                       title={favorited ? 'Saved' : 'Save'}
                     >
-                      <Bookmark size={14} fill={favorited ? 'currentColor' : 'none'} />
+                      <Bookmark size={13} fill={favorited ? 'currentColor' : 'none'} />
                     </button>
                     <button
                       type="button"
-                      className="vr-photo-action-btn"
+                      className="vr-photo-action-btn vr-toolbar-btn"
                       onClick={handleOpenShare}
                       aria-label="Share postcard"
                       title="Share"
                     >
-                      <Share2 size={14} />
+                      <Share2 size={13} />
                     </button>
                   </div>
                 </div>

@@ -3,6 +3,8 @@ import {
   activeLevel,
   advanceNormalizedClockAndSimulation,
   collectorSpeedForState,
+  coverStateSignature,
+  DEFAULT_SEED_SACK_BRAND_LABEL,
   hasActiveSimulationWork,
   inspectCollectorRoute,
   isComplete,
@@ -10,6 +12,7 @@ import {
   remainingKeyCount,
   remainingPollen,
   SIM_STEP_SECONDS,
+  type BoardCover,
   type Collector,
   type CompetitiveClockState,
   type GameAction,
@@ -18,8 +21,22 @@ import {
   type SlotStatus,
   type Tile,
 } from './game';
+import { COVER_UNLOCK_DURATION_MS, drawBoardCover } from './boardCoverArt';
 import { createParticlePool, MAX_PARTICLES } from './particlePool';
 import { createPerfMonitor, fxBudgetForTier, type FxTier } from './perfMonitor';
+import {
+  computeElementPlacement,
+  computeSealedRegions,
+  detectBoardMechanics,
+  HIDDEN_STEADY_HEX,
+  resolveVisibleCubeBaseHex,
+  SEALED_REGION_DEFAULT_OPACITY,
+  stepRevealRuntimeTracker,
+  type BoardMechanicsSummary,
+  type MechanicRevealStage,
+  type RevealRuntimeTracker,
+  type SealedRegionGeometry,
+} from './mechanicReveal';
 import { sfx } from './sfx';
 
 export interface BoardProgressInfo {
@@ -859,15 +876,483 @@ function fillSoftShadow(
   }
 }
 
+/**
+ * Resolves the translucent fill opacity for Pollination / Field Cache sealed regions.
+ * Production builds always use `SEALED_REGION_DEFAULT_OPACITY` (25%, Version A); DEV builds allow an
+ * optional `?devSealAlpha=` query parameter purely for visual comparison captures.
+ */
+function resolveSealedRegionOpacity(): number {
+  if (typeof import.meta.env !== 'undefined' && import.meta.env.DEV && typeof window !== 'undefined') {
+    const raw = new URLSearchParams(window.location.search).get('devSealAlpha');
+    if (raw !== null) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed >= 0.05 && parsed <= 0.9) {
+        return parsed;
+      }
+    }
+  }
+  return SEALED_REGION_DEFAULT_OPACITY;
+}
+
+/**
+ * DEV-ONLY visual showcase helper (`?devCoversShowcase=1` on Level 70):
+ * Non-destructively previews all three illustrated Midwest covers on the High Trestle Trail Bridge
+ * without altering live Level 70. Completely dead-code eliminated in production `vite build`.
+ */
+function resolveDevCoversShowcase(levelId: number): BoardCover[] | null {
+  if (typeof import.meta.env !== 'undefined' && import.meta.env.DEV && typeof window !== 'undefined') {
+    if (levelId === 70 && new URLSearchParams(window.location.search).get('devCoversShowcase') === '1') {
+      return [
+        {
+          id: 'dev-showcase-barn-doors',
+          mode: 'ANY_COLOR',
+          kind: 'barn_doors',
+          rect: { r0: 4, c0: 4, r1: 9, c1: 9 },
+          requirements: [{ color: 'any', target: 200, remaining: 200 }],
+          unlocked: false,
+        },
+        {
+          id: 'dev-showcase-barn-quilt',
+          mode: 'MULTI_COLOR',
+          kind: 'barn_quilt',
+          rect: { r0: 9, c0: 21, r1: 15, c1: 27 },
+          requirements: [
+            { color: '#e64833', target: 50, remaining: 50 },
+            { color: '#3888e8', target: 75, remaining: 75 },
+          ],
+          unlocked: false,
+        },
+        {
+          id: 'dev-showcase-seed-sack',
+          mode: 'SINGLE_COLOR',
+          kind: 'seed_sack',
+          rect: { r0: 20, c0: 16, r1: 26, c1: 21 },
+          requirements: [{ color: '#4d8c40', target: 60, remaining: 60 }],
+          brandLabel: DEFAULT_SEED_SACK_BRAND_LABEL,
+          unlocked: false,
+        },
+      ];
+    }
+  }
+  return null;
+}
+
+function drawFrostOverlayAt(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  face: number,
+  frostHealth: 1 | 2,
+  alpha = 1,
+) {
+  if (alpha <= 0.005) return;
+  const inset = Math.max(0.5, face * 0.06);
+  const fx = x + inset;
+  const fy = y + inset;
+  const fw = face - inset * 2;
+  const fh = face - inset * 2;
+  const fr = Math.max(1.5, fw * 0.22);
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  if (frostHealth === 2) {
+    ctx.fillStyle = 'rgba(218, 244, 255, 0.44)';
+    ctx.beginPath();
+    ctx.roundRect(fx, fy, fw, fh, fr);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(235, 250, 255, 0.92)';
+    ctx.lineWidth = Math.max(1.1, face * 0.11);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+    ctx.lineWidth = Math.max(0.85, face * 0.085);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(fx + fw * 0.2, fy + fh * 0.45);
+    ctx.lineTo(fx + fw * 0.45, fy + fh * 0.2);
+    ctx.moveTo(fx + fw * 0.52, fy + fh * 0.8);
+    ctx.lineTo(fx + fw * 0.8, fy + fh * 0.52);
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = 'rgba(218, 244, 255, 0.18)';
+    ctx.beginPath();
+    ctx.roundRect(fx, fy, fw, fh, fr);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(230, 248, 255, 0.65)';
+    ctx.lineWidth = Math.max(0.75, face * 0.075);
+    ctx.stroke();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(18, 52, 82, 0.72)';
+    ctx.lineWidth = Math.max(1.2, face * 0.12);
+    ctx.beginPath();
+    ctx.moveTo(fx + fw * 0.18, fy + fh * 0.22);
+    ctx.lineTo(fx + fw * 0.48, fy + fh * 0.46);
+    ctx.lineTo(fx + fw * 0.36, fy + fh * 0.78);
+    ctx.moveTo(fx + fw * 0.48, fy + fh * 0.46);
+    ctx.lineTo(fx + fw * 0.82, fy + fh * 0.62);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)';
+    ctx.lineWidth = Math.max(0.7, face * 0.065);
+    ctx.beginPath();
+    ctx.moveTo(fx + fw * 0.18, fy + fh * 0.22);
+    ctx.lineTo(fx + fw * 0.48, fy + fh * 0.46);
+    ctx.lineTo(fx + fw * 0.36, fy + fh * 0.78);
+    ctx.moveTo(fx + fw * 0.48, fy + fh * 0.46);
+    ctx.lineTo(fx + fw * 0.82, fy + fh * 0.62);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawBoardKeyAt(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  face: number,
+  keyHex: string,
+  alpha = 1,
+  scale = 1,
+) {
+  if (alpha <= 0.005) return;
+  const cx = x + face * 0.5;
+  const cy = y + face * 0.5;
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  if (Math.abs(scale - 1) > 0.001) {
+    ctx.translate(cx, cy);
+    ctx.scale(scale, scale);
+    ctx.translate(-cx, -cy);
+  }
+  const pad = Math.max(0.6, face * 0.06);
+  const kx = x + pad;
+  const ky = y + pad;
+  const kw = face - pad * 2;
+  const kh = face - pad * 2;
+  const kr = Math.max(2.2, kw * 0.28);
+  ctx.shadowColor = 'rgba(255, 245, 190, 0.55)';
+  ctx.shadowBlur = Math.max(3, face * 0.25);
+  ctx.fillStyle = '#18111f';
+  ctx.beginPath();
+  ctx.roundRect(kx, ky, kw, kh, kr);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = 'rgba(255, 247, 214, 0.92)';
+  ctx.lineWidth = Math.max(1.1, face * 0.09);
+  ctx.stroke();
+  ctx.strokeStyle = keyHex;
+  ctx.lineWidth = Math.max(0.7, face * 0.055);
+  ctx.beginPath();
+  ctx.roundRect(kx + 1, ky + 1, Math.max(2, kw - 2), Math.max(2, kh - 2), Math.max(1.5, kr - 1));
+  ctx.stroke();
+
+  const s = Math.max(5.5, face * 0.72);
+  ctx.translate(cx, cy);
+  ctx.rotate(-0.42);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  ctx.strokeStyle = '#1e1624';
+  ctx.lineWidth = Math.max(2.2, s * 0.34);
+  ctx.beginPath();
+  ctx.moveTo(0, -s * 0.14);
+  ctx.lineTo(0, s * 0.58);
+  ctx.moveTo(0, s * 0.26);
+  ctx.lineTo(s * 0.3, s * 0.26);
+  ctx.moveTo(0, s * 0.48);
+  ctx.lineTo(s * 0.24, s * 0.48);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, -s * 0.32, s * 0.3, 0, Math.PI * 2);
+  ctx.fillStyle = '#1e1624';
+  ctx.fill();
+
+  ctx.strokeStyle = keyHex;
+  ctx.lineWidth = Math.max(1.3, s * 0.19);
+  ctx.beginPath();
+  ctx.moveTo(0, -s * 0.14);
+  ctx.lineTo(0, s * 0.56);
+  ctx.moveTo(0, s * 0.26);
+  ctx.lineTo(s * 0.28, s * 0.26);
+  ctx.moveTo(0, s * 0.48);
+  ctx.lineTo(s * 0.22, s * 0.48);
+  ctx.stroke();
+
+  ctx.fillStyle = keyHex;
+  ctx.beginPath();
+  ctx.arc(0, -s * 0.32, s * 0.22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#1e1624';
+  ctx.beginPath();
+  ctx.arc(0, -s * 0.32, s * 0.09, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.beginPath();
+  ctx.arc(-s * 0.08, -s * 0.4, Math.max(0.8, s * 0.055), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawFlowerMarkerAt(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  face: number,
+  alpha = 1,
+  scale = 1,
+) {
+  if (alpha <= 0.005) return;
+  const cx = x + face * 0.5;
+  const cy = y + face * 0.48;
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  if (Math.abs(scale - 1) > 0.001) {
+    ctx.translate(cx, cy);
+    ctx.scale(scale, scale);
+    ctx.translate(-cx, -cy);
+  }
+  ctx.fillStyle = '#fff5ce';
+  ctx.strokeStyle = '#542817';
+  ctx.lineWidth = Math.max(0.65, face * 0.08);
+  ctx.beginPath();
+  for (let petal = 0; petal < 5; petal += 1) {
+    const angle = petal * Math.PI * 0.4;
+    const px = cx + Math.cos(angle) * face * 0.17;
+    const py = cy + Math.sin(angle) * face * 0.17;
+    ctx.moveTo(px + face * 0.14, py);
+    ctx.arc(px, py, face * 0.14, 0, Math.PI * 2);
+  }
+  ctx.stroke();
+  ctx.fill();
+  ctx.fillStyle = '#ed940d';
+  ctx.beginPath();
+  ctx.arc(cx, cy, face * 0.13, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawHiddenTileCoverAt(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  face: number,
+  tileExt: number,
+  dpr: number,
+  alpha = 1,
+) {
+  if (alpha <= 0.005) return;
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  drawBoardCubeCached(ctx, x, y, face, tileExt, shades(HIDDEN_STEADY_HEX), dpr);
+  ctx.font = `800 ${Math.max(6.2, face * 0.6)}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.strokeStyle = 'rgba(66, 36, 14, 0.92)';
+  ctx.lineWidth = Math.max(1.0, face * 0.12);
+  ctx.strokeText('?', x + face / 2, y + face * 0.48);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('?', x + face / 2, y + face * 0.48);
+  ctx.restore();
+}
+
+/**
+ * Cohesive, restrained sealed-region overlay for Pollination seals & Field Caches:
+ * - Warm translucent fill strictly over the actual sealed cells (preserving recognizable mosaic artwork).
+ * - Thin, clearly defined wooden / twine perimeter traced along the exact cell-contour edges.
+ * - Single recognizable central lock/seal medallion per coherent region (zero per-cube brown hatch clutter).
+ */
+function drawSealedRegionOverlay(
+  ctx: CanvasRenderingContext2D,
+  region: SealedRegionGeometry,
+  size: number,
+  fillOpacity: number,
+  alpha = 1,
+  scale = 1,
+) {
+  if (alpha <= 0.005 || region.cells.length === 0) return;
+  const { cell, left, top } = boardMetrics(size);
+  const lift = tileLift(cell);
+  const pivotX = left + (region.meanCol + 0.5) * cell;
+  const pivotY = top + (region.meanRow + 0.5) * cell - lift;
+
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  if (Math.abs(scale - 1) > 0.0005) {
+    ctx.translate(pivotX, pivotY);
+    ctx.scale(scale, scale);
+    ctx.translate(-pivotX, -pivotY);
+  }
+
+  // 1. Unified warm translucent fill covering strictly the exact sealed cells (zero oversized bounding box).
+  ctx.beginPath();
+  for (const pt of region.cells) {
+    ctx.rect(left + pt.c * cell - 0.12, top + pt.r * cell - lift - 0.12, cell + 0.24, cell + 0.24);
+  }
+  ctx.fillStyle = `rgba(136, 74, 22, ${fillOpacity.toFixed(3)})`;
+  ctx.fill();
+
+  // 2. Crisp wooden / twine perimeter strictly following the region's outer cell-edge contour.
+  const tracePerimeter = (insetPx = 0) => {
+    ctx.beginPath();
+    for (const edge of region.perimeterEdges) {
+      const x0 = left + edge.c * cell;
+      const y0 = top + edge.r * cell - lift;
+      const x1 = x0 + cell;
+      const y1 = y0 + cell;
+      if (edge.side === 'top') {
+        ctx.moveTo(x0, y0 + insetPx);
+        ctx.lineTo(x1, y0 + insetPx);
+      } else if (edge.side === 'bottom') {
+        ctx.moveTo(x0, y1 - insetPx);
+        ctx.lineTo(x1, y1 - insetPx);
+      } else if (edge.side === 'left') {
+        ctx.moveTo(x0 + insetPx, y0);
+        ctx.lineTo(x0 + insetPx, y1);
+      } else {
+        ctx.moveTo(x1 - insetPx, y0);
+        ctx.lineTo(x1 - insetPx, y1);
+      }
+    }
+  };
+
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  // Subtle warm inner glass highlight right inside the perimeter edge
+  tracePerimeter(1.15);
+  ctx.strokeStyle = `rgba(255, 244, 212, ${Math.min(0.46, 0.18 + fillOpacity * 0.55).toFixed(2)})`;
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+
+  // Dark cedar/walnut outer border for crisp separation on small 360px mobile screens
+  tracePerimeter(0);
+  ctx.strokeStyle = '#5a2e10';
+  ctx.lineWidth = Math.max(2.3, cell * 0.21);
+  ctx.stroke();
+
+  // Warm twine-wood mid stroke
+  tracePerimeter(0);
+  ctx.strokeStyle = '#dfa154';
+  ctx.lineWidth = Math.max(1.25, cell * 0.115);
+  ctx.stroke();
+
+  // Subtle stitched twine highlight dash
+  ctx.save();
+  tracePerimeter(0);
+  ctx.strokeStyle = 'rgba(255, 247, 224, 0.78)';
+  ctx.lineWidth = 0.75;
+  ctx.setLineDash([2.8, 3.2]);
+  ctx.stroke();
+  ctx.restore();
+
+  // 3. One recognizable central lock / seal medallion per coherent region.
+  if (region.cells.length >= 4) {
+    const cx = left + (region.centroidCell.c + 0.5) * cell;
+    const cy = top + (region.centroidCell.r + 0.5) * cell - lift;
+    const r = Math.max(10.5, Math.min(15.5, cell * 1.25));
+
+    // Soft grounded shadow beneath the medallion
+    ctx.save();
+    ctx.shadowColor = 'rgba(46, 22, 6, 0.38)';
+    ctx.shadowBlur = 5;
+    ctx.shadowOffsetY = 2;
+    ctx.fillStyle = '#5a2e10';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Warm cream postal-seal face with thin cedar rim
+    ctx.fillStyle = '#fff8e7';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 1.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = region.hasFieldCache ? '#c97b28' : '#d89a52';
+    ctx.lineWidth = 1.35;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 2.6, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Crisp central padlock icon
+    const ls = r * 0.58;
+    const lockTop = cy - ls * 0.08;
+    const lockW = ls * 1.28;
+    const lockH = ls * 1.02;
+    const lockX = cx - lockW * 0.5;
+    const shackleR = ls * 0.36;
+
+    // Padlock shackle
+    ctx.strokeStyle = '#5a2e10';
+    ctx.lineWidth = Math.max(2.0, r * 0.18);
+    ctx.beginPath();
+    ctx.arc(cx, lockTop - ls * 0.04, shackleR, Math.PI, 0, false);
+    ctx.stroke();
+    ctx.strokeStyle = '#f3d299';
+    ctx.lineWidth = Math.max(0.9, r * 0.07);
+    ctx.beginPath();
+    ctx.arc(cx, lockTop - ls * 0.04, shackleR, Math.PI, 0, false);
+    ctx.stroke();
+
+    // Padlock body
+    ctx.fillStyle = region.hasFieldCache ? '#e59a24' : '#d98c2b';
+    ctx.strokeStyle = '#5a2e10';
+    ctx.lineWidth = Math.max(1.2, r * 0.1);
+    rr(ctx, lockX, lockTop, lockW, lockH, Math.max(1.8, r * 0.16));
+    ctx.fill();
+    ctx.stroke();
+
+    // Keyhole silhouette inside lock body
+    ctx.fillStyle = '#47220a';
+    ctx.beginPath();
+    ctx.arc(cx, lockTop + lockH * 0.42, Math.max(1.2, ls * 0.14), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(cx - ls * 0.06, lockTop + lockH * 0.46, ls * 0.12, lockH * 0.3);
+
+    // Subtle visual distinction: Field Cache regions carry a tiny warm blossom crest at the top rim
+    if (region.hasFieldCache) {
+      const fx = cx;
+      const fy = cy - r + 1.2;
+      const fr = Math.max(2.1, r * 0.17);
+      ctx.fillStyle = '#fff5ce';
+      ctx.strokeStyle = '#5a2e10';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      for (let p = 0; p < 5; p += 1) {
+        const a = p * Math.PI * 0.4 - Math.PI * 0.5;
+        const px = fx + Math.cos(a) * fr * 0.85;
+        const py = fy + Math.sin(a) * fr * 0.85;
+        ctx.moveTo(px + fr * 0.65, py);
+        ctx.arc(px, py, fr * 0.65, 0, Math.PI * 2);
+      }
+      ctx.stroke();
+      ctx.fill();
+      ctx.fillStyle = '#ed940d';
+      ctx.beginPath();
+      ctx.arc(fx, fy, fr * 0.55, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
+}
+
 function drawTileLayer(
   layer: HTMLCanvasElement,
   board: Tile[][],
   palette: Record<number, string>,
   showAccessible: boolean,
   dpr = SCALE,
+  options?: {
+    mode?: 'steady' | 'base_reveal';
+    sealedRegions?: SealedRegionGeometry[];
+    sealOpacity?: number;
+    boardCovers?: ReadonlyArray<BoardCover>;
+    suppressPollinationSeal?: boolean;
+  },
 ) {
   const ctx = layer.getContext('2d');
   if (!ctx) return;
+  const mode = options?.mode ?? 'steady';
+  const isBaseReveal = mode === 'base_reveal';
+  const revealStage: MechanicRevealStage = isBaseReveal ? 'hold' : 'complete';
   const size = board.length;
   const { cell, left, top } = boardMetrics(size);
   const gap = tileGap(cell);
@@ -902,10 +1387,9 @@ function drawTileLayer(
     Math.min(2.2, cell * 0.12),
     Math.min(1.9, cell * 0.11),
   );
-  const hiddenShade = shades('#c29560');
-  const waxShade = shades('#ad6b30');
+
   // 1b. Seal tiny 4-way corner pinpricks where 2x2 solid cubes press together so zero tabletop peeks through,
-  //     while keeping outer silhouette edges 100% plump & rounded.
+  //     strictly respecting Category-B hidden-information protection (never leaks hidden colorId).
   const sealR = Math.max(1.5, radius * 0.95);
   for (let r = 0; r < size - 1; r += 1) {
     for (let c = 0; c < size - 1; c += 1) {
@@ -918,12 +1402,15 @@ function drawTileLayer(
       ) {
         continue;
       }
-      const hex = t00.isSealed ? '#ad6b30' : t00.isHidden ? '#c29560' : palette[t00.colorId];
+      const hex = resolveVisibleCubeBaseHex(t00, palette, revealStage);
       ctx.fillStyle = voxelShades(hex).bevelDark;
       ctx.fillRect(left + (c + 1) * cell - sealR, top + (r + 1) * cell - lift - sealR, sealR * 2, sealR * 2);
     }
   }
-  // 2. Render squishy NeeDoh cubes in strict top-to-bottom order so exposed bottom cliffs show compact rounded lips!
+
+  // 2. Render squishy NeeDoh cubes in strict top-to-bottom order.
+  //    - Category A (`isSealed` without `isHidden`, frost, keys, flowers): renders original mosaic artwork cleanly.
+  //    - Category B (`isHidden`): renders neutral parchment placeholder during base_reveal, opaque `?` in steady state.
   board.forEach((row, r) =>
     row.forEach((tile, c) => {
       if (tile.state === 'EMPTY') return;
@@ -931,191 +1418,31 @@ function drawTileLayer(
       const y = top + r * cell + gap - lift;
       const bottomExposed = r === size - 1 || board[r + 1][c].state === 'EMPTY';
       const tileExt = bottomExposed ? extrude : seamExtrude;
-      if (tile.isSealed) {
-        drawBoardCubeCached(ctx, x, y, face, tileExt, waxShade, dpr);
-        ctx.strokeStyle = '#ffe5a0';
-        ctx.lineWidth = Math.max(0.7, face * 0.11);
-        ctx.beginPath();
-        ctx.moveTo(x + face * 0.22, y + face * 0.64);
-        ctx.lineTo(x + face * 0.64, y + face * 0.22);
-        ctx.moveTo(x + face * 0.43, y + face * 0.76);
-        ctx.lineTo(x + face * 0.76, y + face * 0.43);
-        ctx.stroke();
-        return;
-      }
+
       if (tile.isHidden) {
-        drawBoardCubeCached(ctx, x, y, face, tileExt, hiddenShade, dpr);
-        ctx.save();
-        ctx.font = `800 ${Math.max(6.2, face * 0.6)}px system-ui, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.strokeStyle = 'rgba(66, 36, 14, 0.92)';
-        ctx.lineWidth = Math.max(1.0, face * 0.12);
-        ctx.strokeText('?', x + face / 2, y + face * 0.48);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillText('?', x + face / 2, y + face * 0.48);
-        ctx.restore();
+        if (isBaseReveal) {
+          drawBoardCubeCached(ctx, x, y, face, tileExt, shades(resolveVisibleCubeBaseHex(tile, palette, 'hold')), dpr);
+        } else {
+          drawHiddenTileCoverAt(ctx, x, y, face, tileExt, dpr, 1);
+        }
         return;
       }
-      drawBoardCubeCached(ctx, x, y, face, tileExt, shades(palette[tile.colorId]), dpr);
-      // Project 8: Translucent winter frost glaze preserving underlying tile color clearly (2 = intact, 1 = cracked).
+
+      const baseHex = resolveVisibleCubeBaseHex(tile, palette, revealStage);
+      drawBoardCubeCached(ctx, x, y, face, tileExt, shades(baseHex), dpr);
+
+      if (isBaseReveal) return;
+
+      // Steady-state per-tile overlays (frost glaze, board keys, pollination flowers, accessible indicator).
       if (tile.frostHealth === 2 || tile.frostHealth === 1) {
-        const inset = Math.max(0.5, face * 0.06);
-        const fx = x + inset;
-        const fy = y + inset;
-        const fw = face - inset * 2;
-        const fh = face - inset * 2;
-        const fr = Math.max(1.5, fw * 0.22);
-        ctx.save();
-        if (tile.frostHealth === 2) {
-          ctx.fillStyle = 'rgba(218, 244, 255, 0.44)';
-          ctx.beginPath();
-          ctx.roundRect(fx, fy, fw, fh, fr);
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(235, 250, 255, 0.92)';
-          ctx.lineWidth = Math.max(1.1, face * 0.11);
-          ctx.stroke();
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
-          ctx.lineWidth = Math.max(0.85, face * 0.085);
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          ctx.moveTo(fx + fw * 0.2, fy + fh * 0.45);
-          ctx.lineTo(fx + fw * 0.45, fy + fh * 0.2);
-          ctx.moveTo(fx + fw * 0.52, fy + fh * 0.8);
-          ctx.lineTo(fx + fw * 0.8, fy + fh * 0.52);
-          ctx.stroke();
-        } else {
-          ctx.fillStyle = 'rgba(218, 244, 255, 0.18)';
-          ctx.beginPath();
-          ctx.roundRect(fx, fy, fw, fh, fr);
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(230, 248, 255, 0.65)';
-          ctx.lineWidth = Math.max(0.75, face * 0.075);
-          ctx.stroke();
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
-          ctx.strokeStyle = 'rgba(18, 52, 82, 0.72)';
-          ctx.lineWidth = Math.max(1.2, face * 0.12);
-          ctx.beginPath();
-          ctx.moveTo(fx + fw * 0.18, fy + fh * 0.22);
-          ctx.lineTo(fx + fw * 0.48, fy + fh * 0.46);
-          ctx.lineTo(fx + fw * 0.36, fy + fh * 0.78);
-          ctx.moveTo(fx + fw * 0.48, fy + fh * 0.46);
-          ctx.lineTo(fx + fw * 0.82, fy + fh * 0.62);
-          ctx.stroke();
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)';
-          ctx.lineWidth = Math.max(0.7, face * 0.065);
-          ctx.beginPath();
-          ctx.moveTo(fx + fw * 0.18, fy + fh * 0.22);
-          ctx.lineTo(fx + fw * 0.48, fy + fh * 0.46);
-          ctx.lineTo(fx + fw * 0.36, fy + fh * 0.78);
-          ctx.moveTo(fx + fw * 0.48, fy + fh * 0.46);
-          ctx.lineTo(fx + fw * 0.82, fy + fh * 0.62);
-          ctx.stroke();
-        }
-        ctx.restore();
+        drawFrostOverlayAt(ctx, x, y, face, tile.frostHealth, 1);
       }
       if (tile.keyHex) {
-        // High-contrast recessed dark keyhole cavity + bright outer rim + glossy color-matched Key icon.
-        // Ensures even an unpulsed 1x1 board key reads immediately against dark or saturated tile art.
-        const pad = Math.max(0.6, face * 0.06);
-        const kx = x + pad;
-        const ky = y + pad;
-        const kw = face - pad * 2;
-        const kh = face - pad * 2;
-        const kr = Math.max(2.2, kw * 0.28);
-        ctx.save();
-        ctx.shadowColor = 'rgba(255, 245, 190, 0.55)';
-        ctx.shadowBlur = Math.max(3, face * 0.25);
-        ctx.fillStyle = '#18111f';
-        ctx.beginPath();
-        ctx.roundRect(kx, ky, kw, kh, kr);
-        ctx.fill();
-        ctx.shadowBlur = 0;
-        ctx.strokeStyle = 'rgba(255, 247, 214, 0.92)';
-        ctx.lineWidth = Math.max(1.1, face * 0.09);
-        ctx.stroke();
-        ctx.strokeStyle = tile.keyHex;
-        ctx.lineWidth = Math.max(0.7, face * 0.055);
-        ctx.beginPath();
-        ctx.roundRect(kx + 1, ky + 1, Math.max(2, kw - 2), Math.max(2, kh - 2), Math.max(1.5, kr - 1));
-        ctx.stroke();
-
-        // Diagonal glossy key centered over the socket (slightly oversized so it pops cleanly at 32x32).
-        const cx = x + face * 0.5;
-        const cy = y + face * 0.5;
-        const s = Math.max(5.5, face * 0.72);
-        ctx.translate(cx, cy);
-        ctx.rotate(-0.42);
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-
-        // Dark outer outline for unmistakable contrast over any artwork color.
-        ctx.strokeStyle = '#1e1624';
-        ctx.lineWidth = Math.max(2.2, s * 0.34);
-        ctx.beginPath();
-        ctx.moveTo(0, -s * 0.14);
-        ctx.lineTo(0, s * 0.58);
-        ctx.moveTo(0, s * 0.26);
-        ctx.lineTo(s * 0.3, s * 0.26);
-        ctx.moveTo(0, s * 0.48);
-        ctx.lineTo(s * 0.24, s * 0.48);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(0, -s * 0.32, s * 0.3, 0, Math.PI * 2);
-        ctx.fillStyle = '#1e1624';
-        ctx.fill();
-
-        // Vibrant colored key shaft & teeth.
-        ctx.strokeStyle = tile.keyHex;
-        ctx.lineWidth = Math.max(1.3, s * 0.19);
-        ctx.beginPath();
-        ctx.moveTo(0, -s * 0.14);
-        ctx.lineTo(0, s * 0.56);
-        ctx.moveTo(0, s * 0.26);
-        ctx.lineTo(s * 0.28, s * 0.26);
-        ctx.moveTo(0, s * 0.48);
-        ctx.lineTo(s * 0.22, s * 0.48);
-        ctx.stroke();
-
-        // Key bow (ring) + pinhole.
-        ctx.fillStyle = tile.keyHex;
-        ctx.beginPath();
-        ctx.arc(0, -s * 0.32, s * 0.22, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#1e1624';
-        ctx.beginPath();
-        ctx.arc(0, -s * 0.32, s * 0.09, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Specular sparkle dot.
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-        ctx.beginPath();
-        ctx.arc(-s * 0.08, -s * 0.4, Math.max(0.8, s * 0.055), 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+        drawBoardKeyAt(ctx, x, y, face, tile.keyHex, 1, 1);
         return;
       }
       if (tile.pollen) {
-        const cx = x + face * 0.5;
-        const cy = y + face * 0.48;
-        ctx.fillStyle = '#fff5ce';
-        ctx.strokeStyle = '#542817';
-        ctx.lineWidth = Math.max(0.65, face * 0.08);
-        ctx.beginPath();
-        for (let petal = 0; petal < 5; petal += 1) {
-          const angle = petal * Math.PI * 0.4;
-          const px = cx + Math.cos(angle) * face * 0.17;
-          const py = cy + Math.sin(angle) * face * 0.17;
-          ctx.moveTo(px + face * 0.14, py);
-          ctx.arc(px, py, face * 0.14, 0, Math.PI * 2);
-        }
-        ctx.stroke();
-        ctx.fill();
-        ctx.fillStyle = '#ed940d';
-        ctx.beginPath();
-        ctx.arc(cx, cy, face * 0.13, 0, Math.PI * 2);
-        ctx.fill();
+        drawFlowerMarkerAt(ctx, x, y, face, 1, 1);
         return;
       }
       if (showAccessible && tile.isAccessible) {
@@ -1129,6 +1456,37 @@ function drawTileLayer(
       }
     }),
   );
+
+  // 3. Steady-state cohesive sealed-region overlay + illustrated Midwest Board Covers.
+  if (!isBaseReveal) {
+    const regions = options?.suppressPollinationSeal
+      ? []
+      : (options?.sealedRegions ?? computeSealedRegions(board, false));
+    const fillOpacity = options?.sealOpacity ?? resolveSealedRegionOpacity();
+    for (const region of regions) {
+      drawSealedRegionOverlay(ctx, region, size, fillOpacity, 1, 1);
+    }
+    // Re-assert any Category-B hidden tile that overlaps a sealed region so secret colors stay 100% opaque.
+    if (regions.length > 0) {
+      for (const region of regions) {
+        for (const pt of region.cells) {
+          const tile = board[pt.r]?.[pt.c];
+          if (!tile || tile.state === 'EMPTY' || !tile.isHidden) continue;
+          const x = left + pt.c * cell + gap;
+          const y = top + pt.r * cell + gap - lift;
+          const bottomExposed = pt.r === size - 1 || board[pt.r + 1][pt.c].state === 'EMPTY';
+          drawHiddenTileCoverAt(ctx, x, y, face, bottomExposed ? extrude : seamExtrude, dpr, 1);
+        }
+      }
+    }
+    // Unified Midwest Board Covers (Barn Doors, Burlap Seed Sacks, Dual-Color Barn Quilts)
+    if (options?.boardCovers?.length) {
+      for (const cover of options.boardCovers) {
+        if (cover.unlocked) continue;
+        drawBoardCover(ctx, cover, left, top, cell, lift);
+      }
+    }
+  }
 }
 
 interface HiveAnchor {
@@ -2280,79 +2638,15 @@ function drawClayRaccoon(
   }
 }
 
-function traceClockwiseRoundedRectProgress(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-  fraction: number,
-): { tipX: number; tipY: number } {
-  const clamped = Math.max(0, Math.min(1, fraction));
-  const halfStraightTop = Math.max(0, w * 0.5 - r);
-  const straightV = Math.max(0, h - 2 * r);
-  const straightH = Math.max(0, w - 2 * r);
-  const arcLen = Math.PI * 0.5 * r;
-  const totalLen = 2 * straightH + 2 * straightV + 4 * arcLen;
-  let rem = totalLen * clamped;
-
-  let tipX = x + w * 0.5;
-  let tipY = y;
-
-  ctx.beginPath();
-  ctx.moveTo(tipX, tipY);
-
-  const lineStep = (dx: number, dy: number, len: number) => {
-    if (rem <= 0 || len <= 0) return false;
-    const take = Math.min(rem, len);
-    const frac = take / len;
-    tipX += dx * frac;
-    tipY += dy * frac;
-    ctx.lineTo(tipX, tipY);
-    rem -= take;
-    return rem > 0;
-  };
-
-  const arcStep = (cx: number, cy: number, startAngle: number, endAngle: number) => {
-    if (rem <= 0 || arcLen <= 0) return false;
-    const take = Math.min(rem, arcLen);
-    const angle = startAngle + (endAngle - startAngle) * (take / arcLen);
-    ctx.arc(cx, cy, r, startAngle, angle, false);
-    tipX = cx + Math.cos(angle) * r;
-    tipY = cy + Math.sin(angle) * r;
-    rem -= take;
-    return rem > 0;
-  };
-
-  // Top-center -> top-right -> right -> bottom-right -> bottom -> bottom-left -> left -> top-left -> top-center
-  if (
-    lineStep(halfStraightTop, 0, halfStraightTop) &&
-    arcStep(x + w - r, y + r, -Math.PI * 0.5, 0) &&
-    lineStep(0, straightV, straightV) &&
-    arcStep(x + w - r, y + h - r, 0, Math.PI * 0.5) &&
-    lineStep(-straightH, 0, straightH) &&
-    arcStep(x + r, y + h - r, Math.PI * 0.5, Math.PI) &&
-    lineStep(0, -straightV, straightV) &&
-    arcStep(x + r, y + r, Math.PI, Math.PI * 1.5)
-  ) {
-    lineStep(halfStraightTop, 0, halfStraightTop);
-  }
-
-  return { tipX, tipY };
-}
-
 /**
- * Thin perforated postage-stamp border framing the puzzle board, advancing smoothly 0%..100%
- * as tiles clear, with minimal 25% pulse, subtle 50%/75% milestone cues, and calm amber slot-tension rim.
+ * Calm amber inner rim cue when holding slots are nearly full (never aggressive red flashing).
+ * Preserved independently after removing the animated perimeter progress border.
  */
-function drawPostageStampBorder(
+function drawSlotTensionBorder(
   ctx: CanvasRenderingContext2D,
-  progress: number,
-  milestonePulse: number,
   slotTension: boolean,
-  allowSecondaryGlow: boolean,
-): { tipX: number; tipY: number } {
+): void {
+  if (!slotTension) return;
   const bx = CARD.x + 5.5;
   const by = CARD.y + 5.5;
   const bw = CARD.w - 11;
@@ -2362,53 +2656,11 @@ function drawPostageStampBorder(
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-
-  // Calm amber inner rim cue when holding slots are nearly full (Tier 3 — never aggressive red flashing).
-  if (slotTension) {
-    ctx.strokeStyle = 'rgba(245, 158, 11, 0.30)';
-    ctx.lineWidth = 3.2;
-    rr(ctx, bx + 2.5, by + 2.5, bw - 5, bh - 5, Math.max(8, br - 2.5));
-    ctx.stroke();
-  }
-
-  // Subtle perforated stamp track background.
-  ctx.setLineDash([4.2, 4.4]);
-  ctx.strokeStyle = 'rgba(139, 87, 42, 0.18)';
-  ctx.lineWidth = 2.1;
-  rr(ctx, bx, by, bw, bh, br);
+  ctx.strokeStyle = 'rgba(245, 158, 11, 0.30)';
+  ctx.lineWidth = 3.2;
+  rr(ctx, bx + 2.5, by + 2.5, bw - 5, bh - 5, Math.max(8, br - 2.5));
   ctx.stroke();
-
-  let tipX = bx + bw * 0.5;
-  let tipY = by;
-
-  if (progress > 0.002) {
-    const tip = traceClockwiseRoundedRectProgress(ctx, bx, by, bw, bh, br, progress);
-    tipX = tip.tipX;
-    tipY = tip.tipY;
-
-    if (milestonePulse > 0.01 && allowSecondaryGlow) {
-      ctx.save();
-      ctx.setLineDash([]);
-      ctx.strokeStyle = `rgba(245, 184, 46, ${(milestonePulse * 0.42).toFixed(2)})`;
-      ctx.lineWidth = 4.6;
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    ctx.strokeStyle = milestonePulse > 0.18 ? '#d97706' : '#c84b31';
-    ctx.lineWidth = 2.4;
-    ctx.stroke();
-
-    // Small crisp postage pin dot at the leading edge of the progress border.
-    ctx.setLineDash([]);
-    ctx.fillStyle = milestonePulse > 0.18 ? '#f59e0b' : '#c84b31';
-    ctx.beginPath();
-    ctx.arc(tipX, tipY, milestonePulse > 0.18 ? 2.8 : 2.1, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
   ctx.restore();
-  return { tipX, tipY };
 }
 
 interface RaccoonWalkState {
@@ -2565,6 +2817,10 @@ export function GameBoard({
   gameRef,
   isShowdown = false,
   onFinalHarvestChange,
+  revealSessionId = 0,
+  revealEligible = false,
+  revealBlocked = false,
+  revealInterrupted = false,
   dispatch,
 }: {
   game: GameState;
@@ -2582,10 +2838,21 @@ export function GameBoard({
   gameRef?: { current: GameState };
   isShowdown?: boolean;
   onFinalHarvestChange?: (active: boolean) => void;
+  revealSessionId?: number;
+  revealEligible?: boolean;
+  revealBlocked?: boolean;
+  revealInterrupted?: boolean;
   dispatch: Dispatch<GameAction>;
 }) {
+  const boardStageRef = useRef<HTMLDivElement>(null);
   const boardCanvasRef = useRef<HTMLCanvasElement>(null);
   const beeCanvasRef = useRef<HTMLCanvasElement>(null);
+  // Persists across React StrictMode effect remounts & canvas resizes so the opening reveal never accidentally restarts.
+  const revealRuntimeRef = useRef<RevealRuntimeTracker>({
+    sessionId: -1,
+    startedAtMs: null,
+    completed: true,
+  });
   const reducedMotion = usePrefersReducedMotion(reducedMotionOverride);
   const boardProgress = computeBoardProgress(game);
   const slotTension = !isComplete(game) && game.slots.length >= Math.max(1, game.slotCapacity - 1);
@@ -2606,6 +2873,10 @@ export function GameBoard({
     gameRef,
     isShowdown,
     onFinalHarvestChange,
+    revealSessionId,
+    revealEligible,
+    revealBlocked,
+    revealInterrupted,
   });
   latest.current = {
     game,
@@ -2623,6 +2894,10 @@ export function GameBoard({
     gameRef,
     isShowdown,
     onFinalHarvestChange,
+    revealSessionId,
+    revealEligible,
+    revealBlocked,
+    revealInterrupted,
   };
 
   useEffect(() => {
@@ -2648,18 +2923,24 @@ export function GameBoard({
     let drawnSimSteps = -1;
     let drawnOverlay = false;
     let drawnDpr = -1;
+    let drawnBoardMode: 'steady' | 'base_reveal' = 'steady';
+    let drawnCoverSig = '';
+    let cachedMechanicsBoard: Tile[][] | null = null;
+    let cachedMechanicsLevelKey = '';
+    let cachedMechanicsCoverSig = '';
+    let cachedMechanics: BoardMechanicsSummary | null = null;
+    let lastPublishedRevealStage: MechanicRevealStage | '' = '';
     let celebrated = false;
     let tileComboIndex = 0;
     let lastTilePickupAt = 0;
-    let lastMilestoneReached: 0 | 25 | 50 | 75 | 100 = 0;
-    let borderPulse = 0;
-    let displayedProgress = 0;
 
     const prevReturning = new Map<number, { hiveIndex: number; x: number; y: number; color: string }>();
     const seenCollectorIds = new Set<number>();
     const flightStates = new Map<number, RaccoonWalkState>();
     const hivePulses = new Map<number, BasketPulseState>();
     const prevColorCounts = new Map<number, number>();
+    const prevLockedCovers = new Map<string, BoardCover>();
+    const unlockingCovers = new Map<string, { cover: BoardCover; startedAtMs: number; durationMs: number }>();
     const particlePool = createParticlePool(MAX_PARTICLES);
     const perfMonitor = createPerfMonitor();
     let reportedTier: FxTier = 'full';
@@ -2671,14 +2952,14 @@ export function GameBoard({
       celebrated = false;
       tileComboIndex = 0;
       lastTilePickupAt = 0;
-      lastMilestoneReached = 0;
-      borderPulse = 0;
-      displayedProgress = 0;
+      drawnCoverSig = '';
       seenCollectorIds.clear();
       prevReturning.clear();
       flightStates.clear();
       hivePulses.clear();
       prevColorCounts.clear();
+      prevLockedCovers.clear();
+      unlockingCovers.clear();
       particlePool.clear();
       perfMonitor.reset();
       sfx.resetTileCombo();
@@ -2845,11 +3126,67 @@ export function GameBoard({
         accum = 0;
       }
 
+      const devShowcaseCovers = resolveDevCoversShowcase(level.id);
+      const effectiveCovers = devShowcaseCovers ?? current.game.boardCovers;
+      const currentCoverSig = coverStateSignature(effectiveCovers);
+
+      // Precompute dynamic board mechanics & coherent sealed-region geometry only when the board/covers change.
+      if (
+        cachedMechanicsBoard !== board ||
+        cachedMechanicsLevelKey !== level.key ||
+        cachedMechanicsCoverSig !== currentCoverSig ||
+        !cachedMechanics
+      ) {
+        const rawSummary = detectBoardMechanics(board, level, effectiveCovers);
+        cachedMechanics = devShowcaseCovers
+          ? {
+              ...rawSummary,
+              hasSealed: false,
+              sealedRegions: [],
+              hasBoardMechanics: true,
+            }
+          : rawSummary;
+        cachedMechanicsBoard = board;
+        cachedMechanicsLevelKey = level.key;
+        cachedMechanicsCoverSig = currentCoverSig;
+      }
+
+      const liveRevealInterrupted =
+        current.revealInterrupted ||
+        current.game.clockStarted ||
+        current.game.actionLog.length > 0 ||
+        current.game.slots.length > 0 ||
+        current.game.collectors.length > 0;
+
+      const revealStep = stepRevealRuntimeTracker(
+        revealRuntimeRef.current,
+        current.revealSessionId,
+        now,
+        {
+          eligible: current.revealEligible,
+          blocked: current.revealBlocked,
+          interrupted: liveRevealInterrupted,
+          reducedMotion: current.reducedMotion,
+          hasBoardMechanics: cachedMechanics.hasBoardMechanics,
+        },
+      );
+      revealRuntimeRef.current = revealStep.tracker;
+      const revealPhase = revealStep.phase;
+      if (boardStageRef.current && lastPublishedRevealStage !== revealPhase.stage) {
+        boardStageRef.current.dataset.revealStage = revealPhase.stage;
+        lastPublishedRevealStage = revealPhase.stage;
+      }
+
+      const desiredBoardMode: 'steady' | 'base_reveal' = revealPhase.active ? 'base_reveal' : 'steady';
+      const activeSealOpacity = resolveSealedRegionOpacity();
+
       const needsBoardComposite =
         levelOrAttemptChanged ||
         board !== drawnBoard ||
         drawnOverlay !== current.showAccessible ||
-        drawnDpr !== activeDpr;
+        drawnDpr !== activeDpr ||
+        drawnBoardMode !== desiredBoardMode ||
+        drawnCoverSig !== currentCoverSig;
 
       if (needsBoardComposite) {
 
@@ -2970,11 +3307,39 @@ export function GameBoard({
           prevColorCounts.set(cid, count);
         }
 
-        drawTileLayer(tiles, board, level.palette, current.showAccessible, activeDpr);
+        // Track freshly unlocked Midwest Board Covers for calm ~300–320ms unlock animations (zero particle spam)
+        if (canCompareBoard && effectiveCovers?.length) {
+          for (const cover of effectiveCovers) {
+            const wasLocked = prevLockedCovers.get(cover.id);
+            if (wasLocked && cover.unlocked) {
+              unlockingCovers.set(cover.id, {
+                cover: { ...wasLocked, requirements: wasLocked.requirements.map((r) => ({ ...r, remaining: 0 })) },
+                startedAtMs: now,
+                durationMs: COVER_UNLOCK_DURATION_MS[cover.kind],
+              });
+            }
+          }
+        }
+        prevLockedCovers.clear();
+        if (effectiveCovers?.length) {
+          for (const cover of effectiveCovers) {
+            if (!cover.unlocked) prevLockedCovers.set(cover.id, cover);
+          }
+        }
+
+        drawTileLayer(tiles, board, level.palette, current.showAccessible, activeDpr, {
+          mode: desiredBoardMode,
+          sealedRegions: cachedMechanics.sealedRegions,
+          sealOpacity: activeSealOpacity,
+          boardCovers: effectiveCovers,
+          suppressPollinationSeal: Boolean(devShowcaseCovers),
+        });
         drawnBoard = board;
         drawnLevelKey = level.key;
         drawnOverlay = current.showAccessible;
         drawnDpr = activeDpr;
+        drawnBoardMode = desiredBoardMode;
+        drawnCoverSig = currentCoverSig;
 
         // Composite static perimeter-track frame + 3D cube layer + hive stone aprons onto `boardCanvas`.
         boardCtx.setTransform(1, 0, 0, 1, 0, 0);
@@ -2994,53 +3359,113 @@ export function GameBoard({
         }
       }
 
-      // Compute board progress & Tier 2 (25%) / Tier 3 (50%, 75%) postage-border milestone cues.
-      const progressInfo = computeBoardProgress(current.game);
-      if (current.reducedMotion || displayedProgress === 0) {
-        displayedProgress = progressInfo.ratio;
-      } else {
-        displayedProgress += (progressInfo.ratio - displayedProgress) * Math.min(1, realDelta * 10);
-      }
-
-      if (progressInfo.milestone > lastMilestoneReached && progressInfo.milestone < 100) {
-        lastMilestoneReached = progressInfo.milestone;
-        borderPulse = progressInfo.milestone === 25 ? 0.55 : 0.85;
-      }
-      if (!activePaused && borderPulse > 0) {
-        borderPulse = Math.max(0, borderPulse - realDelta * 1.45);
-      }
-
-      // Clear and paint the lightweight 60fps overlay: postage border + picnic basket + grounded raccoons + particles.
+      // Clear and paint the lightweight 60fps overlay: amber slot-tension rim + Phase B reveal placement + picnic basket + grounded raccoons + particles.
       beeCtx.setTransform(activeDpr, 0, 0, activeDpr, 0, 0);
       beeCtx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+
+      // Phase B (1,200-1,800ms): Cohesive top-to-bottom mechanic placement rendered directly on beeCanvas
+      // over the cached base_reveal mosaic (zero per-frame full-board redraws, automatically off after 1,800ms).
+      if (revealPhase.stage === 'placing' && cachedMechanics.hasBoardMechanics) {
+        const placeP = revealPhase.placeProgress;
+        const denomY = Math.max(1, size - 1);
+        const gap = tileGap(cell);
+        const face = cell - gap * 2;
+        const lift = tileLift(cell);
+        const extrude = tileExtrude(cell);
+
+        // 1. Pollination / Field Cache cohesive sealed regions (scale 1.05 -> 1.0 + fade)
+        for (const region of cachedMechanics.sealedRegions) {
+          const tr = computeElementPlacement(placeP, region.normalizedY, 'seal');
+          if (tr.alpha > 0.005) {
+            drawSealedRegionOverlay(beeCtx, region, size, activeSealOpacity, tr.alpha, tr.scale);
+          }
+        }
+
+        // 2. Frozen tiles (natural translucent ice settle, preserving underlying public cube colors)
+        for (const pt of cachedMechanics.frozenCells) {
+          const tile = board[pt.r]?.[pt.c];
+          if (!tile || tile.state === 'EMPTY' || (tile.frostHealth !== 2 && tile.frostHealth !== 1)) continue;
+          const tr = computeElementPlacement(placeP, pt.r / denomY, 'frost');
+          if (tr.alpha > 0.005) {
+            drawFrostOverlayAt(beeCtx, left + pt.c * cell + gap, top + pt.r * cell + gap - lift, face, tile.frostHealth, tr.alpha);
+          }
+        }
+
+        // 3. Category-B hidden `?` covers settling cleanly over the already-safe neutral parchment placeholders
+        for (const pt of cachedMechanics.hiddenCells) {
+          const tile = board[pt.r]?.[pt.c];
+          if (!tile || tile.state === 'EMPTY' || !tile.isHidden) continue;
+          const tr = computeElementPlacement(placeP, pt.r / denomY, 'hidden');
+          if (tr.alpha > 0.005) {
+            const bottomExposed = pt.r === size - 1 || board[pt.r + 1][pt.c].state === 'EMPTY';
+            drawHiddenTileCoverAt(
+              beeCtx,
+              left + pt.c * cell + gap,
+              top + pt.r * cell + gap - lift,
+              face,
+              bottomExposed ? extrude : 0,
+              activeDpr,
+              tr.alpha,
+            );
+          }
+        }
+
+        // 4. Embedded board keys (scale 0.8 -> 1.0 + fade)
+        for (const pt of cachedMechanics.keyCells) {
+          const tile = board[pt.r]?.[pt.c];
+          if (!tile || tile.state === 'EMPTY' || !tile.keyHex) continue;
+          const tr = computeElementPlacement(placeP, pt.r / denomY, 'marker');
+          if (tr.alpha > 0.005) {
+            drawBoardKeyAt(beeCtx, left + pt.c * cell + gap, top + pt.r * cell + gap - lift, face, tile.keyHex, tr.alpha, tr.scale);
+          }
+        }
+
+        // 5. Pollination flowers (scale 0.8 -> 1.0 + fade)
+        for (const pt of cachedMechanics.flowerCells) {
+          const tile = board[pt.r]?.[pt.c];
+          if (!tile || tile.state === 'EMPTY' || !tile.pollen) continue;
+          const tr = computeElementPlacement(placeP, pt.r / denomY, 'marker');
+          if (tr.alpha > 0.005) {
+            drawFlowerMarkerAt(beeCtx, left + pt.c * cell + gap, top + pt.r * cell + gap - lift, face, tr.alpha, tr.scale);
+          }
+        }
+
+        // 6. Unified Midwest Board Covers (cohesive scale 1.05 -> 1.0 + opacity 0 -> 1 staggered top-to-bottom)
+        for (const cover of cachedMechanics.activeCovers) {
+          const normalizedY = ((cover.rect.r0 + cover.rect.r1) * 0.5) / denomY;
+          const tr = computeElementPlacement(placeP, normalizedY, 'seal');
+          if (tr.alpha > 0.005) {
+            drawBoardCover(beeCtx, cover, left, top, cell, lift, {
+              alpha: tr.alpha,
+              scale: tr.scale,
+            });
+          }
+        }
+      }
+
+      // Calm, crisp ~300–320ms cover unlock animations (doors slide open, sack lifts, quilt recedes; zero particles)
+      if (unlockingCovers.size > 0) {
+        const unlockLift = tileLift(cell);
+        for (const [id, anim] of unlockingCovers) {
+          const t = (now - anim.startedAtMs) / Math.max(1, anim.durationMs);
+          if (t >= 1) {
+            unlockingCovers.delete(id);
+            continue;
+          }
+          drawBoardCover(beeCtx, anim.cover, left, top, cell, unlockLift, {
+            alpha: 1,
+            scale: 1,
+            unlockProgress: Math.max(0, t),
+            reducedMotion: current.reducedMotion,
+          });
+        }
+      }
 
       const isSlotTension =
         !isComplete(current.game) &&
         current.game.slots.length >= Math.max(1, current.game.slotCapacity - 1);
 
-      const borderTip = drawPostageStampBorder(
-        beeCtx,
-        displayedProgress,
-        borderPulse,
-        isSlotTension,
-        fxBudget.allowSecondaryGlow,
-      );
-
-      // Tier 2 (25%) / Tier 3 (50%, 75%): tiny light sparkle at the postage border milestone tip once.
-      if (borderPulse > 0.52 && borderPulse < 0.86 && fxBudget.particlesEnabled && fxBudget.allowSecondaryGlow) {
-        if (Math.random() < 0.25) {
-          particlePool.spawn({
-            x: borderTip.tipX + (Math.random() - 0.5) * 4,
-            y: borderTip.tipY + (Math.random() - 0.5) * 4,
-            vx: (Math.random() - 0.5) * 20,
-            vy: -8 - Math.random() * 14,
-            maxLife: 0.35,
-            size: 1.6,
-            color: '#ffd43b',
-            kind: 'sparkle',
-          });
-        }
-      }
+      drawSlotTensionBorder(beeCtx, isSlotTension);
 
       // Subtle color-coordinated highlight on exposed tiles a raccoon is walking over to collect.
       const pulse = fxBudget.reducedMotion ? 0.5 : 0.44 + Math.sin(now / 145) * 0.24;
@@ -3406,13 +3831,17 @@ export function GameBoard({
   }, [dispatch]);
 
   const layout = activeLevel(game).campaignLayout;
-  const pollination = layout?.pollination;
+  const devShowcase = resolveDevCoversShowcase(activeLevel(game).id);
+  const pollination = devShowcase ? undefined : layout?.pollination;
   const pollen = pollination ? remainingPollen(game.board) : 0;
   const boardKeys = layout?.keys;
   const keysLeft = boardKeys?.length ? remainingKeyCount(game.board) : 0;
+  const liveCovers = devShowcase ?? game.boardCovers;
+  const coversLeft = liveCovers ? liveCovers.filter((c) => !c.unlocked).length : 0;
   return (
     <>
       <div
+        ref={boardStageRef}
         className={`board-stage ${slotTension ? 'is-slot-tension' : ''}`}
         data-board-progress={boardProgress.percent}
         data-board-milestone={boardProgress.milestone}
@@ -3432,6 +3861,13 @@ export function GameBoard({
             {keysLeft > 0
               ? `Carve to ${keysLeft} ${keysLeft === 1 ? 'key' : 'keys'} on the board to unlock ${keysLeft === 1 ? 'padlock' : 'padlocks'}`
               : 'All padlocks unlocked!'}
+          </p>
+        )}
+        {!pollination && !(boardKeys && boardKeys.length > 0) && liveCovers && liveCovers.length > 0 && (
+          <p className="pollination-goal" role="status">
+            {coversLeft > 0
+              ? `Clear cubes to open ${coversLeft === 1 ? 'the countdown cover' : `${coversLeft} countdown covers`}`
+              : 'All covers open!'}
           </p>
         )}
         <canvas

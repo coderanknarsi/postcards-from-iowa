@@ -8032,11 +8032,163 @@ select {
 }
 
 .vr-photo-img,
-.vr-photo-frame > svg {
+.vr-mosaic-img,
+.vr-photo-frame > svg,
+.vr-compare-pane > svg {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+.vr-mosaic-img {
+  object-fit: contain;
+  background: #f5e6c8;
+  image-rendering: auto;
+}
+
+/* Restored Victory Side-by-Side: Completed Pixel Mosaic (Left) + Real Landmark Photo (Right) */
+.vr-compare-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  width: 100%;
+}
+
+.vr-compare-pane {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  max-height: 196px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #ead7b3;
+  border: 3px solid #fff;
+  box-shadow: 0 4px 12px rgba(74, 42, 16, 0.2);
+}
+
+.vr-mosaic-pane {
+  background: #f5e6c8;
+}
+
+.vr-photo-pane[role='button'] {
+  cursor: pointer;
+}
+
+@media (max-height: 700px) {
+  .vr-compare-pane {
+    aspect-ratio: 6 / 5;
+    max-height: 150px;
+  }
+}
+
+.vr-pane-pill {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(42, 24, 10, 0.78);
+  color: #fff9ec;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+  pointer-events: none;
+}
+
+.vr-pane-zoom-hint {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  z-index: 3;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(42, 24, 10, 0.74);
+  color: #fff9ec;
+  border: 1px solid rgba(255, 248, 232, 0.75);
+  pointer-events: none;
+}
+
+.vr-postmark-wrap.vr-postmark-compact {
+  top: 4px;
+  right: 4px;
+  width: 60px;
+}
+
+.vr-compare-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 7px;
+  padding: 0 2px;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.28s ease, transform 0.28s ease;
+}
+
+.vr-compare-toolbar.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.vr-toolbar-place {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: #6b4523;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.vr-toolbar-place > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vr-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.vr-photo-action-btn.vr-toolbar-btn {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 7px;
+  font-size: 10.5px;
+}
+
+@media (max-width: 380px) {
+  .vr-compare-grid {
+    gap: 6px;
+  }
+  .vr-pane-pill {
+    font-size: 9px;
+    padding: 2px 6px;
+  }
+  .vr-postmark-wrap.vr-postmark-compact {
+    width: 52px;
+  }
+  .vr-toolbar-place {
+    font-size: 10.5px;
+  }
+  .vr-photo-action-btn.vr-toolbar-btn {
+    min-width: 26px;
+    height: 26px;
+    padding: 0 6px;
+  }
 }
 
 .vr-photo-place-pill {
@@ -8615,6 +8767,7 @@ select {
 .overlay-victory-reveal.is-accelerated .vr-postcard-shell,
 .overlay-victory-reveal.is-accelerated .vr-postmark-wrap,
 .overlay-victory-reveal.is-accelerated .vr-photo-actions,
+.overlay-victory-reveal.is-accelerated .vr-compare-toolbar,
 .overlay-victory-reveal.is-accelerated .vr-caption-block,
 .overlay-victory-reveal.is-accelerated .vr-rewards-band,
 .overlay-victory-reveal.is-accelerated .vr-progress-band,
@@ -8637,6 +8790,7 @@ select {
   .vr-flip-inner,
   .vr-postmark-wrap,
   .vr-photo-actions,
+  .vr-compare-toolbar,
   .vr-caption-block,
   .vr-rewards-band,
   .vr-progress-band,

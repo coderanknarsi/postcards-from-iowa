@@ -1,8 +1,21 @@
 # Postcard photos
 
-Every level's reveal uses a **real photo of the place**, saved here as `<slug>.jpg`. Each photo's author and license are recorded in `src/photo-credits.json`, and the game shows the credit on the postcard automatically.
+Every level's Victory reveal uses an **authentic, geographically verified, human-approved real photograph of the actual Iowa subject**, saved here as `<slug>.jpg` only **after** Stage G1 developer approval. Each photo's author and license are recorded in `src/photo-credits.json`, and the game shows the credit on the postcard automatically.
 
-## Get photos from Wikimedia Commons (free, licensed for commercial use)
+## Mandatory Stage G1 County Photography Pipeline (For All New Counties)
+
+Do **not** use `scripts/commons.mjs auto` (unverified first-result keyword picking), AI-generated imagery, or illustrated paintings for campaign reveals. Discover, verify, and stage county photographs first:
+
+```powershell
+npm run county:discover -- --state IA --county <CountyName>
+npm run county:review -- --state IA --county <CountyName>
+npm run county:verify -- --state IA --county <CountyName>
+npm run county:test
+```
+
+Stage G1 checks local developer photos (`assets/local-photos/IA/<county>/`), approved community manifests, Wikimedia Commons, iNaturalist, Library of Congress / public collections, Flickr CC (when configured), and tourism permission leads; verifies official US Census TIGERweb `EPSG:4326` county boundaries (`data/geo/ia-counties.geojson`); enforces commercial + derivative rights; scores candidates with Gemini Vision; and stages `reports/county-generation/ia/<county>/county-review.html` for developer approval before any file is written to `public/postcards/` or before Stage G2 mosaic generation begins.
+
+## Manual Single-Photo Lookup on Wikimedia Commons (Ad-Hoc Inspection Only)
 
 ```powershell
 # 1. Find candidates. Browsing a category is usually the most precise.

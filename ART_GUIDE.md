@@ -4,27 +4,50 @@ Each level uses **two images**:
 
 | Image | Used for | Style |
 |---|---|---|
-| **Board image** | The 24×24 tile picture players clear | Simple, chunky pixel art with big flat color blocks |
-| **Postcard photo** | The big reveal after the level is cleared | A **real photo** of the place. See `public/postcards/README.md` (`scripts/commons.mjs`) |
+| **Board image** | The `26×26`–`36×36` tile mosaic players clear | Simple, chunky pixel art with big flat color blocks locked to the approved photo's subject |
+| **Postcard photo** | The Victory side-by-side reveal after the level is cleared | **Authentic, geographically verified, human-approved real photography ONLY** (never AI-generated photos or illustrated paintings) |
 
-## 1. Generate the images
+## Mandatory G1 → G2 → G3 County Generation Sequence
 
-Prompts that worked well (swap in your landmark):
+Never generate playable campaign mosaics before real photography is discovered, verified, and approved by the developer:
+
+1. **Stage G1 — County Research & Photography Selection (Staging Only):**
+   ```powershell
+   npm run county:discover -- --state IA --county <CountyName>
+   npm run county:review -- --state IA --county <CountyName>
+   npm run county:verify -- --state IA --county <CountyName>
+   ```
+   - Researches 30–40 county subjects across all towns, verifies official US Census TIGERweb `EPSG:4326` county boundaries (`data/geo/ia-counties.geojson`), checks commercial + derivative rights, evaluates candidates with Gemini Vision (`<= 40` calls), and stages `reports/county-generation/ia/<county>/county-review.html` for human approval.
+   - **STOP for developer approval** before promoting any photograph or starting G2. If fewer than 10 subjects have authentic `>= 80/100` photographs, leave honest `NEEDS_LOCAL_PHOTO` requests rather than lowering standards.
+2. **Stage G2 — Photograph-Locked Playable Mosaic Generation:**
+   - Consumes the human-approved G1 photograph and its Stage I `mosaicBrief` (`OBJECT` | `LANDMARK` | `SCENIC`).
+   - The playable mosaic MUST preserve the approved photograph's actual primary subject, silhouette, and distinguishing features (e.g., an approved purple-and-orange Winter Games kite photo requires that kite mosaic—**never** substitute a generic snowman, carnival ticket, or unrelated barn).
+   - Keep the progressive county board-size ladder (`26×26` Steps 1–2, `28×28` Steps 3–4, `30×30` Steps 5–6, `32×32` Step 7, `34×34` Step 8, `35×35` Step 9, `36×36` Step 10 Finale). **Never shrink mosaic resolution to manufacture easier gameplay.**
+3. **Stage G3 — Strategic Queue Generation, Mechanics & Difficulty Tuning:**
+   - Establishes the Three-Peak Rolling Wave gameplay difficulty (`Easy, Normal, Normal, Hard, Easy, Normal, Normal, Hard, Normal, Super Hard`) independently through reverse-peel basket queues, mechanics, and solver/bot verification—without degrading approved G1 photography or G2 mosaics.
+
+### Distinct Maintenance Workflows
+- **Photography-only replacement:** Updates an approved Victory reveal photograph (`public/postcards/<slug>.jpg` + `src/photo-credits.json`) without altering `src/art/campaign-art.json` or `src/campaign-tuning.json`.
+- **Playable mosaic rebuild (G2):** Updates a level's pixel-art mosaic (`src/art/campaign-art.json`) to match its approved photograph, followed by G3 queue verification.
+- **Strategic queue generation (G3):** Tunes basket queues, mechanics, and difficulty (`src/campaign-tuning.json` / `src/campaignLayout.ts`) while keeping `src/art/campaign-art.json` and `public/postcards/` bit-identical.
+
+## 1. Authoring Board Mosaics (Stage G2 — After G1 Photo Approval)
+
+Prompts that worked well (swap in the approved G1 photograph's exact subject):
 
 **Board image (square, 1024×1024):**
-> Simple chunky pixel art icon on a 24 by 24 pixel grid, scaled up, of **[subject, e.g. a red covered bridge over a blue creek with green trees]**. Very large flat blocks of solid color, about 8 colors total, no gradients, no dithering, no anti-aliasing, no text. Square composition, subject centered and filling most of the frame. Retro mobile puzzle game pixel art.
+> Simple chunky pixel art icon on a 26 by 26 (up to 36 by 36) pixel grid, scaled up, of **[exact subject from the approved G1 photograph, e.g. a red covered bridge over a blue creek with green trees]**. Very large flat blocks of solid color, about 6–7 colors total, crisp 1px dark outline, no gradients, no dithering, no anti-aliasing, no text. Square composition, subject centered and filling most of the frame. Retro mobile puzzle game pixel art.
 
-**Postcard painting (landscape, 1536×1024):**
-> Vibrant illustrated vintage travel postcard artwork (no text, no lettering, no words, no border) of **[landmark and setting]**. Bold, clean flat color shapes with soft shading, cheerful warm palette, cozy hand-painted mobile-game illustration style. Landscape composition, subject centered.
+> **Warning — No Illustrated or AI Postcard Reveals:** Never generate an AI "postcard painting" or travel-poster illustration for the Victory reveal (`public/postcards/`). Every Victory reveal must be a real photograph verified through Stage G1.
 
 Tips:
-- Pick subjects with **big, simple shapes** (a barn, a pig, a balloon). Thin details like spokes, wires, or crowds disappear at 24×24.
-- Avoid real logos and trademarks. Any images or real photos you didn't make need a license that allows commercial use (see `public/postcards/README.md`).
+- Pick subjects with **big, simple shapes** (a barn, a pig, a balloon). Thin details like spokes, wires, or crowds disappear at grid resolution.
+- Avoid real logos and trademarks. Any real photos you didn't take yourself must pass Stage G1 commercial + derivative rights and geographic verification (see `public/postcards/README.md`).
 
-## 2. Convert them
+## 2. Convert them (G2 Only)
 
 ```powershell
-node scripts/image-to-level.mjs board.png my-landmark --postcard painting.png --preview preview.png
+node scripts/image-to-level.mjs board.png my-landmark --postcard approved-real-photo.jpg --preview preview.png
 ```
 
 This writes:
